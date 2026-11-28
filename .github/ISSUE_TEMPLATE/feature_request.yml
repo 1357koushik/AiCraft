@@ -1,0 +1,30 @@
+name: Feature or task request
+description: A new skill, a new kind of request the bot should handle, or an improvement.
+labels: ["feature"]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: The request a player would type
+      placeholder: '"keep the furnace fuelled", "build a snow golem"'
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How we know it is done
+      description: What the server could check at the end (items in an inventory, blocks in place, a stat, an advancement).
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Ideas for how to do it
+      description: Optional. Which skills it would use, what is missing today.
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Survival rules
+      options:
+        - label: This can be done in survival without commands, creative mode or plugins.
+          required: true

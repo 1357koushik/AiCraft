@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/1357koushik/AiCraft/security/advisories/new
+    about: Report security problems privately, not in a public issue.
+  - name: What works today
+    url: https://github.com/1357koushik/AiCraft/blob/main/STATUS.md
+    about: Check STATUS.md and its known issues before opening a new one.

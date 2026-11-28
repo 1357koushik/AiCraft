@@ -1,7 +1,7 @@
 {
-  "name": "minecraft-llm-agent",
+  "name": "aicraft",
   "version": "1.0.0",
-  "description": "Minecraft LLM Agent for Java 1.21.6 using Mineflayer and TypeScript",
+  "description": "A Minecraft Java 1.21.6 survival bot that takes requests in plain words: an LLM picks the next steps, tested Mineflayer skills carry them out, and the server judges the result.",
   "main": "dist/main.js",
   "scripts": {
     "start": "tsx src/main.ts",
@@ -23,11 +23,14 @@
   },
   "keywords": [
     "minecraft",
+    "minecraft-bot",
     "mineflayer",
     "llm",
-    "agent",
-    "ai",
-    "lm-studio"
+    "ai-agent",
+    "autonomous-agent",
+    "game-ai",
+    "typescript",
+    "survival"
   ],
   "author": "",
   "license": "MIT",
@@ -47,5 +50,16 @@
     "typescript": "^5.5.4",
     "tsx": "^4.19.0",
     "vitest": "^2.0.5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/1357koushik/AiCraft.git"
+  },
+  "homepage": "https://github.com/1357koushik/AiCraft#readme",
+  "bugs": {
+    "url": "https://github.com/1357koushik/AiCraft/issues"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
