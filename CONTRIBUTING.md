@@ -106,15 +106,15 @@ A maintainer will review it. Expect questions about how a result was checked; th
 | Label | Meaning |
 | --- | --- |
 | `bug` | something works incorrectly |
-| `feature` | a new skill, request type or capability |
+| `enhancement` | a new skill, request type or capability |
 | `good first issue` | small and well described, suitable for a first contribution |
 | `help wanted` | open for anyone to take |
 | `needs reproduction` | the report needs a run folder or steps before work can start |
 | `harness` | the test server, the judge or the runners |
-| `docs` | documentation only |
+| `documentation` | documentation only |
 
 To take an issue, leave a comment so others know it is being worked on.
 
 ## Questions
 
-Open an issue with the "Question" label, or start a discussion if Discussions are enabled on the repository.
+Open an issue and add the `question` label, or start a discussion if Discussions are enabled on the repository.

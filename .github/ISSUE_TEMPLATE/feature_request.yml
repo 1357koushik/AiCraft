@@ -1,6 +1,6 @@
 name: Feature or task request
 description: A new skill, a new kind of request the bot should handle, or an improvement.
-labels: ["feature"]
+labels: ["enhancement"]
 body:
   - type: textarea
     id: request
