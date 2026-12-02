@@ -272,6 +272,16 @@ async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => 
   bot.clearControlStates();
 }
 
+/** Mob health at or below which even bare fists finish the job quickly enough to be worth it. */
+const FIST_FINISH_HEALTH = 4;
+
+/** Whether to fight `mob` rather than step away: always with a weapon; bare-handed only when it is nearly dead. */
+export function worthBrawling(armed: boolean, mob: { health?: number } | null): boolean {
+  if (armed) return true;
+  const h = typeof mob?.health === 'number' ? mob.health : undefined;
+  return h !== undefined && h > 0 && h <= FIST_FINISH_HEALTH;
+}
+
 /** True when the bot holds any sword or axe (in the bag, the hotbar or the hand). */
 export function hasMeleeWeapon(bot: Bot): boolean {
   const items: any[] = (bot.inventory as any)?.items?.() ?? [];
@@ -588,6 +598,12 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // 4. Fight a hostile mob that is close, or whatever just hit us.
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
+    // Bare fists do 1 damage: a brawl with a healthy zombie only trades the bot's health for nothing (shelter_adjacent
+    // seed 42 lost 12 hp punching for 15 s before the shelter even started). Step away instead.
+    if (fightTarget && !body.holdFight && !worthBrawling(hasMeleeWeapon(bot), fightTarget)) {
+      void act('flee', async () => moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10));
+      return;
+    }
     if (fightTarget && !body.holdFight) {
       void act('fight', async () => {
         // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.

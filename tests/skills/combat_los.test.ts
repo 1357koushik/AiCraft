@@ -217,3 +217,13 @@ describe('eating under pressure', () => {
     expect(shouldEatUnderPressure(6, 13, null)).toBe(true);
   });
 });
+
+describe('bare-handed fights', () => {
+  it('steps away from a healthy mob without a weapon, but finishes off a nearly dead one', async () => {
+    const { worthBrawling } = await import('../../src/reflexes/guard.js');
+    expect(worthBrawling(true, { health: 20 })).toBe(true);
+    expect(worthBrawling(false, { health: 20 })).toBe(false); // fists do 1 damage: 20 punches against a zombie
+    expect(worthBrawling(false, { health: 3 })).toBe(true);
+    expect(worthBrawling(false, {})).toBe(false); // health unknown: do not assume it is weak
+  });
+});

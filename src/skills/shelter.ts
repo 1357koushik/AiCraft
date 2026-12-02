@@ -535,12 +535,12 @@ async function buildEnclosure(ctx: Ctx, home: Cell, evidence: string[], budgetMs
 }
 
 /** Digs one block with the best held tool and waits for it to be gone. */
-async function digBlock(ctx: Ctx, c: Cell, evidence: string[]): Promise<boolean> {
+async function digBlock(ctx: Ctx, c: Cell, evidence: string[], needDrop = true): Promise<boolean> {
   const bot = ctx.bot;
   const block: any = bot.blockAt(new Vec3(c.x, c.y, c.z));
   if (!block || UNDIGGABLE.test(block.name)) return false;
   const { ok, tool } = bestTool(bot, block);
-  if (!ok) return false;
+  if (!ok && needDrop) return false;
   if (tool && bot.heldItem?.type !== tool.type) {
     try {
       await withInventoryLock(() => bot.equip(tool, 'hand'));
@@ -622,7 +622,15 @@ async function digHole(ctx: Ctx, feet: Cell, plan: Extract<DigPlan, { ok: true }
 async function breakCell(ctx: Ctx, c: Cell, evidence: string[]): Promise<boolean> {
   const b: any = ctx.bot.blockAt(new Vec3(c.x, c.y, c.z));
   if (!b || !isFullCube(b)) return true;
-  return digBlock(ctx, c, evidence);
+  return digBlock(ctx, c, evidence, false);
+}
+
+/** A block the bot can break at all (by hand if need be): not bedrock, obsidian or a container, and a full cube. */
+function breakableBy(bot: Bot): (c: Cell) => boolean {
+  return (c) => {
+    const b: any = bot.blockAt(new Vec3(c.x, c.y, c.z));
+    return Boolean(b) && !UNDIGGABLE.test(b.name) && b.hardness !== undefined && b.hardness >= 0 && isFullCube(b);
+  };
 }
 
 /** Opens the shelter again so the bot is not left trapped. Returns a sentence for the result. */
@@ -640,13 +648,15 @@ async function openUp(ctx: Ctx, method: 'walls' | 'hole' | 'pillar', feet: Cell,
   }
   const builtKeys = new Set(built.map(key));
   const view = viewOf(bot);
+  const breakable = breakableBy(bot);
   const choices = HORIZONTAL.map((d) => {
     const lo = { x: feet.x + d.dx, y: feet.y, z: feet.z + d.dz };
     const hi = { x: lo.x, y: lo.y + 1, z: lo.z };
     const beyond = [{ x: lo.x + d.dx, y: lo.y, z: lo.z + d.dz }, { x: hi.x + d.dx, y: hi.y, z: hi.z + d.dz }];
     const unsafe = beyond.some((c) => view.lava(c));
     const ours = (builtKeys.has(key(lo)) ? 1 : 0) + (builtKeys.has(key(hi)) ? 1 : 0);
-    return { d, lo, hi, unsafe, ours, ok: (view.solid(lo) ? view.diggable(lo) : true) && (view.solid(hi) ? view.diggable(hi) : true) };
+    // Getting out needs no drop, so a block the bot cannot harvest (cobblestone with no pickaxe) is still broken by hand.
+    return { d, lo, hi, unsafe, ours, ok: (view.solid(lo) ? breakable(lo) : true) && (view.solid(hi) ? breakable(hi) : true) };
   })
     .filter((c) => !c.unsafe && c.ok)
     .sort((a, b) => b.ours - a.ours);
