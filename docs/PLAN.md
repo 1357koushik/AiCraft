@@ -1,6 +1,6 @@
 # Plan for the remaining work
 
-Written on 2026-12-02 from four part plans. Each part was drafted by a planner that read the code, the docs and the run folders, and then revised after reading the other three drafts. Nothing here is done yet; results go into [STATUS.md](STATUS.md) as each step lands, with run IDs.
+Written on 2026-12-02 from four part plans. Each part was drafted by a planner that read the code, the docs and the run folders, and then revised after reading the other three drafts. Results go into [STATUS.md](STATUS.md) as each step lands, with run IDs. Wave 1 landed on 2026-12-02; see [Wave 1 results](#wave-1-results-2026-12-02).
 
 ## Where things stand
 
@@ -51,6 +51,32 @@ Live time is the estimated server time for the step's own runs. `Needs` lists st
 | `obtain-0` Unit-prove the gear path fight-8 depends on | No live time. Check and, where needed, fix two things. (a) obtain stone_sword from an empty inventory plans logs, then planks, sticks, a crafting table, cobblestone and the sword (src/skills/obtain.ts, src/brain/requirements.ts). (b) The brain brief... | Unit tests in tests/skills/obtain_routes.test.ts: 'stone_sword route from empty inventory'. In tests/brain/brief.test.ts: 'brief lists remembered chests with contents'. npm test green. | 0 min | - |
 | `end-3a` locate_stronghold: pure helpers, in-game verification, unit-proven | src/skills/triangulate.ts: - fitEyeRay(samples) fits the direction over all tracked eye samples. - estimateErrorRadius(r1, r2, baseline) chooses a 150-250 block perpendicular baseline. - Travel in legs of 200 blocks or less, re-throwing each leg. - Detect... | Unit tests in tests/skills/phase8_dimensions.test.ts: - fitEyeRay on noisy samples within 2 degrees - error radius shrinks with baseline - 'returns partial, not done, with no stronghold block... | 0 min | obtain-6 |
 | `end-4` fight_dragon honesty (unit), then a crystal regression after the... | src/skills/fight_dragon.ts: - Remove 'dragon out of range after seen => done'. Done only when end_portal blocks exist at the bedrock fountain within 3 of x=0, z=0. - Measure the fountain top y once and pass it to isDragonPerched. - Refuse crystal melee... | Unit tests in tests/skills/phase9_dragon_library.test.ts: - 'not done when dragon leaves tracking range' - 'done only when end_portal is at the fountain' - 'perch uses the measured fountain y' -... | 6 min | fight-5 |
+
+### Wave 1 results (2026-12-02)
+
+Every Wave 1 step is in `main` (commits 4acde0e to 129aba6). `npm test` passes 878 tests in 74 files, and both type-checks (`src/` and `scripts/`) are clean.
+
+What the unit work turned up on the way:
+
+- `proof-2`: the beacon sent `primaryEffect`, but 1.21.6 names the field `primary_effect`, so the chosen effect never reached the server while the skill reported done. Fixed. The beacon now reads its level and effect back from the window properties.
+- `obtain-0`: the stone sword route from an empty inventory is right (logs, planks, table, sticks, wooden pickaxe, stone, sword). It fetches logs three times, one at a time, rather than once for the whole tree. That costs time, not correctness. Worth fixing with `obtain-6`.
+- `hard-1`: two runs started in the same second shared a run folder. Run folders are now claimed atomically (`-2`, `-3` suffixes).
+
+Live checks, run three at a time in separate harness slots. All 15 are PASS with no assists, checked in each `verdict.json`:
+
+| Scenario | 20261109 | 7 | 42 |
+| --- | --- | --- | --- |
+| phase8_dragon_crystals (bow only now, no crystal melee) | plan_20261202_132751 | plan_20261202_132752 | plan_20261202_132754 |
+| reflex_fight | plan_20261202_132827_reflex_fight-2 | plan_20261202_132827 | plan_20261202_132902 |
+| kill_zombie | brain_20261202_132906 | brain_20261202_132935 | brain_20261202_132943 |
+| guard_me | brain_20261202_133007 | brain_20261202_133014 | brain_20261202_133044 |
+| guard_creeper | brain_20261202_133207 | brain_20261202_133235 | brain_20261202_133359 |
+
+First guard_night check with fight-2 to fight-4 (this is `fight-5`'s first batch): **1 of 3**.
+
+- Seed 20261109 (brain_20261202_130856): PASS, owner lost 0 hp.
+- Seed 7 (brain_20261202_130859): FAIL. In wave 4 (a zombie and a creeper together), guard walks in to hit the creeper. Within 3 blocks the flee reflex takes over, then the fight reflex hands the zombie back to guard, and this loops for 8 s until the creeper explodes 8.8 blocks from the bot. The owner lost 6.8 hp, and the blast left a crater in the platform. **Next step for fight-6:** while guard is the active skill, a creeper whose fuse is not lit should not count as an emergency at under 3 blocks. Guard needs the swing-and-back-off band to itself, or should meet the creeper further out.
+- Seed 42 (brain_20261202_130902): FAIL. The bot ended wave 4 at 11 hp with food 16. Minecraft heals only at food 18 or above, and the eat reflex ate only at 14 or below, so the bot never healed. Wave 5 took it to 4.4 hp, and from then on it fled (health 6 or less) while wave 6 killed the owner. **Fixed in Wave 1:** the eat reflex now also eats when hurt with food under 18 (`shouldEat`). Not yet re-run live.
 
 ### Wave 2: fix the guard, prove it, and build the tooling
 
