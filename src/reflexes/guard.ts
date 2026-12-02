@@ -573,6 +573,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             await bot.equip(food, 'hand');
             await bot.consume();
           });
+          // The weapon back in hand: a guard that ate its last bread ended the night empty-handed (guard_night_kit, seed 42).
+          await bestWeaponInHand(bot);
         });
         return;
       }
@@ -606,6 +608,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             await bot.equip(food, 'hand');
             await bot.consume();
           });
+          // The weapon back in hand: a guard that ate its last bread ended the night empty-handed (guard_night_kit, seed 42).
+          await bestWeaponInHand(bot);
         });
       }
     }
