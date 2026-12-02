@@ -76,3 +76,13 @@ describe('restarting the bot mid-run (build-2)', () => {
     expect(second.snapshotState().queue.map((t) => t.text)).toEqual(['give me 2 oak logs', 'build a pillar at 104 121 96']);
   });
 });
+
+describe('verdicts record their code', () => {
+  it('reads the commit once and says whether tracked files differ from it', async () => {
+    const { codeVersion } = await import('../../src/harness/judged_run.js');
+    const v = codeVersion();
+    expect(v.commit).toMatch(/^[0-9a-f]{7,}$/);
+    expect(typeof v.dirty).toBe('boolean');
+    expect(codeVersion()).toBe(v);
+  });
+});

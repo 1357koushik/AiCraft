@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { execSync } from 'child_process';
 import { manifestFromRun, refuseToSave, resolveCheckpoint, writeCheckpoint } from './checkpoint.js';
 import { startStallWatch } from './stall_watch.js';
 import path from 'path';
@@ -81,6 +82,23 @@ export interface BodyContext {
   restartBot?: (reason: string) => Promise<Bot>;
 }
 
+/**
+ * The commit the code came from, read once per process (a run's code is loaded at start, so later commits do not
+ * apply to it), and whether tracked files differed from it. A result can then be tied to the code that produced it.
+ */
+let version: { commit?: string; dirty?: boolean } | null = null;
+export function codeVersion(): { commit?: string; dirty?: boolean } {
+  if (version) return version;
+  try {
+    const commit = execSync('git rev-parse --short HEAD', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const dirty = execSync('git status --porcelain --untracked-files=no', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().length > 0;
+    version = { commit, dirty };
+  } catch {
+    version = {};
+  }
+  return version;
+}
+
 /** Remembered entries in a places memory: named places plus every sighting. */
 export function placesCount(p: PlacesMemory): number {
   const d = p.data;
@@ -153,6 +171,7 @@ export async function runJudged(
   const log = opts.log ?? ((l: string) => console.log(l));
   const botName = opts.botName ?? 'dragonai';
   validateExpectations(spec.expect);
+  codeVersion(); // pinned now: the code this run uses is the code loaded at its start
   if (spec.owner) validateOwnerSpec(spec.owner);
   const ownerName = spec.owner ? spec.owner.name ?? DEFAULT_OWNER_NAME : undefined;
   if (!ownerName && (spec.expect.ownerInventory || spec.expect.nearOwner || spec.expect.ownerDamageTakenMax !== undefined)) throw new Error('ownerInventory, nearOwner and ownerDamageTakenMax need an "owner" block in the task.');
@@ -382,6 +401,7 @@ export async function runJudged(
 
   // Every verdict says which world it judged, so a run folder alone tells the seed (plan runs had no record of it).
   verdict.seed = spec.seed ?? 'random';
+  Object.assign(verdict, codeVersion());
   if (opts.saveCheckpoint) {
     const why = refuseToSave(verdict) ?? (spec.seed ? null : 'the run has no seed');
     if (why) log(`[${spec.kind}] not saving checkpoint ${opts.saveCheckpoint}: ${why}`);

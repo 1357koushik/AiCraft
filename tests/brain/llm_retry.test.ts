@@ -38,3 +38,15 @@ describe('LLM retries', () => {
     expect(calls).toBe(3);
   });
 });
+
+describe('done means the whole job', () => {
+  it('refuses done while the task\'s raw material is still in hand', async () => {
+    const { unfinishedInputs } = await import('../../src/brain/loop.js');
+    const task = 'smelt the raw iron that is in the chest at 102 121 100 into iron ingots';
+    // smelt_from_chest: done_when iron_ingot >= 1, 1 of 3 smelted, 2 raw_iron still held.
+    expect(unfinishedInputs(task, { inventory: { iron_ingot: '>=1' } } as any, { raw_iron: 2, iron_ingot: 1 })).toMatch(/2 raw_iron is still in hand/);
+    expect(unfinishedInputs(task, { inventory: { iron_ingot: '>=3' } } as any, { iron_ingot: 3 })).toBeNull();
+    // Raw iron the task never mentioned is not the job's business.
+    expect(unfinishedInputs('get me 2 iron ingots', { inventory: { iron_ingot: '>=2' } } as any, { raw_iron: 5, iron_ingot: 2 })).toBeNull();
+  });
+});

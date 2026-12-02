@@ -19,6 +19,9 @@ export interface Verdict {
   reason: string;
   /** The world seed the run used ("random" when none was set); filled in by the judged-run harness. */
   seed?: string;
+  /** The git commit the run's code came from, and whether tracked files had uncommitted changes then. */
+  commit?: string;
+  dirty?: boolean;
   checks: CheckResult[];
   /** Commands that changed the game during the measured window. */
   assists: string[];

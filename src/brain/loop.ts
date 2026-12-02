@@ -8,6 +8,7 @@ import { formatTaskNotes, parseDecision, planRunsUntilStopped, DoneWhen } from '
 import { watchDeaths, whyNotRecoverable, describeItems, DeathRecord } from '../survival/deaths.js';
 import { recoverItemsSkill } from '../skills/recover_items.js';
 import { systemPrompt, userBrief, RequirementsSource, BriefState } from './brief.js';
+import { waysToGet } from './requirements.js';
 
 /**
  * The decision loop (ROADMAP.md section 4). The LLM chooses step plans; code runs them and calls the LLM
@@ -111,6 +112,35 @@ function matchingEntitiesCount(bot: Bot, e: NonNullable<DoneWhen['entity_count']
 }
 
 /** Checks the done-condition from what the bot can see. Only code decides that a task is finished. */
+/** Item counts across the bot's inventory slots. */
+function heldCounts(bot: Bot): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const it of (bot.inventory as any)?.items?.() ?? []) out[it.name] = (out[it.name] ?? 0) + it.count;
+  return out;
+}
+
+/**
+ * When a done-condition names a smelted product, the task mentions its raw material, and the bot still holds some of
+ * that material, the job is not finished: a sentence saying so, else null. "Smelt the raw iron that is in the chest"
+ * means all of it; the brain once set iron_ingot >= 1, smelted 1 of 3, and the run reported success.
+ */
+export function unfinishedInputs(task: string, doneWhen: DoneWhen | undefined, held: Record<string, number>): string | null {
+  const text = task.toLowerCase();
+  for (const item of Object.keys(doneWhen?.inventory ?? {})) {
+    const name = item.replace(/^minecraft:/, '');
+    for (const way of waysToGet(name)) {
+      if (way.kind !== 'smelt') continue;
+      for (const input of way.options ?? [way.input]) {
+        const words = input.replace(/_/g, ' ');
+        if ((held[input] ?? 0) > 0 && text.includes(words)) {
+          return `the task is about the ${words}, and ${held[input]} ${input} is still in hand, not yet made into ${name}. Process all of it, and raise done_when to the full amount.`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function isDone(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn, killed?: KilledFn, hasAdvancement?: AdvancementFn): boolean {
   if (!doneWhen) return false;
   const parts: boolean[] = [];
@@ -195,6 +225,7 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn, h
   const failed = new Map<string, { cause: string; inv: string }>();
   let best = Number.POSITIVE_INFINITY;
   let stalled = 0;
+  let leftoverRejections = 0;
   // Whether the last plan changed anything: a step that gained or lost items, changed blocks, or moved the bot.
   // Intermediate work (sticks, a table) does not shrink the goal's shortfall but is still progress.
   let lastPlanProgressed = false;
@@ -246,7 +277,15 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn, h
       state.trigger = after.trigger;
       continue;
     }
-    if (isDone(o.bot, state.doneWhen, given, killed, hasAdvancement)) return finish('done', `Done-condition met: ${JSON.stringify(state.doneWhen)}.`);
+    if (isDone(o.bot, state.doneWhen, given, killed, hasAdvancement)) {
+      // The done-condition is the LLM's own; the task's raw material still in hand says the job is not finished.
+      const left = leftoverRejections < 2 ? unfinishedInputs(o.task, state.doneWhen, heldCounts(o.bot)) : null;
+      if (!left) return finish('done', `Done-condition met: ${JSON.stringify(state.doneWhen)}.`);
+      leftoverRejections++;
+      state.trigger = left;
+      state.journal.push(`Not done yet: ${left}`);
+      o.log(`[brain] done_when met but not finished: ${left}`);
+    }
     if (state.callsUsed >= callBudget) return finish('budget_exhausted', `Used all ${callBudget} decisions without finishing.`);
 
     // Progress is the shortfall against the done-condition; a decision that does not reduce it counts as a stall.
