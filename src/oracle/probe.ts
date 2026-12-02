@@ -152,6 +152,17 @@ export async function countRegion(
   return { matching, volume };
 }
 
+/** Counts entities of `type` within `radius` blocks of `(x, y, z)` using `execute if entity`. */
+export async function countEntities(rcon: RconClient, type: string, x: number, y: number, z: number, radius: number): Promise<number> {
+  const id = type.includes(':') ? type : `minecraft:${type}`;
+  const reply = await rcon.command(`execute if entity @e[type=${id},x=${x},y=${y},z=${z},distance=..${radius}]`);
+  const passed = reply.match(/Test passed,\s*count:\s*(\d+)/i);
+  if (passed) return parseInt(passed[1], 10);
+  if (/Test passed/i.test(reply)) return 1;
+  if (/Test failed/i.test(reply)) return 0;
+  throw new ProbeError(`Entity count check for ${type} failed: ${reply.trim() || '(no reply)'}`);
+}
+
 /** Item counts in a container block (chest, barrel, furnace...), or null if there is no container there. */
 export async function containerItems(rcon: RconClient, x: number, y: number, z: number): Promise<Record<string, number> | null> {
   const at = `${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)}`;

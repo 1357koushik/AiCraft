@@ -5,7 +5,9 @@ import { goals } from 'mineflayer-pathfinder';
 import { updatePathfinderMovements } from '../actions/techniques.js';
 import { body } from '../reflexes/body.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
-import { HOSTILE, bestWeaponInHand, creeperFusing } from '../reflexes/guard.js';
+import { HOSTILE, bestWeaponInHand, creeperFusing, dropAhead } from '../reflexes/guard.js';
+import { canJumpCrit, hasBowAndArrows, hasLineOfSight, meleeStrike, shootBowAt } from '../reflexes/combat.js';
+import { equipItem } from './equip.js';
 import { SkillDefinition, SkillOutcome } from './contract.js';
 import { playerEntity } from './come_to.js';
 import { sleep, stopMotion, stopPathfinder } from './world.js';
@@ -74,21 +76,72 @@ interface Threat {
   entity: any;
   /** Distance from the protected spot. */
   fromSpot: number;
+  /** Distance from the bot. */
+  fromBot: number;
+  los: boolean;
+  isArcher: boolean;
 }
 
-const ARCHER_NAMES = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
+export const ARCHER_NAMES = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
+const IMMEDIATE_THREAT_DIST = 6.5;
 
-/** Hostile mobs within `radius` of `spot`, nearest to the spot first, skipping those in `ignored` (entity id -> until). */
-export function threatsNear(entities: Iterable<any>, spot: Vec3, radius: number, ignored: Map<number, number>, now: number, self?: any, creeperBonus = 0): Threat[] {
+/**
+ * Hostile mobs within `radius` of `spot`, clear line of sight first, then immediate melee threats
+ * within 6.5 blocks of the protected spot or bot, then ranged shooters, then nearest to the spot,
+ * skipping those in `ignored` (entity id -> until).
+ */
+export function threatsNear(entities: Iterable<any>, spot: Vec3, radius: number, ignored: Map<number, number>, now: number, self?: any, creeperBonus = 0, bot?: Bot): Threat[] {
   const out: Threat[] = [];
+  const botPos = (bot as any)?.entity?.position as Vec3 | undefined;
   for (const e of entities) {
     if (e === self || !e?.position || e.isValid === false || !isGuardTarget(e.name)) continue;
     if ((ignored.get(e.id) ?? 0) > now) continue;
     const d = e.position.distanceTo(spot);
+    const isArcher = ARCHER_NAMES.has(e.name);
     // Creepers and archers are met farther out: a creeper late costs the most, and an archer hits from range.
-    if (d <= radius + (e.name === 'creeper' || ARCHER_NAMES.has(e.name) ? creeperBonus : 0)) out.push({ entity: e, fromSpot: d });
+    if (d <= radius + (e.name === 'creeper' || isArcher ? creeperBonus : 0)) {
+      const fromBot = botPos ? e.position.distanceTo(botPos) : Infinity;
+      out.push({ entity: e, fromSpot: d, fromBot, los: bot ? hasLineOfSight(bot, e) : true, isArcher });
+    }
   }
-  return out.sort((a, b) => a.fromSpot - b.fromSpot);
+  return out.sort((a, b) => {
+    if (a.los !== b.los) return a.los ? -1 : 1;
+    const aImmediate = a.fromSpot <= IMMEDIATE_THREAT_DIST || a.fromBot <= IMMEDIATE_THREAT_DIST;
+    const bImmediate = b.fromSpot <= IMMEDIATE_THREAT_DIST || b.fromBot <= IMMEDIATE_THREAT_DIST;
+    if (aImmediate !== bImmediate) return aImmediate ? -1 : 1;
+    if (!aImmediate && a.isArcher !== b.isArcher) return a.isArcher ? -1 : 1;
+    return a.fromSpot - b.fromSpot;
+  });
+}
+
+/**
+ * Computes a forward guard post ~2.5 blocks (default) from `spot` toward the nearest approaching hostile
+ * (preferring ranged shooters) within `scanRadius`, or null when none is nearby or the step is unsafe.
+ */
+export function guardPostPosition(spot: Vec3, entities: Iterable<any>, self?: any, scanRadius = 24, bot?: Bot, forwardDist = 2.5): Vec3 | null {
+  let best: any = null;
+  let bestArcher = false;
+  let bestD = Infinity;
+  for (const e of entities) {
+    if (e === self || !e?.position || e.isValid === false || !isGuardTarget(e.name)) continue;
+    const d = e.position.distanceTo(spot);
+    if (d > scanRadius) continue;
+    const isArcher = ARCHER_NAMES.has(e.name);
+    if (!best || (isArcher && !bestArcher) || (isArcher === bestArcher && d < bestD)) {
+      best = e;
+      bestArcher = isArcher;
+      bestD = d;
+    }
+  }
+  if (!best) return null;
+  const dx = best.position.x - spot.x;
+  const dz = best.position.z - spot.z;
+  const horiz = Math.hypot(dx, dz);
+  if (horiz < 0.5) return null;
+  const ux = dx / horiz;
+  const uz = dz / horiz;
+  if (bot && typeof (bot as any).blockAt === 'function' && dropAhead(bot, ux, uz)) return null;
+  return new Vec3(spot.x + ux * forwardDist, spot.y, spot.z + uz * forwardDist);
 }
 
 /** True once the clock shows morning after a night: `sawNight` is whether a time of day of NIGHT_FROM or more was seen. */
@@ -117,10 +170,17 @@ export async function creeperStrike(ctx: { bot: Bot }, e: any, swingReach: numbe
   return swung;
 }
 
-/** One step back (call every ~50 ms while backing off a creeper). */
-export function creeperBackStep(bot: Bot): void {
+/** One step back (call every ~50 ms while backing off a creeper). Stops short of a drop or lava behind the bot. */
+export function creeperBackStep(bot: Bot, creeperPos?: Vec3): void {
   bot.setControlState('sprint', false);
   bot.setControlState('forward', false);
+  const away = creeperPos
+    ? bot.entity.position.minus(creeperPos)
+    : new Vec3(Math.sin(bot.entity.yaw), 0, Math.cos(bot.entity.yaw));
+  if (typeof (bot as any).blockAt === 'function' && dropAhead(bot, away.x, away.z)) {
+    bot.setControlState('back', false);
+    return;
+  }
   bot.setControlState('back', true);
   bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
 }
@@ -165,7 +225,10 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
     const bot: any = ctx.bot;
     const evidence: string[] = [];
     const movements = updatePathfinderMovements(ctx.bot);
-    if (movements) movements.canDig = false; // Guarding never digs through the world.
+    if (movements) {
+      movements.canDig = false; // Guarding never digs through the world.
+      movements.allowSprinting = true;
+    }
     bot.pathfinder.thinkTimeout = 3000;
 
     const startedAt = Date.now();
@@ -304,16 +367,29 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
         const now = Date.now();
         const me = bot.entity.position as Vec3;
         const dSpot = me.distanceTo(spot);
-        const threats = threatsNear(Object.values(bot.entities), spot, args.radius, ignored, now, bot.entity, CREEPER_EXTRA_RADIUS);
+        const threats = threatsNear(Object.values(bot.entities), spot, args.radius, ignored, now, bot.entity, CREEPER_EXTRA_RADIUS, ctx.bot);
 
         if (threats.length === 0) {
-          // Nothing to fight: stay close to the protected spot.
-                    if (now < backoffUntil) {
+          // Nothing in active range: position slightly forward toward approaching mobs, or stay close to the spot.
+          if (now < backoffUntil) {
             await sleep(60);
             continue;
           }
           bot.clearControlStates();
-          if (dSpot > STAY + 1) {
+          const forwardPost = args.player
+            ? guardPostPosition(spot, Object.values(bot.entities), bot.entity, args.radius + CREEPER_EXTRA_RADIUS + 4, ctx.bot, 4.5)
+            : null;
+          if (forwardPost) {
+            if (me.distanceTo(forwardPost) > 1.2) {
+              setGoal(
+                new goals.GoalNear(forwardPost.x, forwardPost.y, forwardPost.z, 1),
+                `idle-forward-${Math.round(forwardPost.x)},${Math.round(forwardPost.z)}`
+              );
+            } else if (bot.pathfinder.goal && goalFor !== null) {
+              stopPathfinder(ctx.bot);
+              goalFor = null;
+            }
+          } else if (dSpot > STAY + 1) {
             if (args.player) setGoal(new goals.GoalFollow(playerEntity(ctx.bot, args.player)!, STAY - 1), 'idle-follow');
             else setGoal(new goals.GoalNear(spot.x, spot.y, spot.z, STAY - 1), 'idle-near');
           } else if (bot.pathfinder.goal && goalFor !== null && dSpot <= STAY) {
@@ -340,7 +416,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
         if (e.name === 'creeper') {
           // Step back after a hit so the fuse (which only runs within about 3 blocks) resets.
           if (now < backoffUntil) {
-            creeperBackStep(ctx.bot);
+            creeperBackStep(ctx.bot, e.position);
             await sleep(50);
             continue;
           }
@@ -360,9 +436,31 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
           continue;
         }
 
-        // Any other hostile mob: close in, then swing at the sword's pace. (The reflex takes over at 4.5 blocks anyway.)
+        // Ranged option: shoot a bow at clear-LOS threats that are still far away, if arrows are held.
+        if (d > 6 && d <= 18 && t.los && hasBowAndArrows(ctx.bot) && Date.now() - lastSwing >= 1200) {
+          stopPathfinder(ctx.bot);
+          goalFor = null;
+          if (!(await equipItem(ctx.bot, 'bow', 'hand'))) {
+            if (await shootBowAt(ctx.bot, e)) lastSwing = Date.now();
+          }
+          await sleep(100);
+          continue;
+        }
+        // Any other hostile mob: close in, sprinting to intercept ranged shooters fast, then swing at the sword's pace.
         if (d > SWING_REACH) {
-          setGoal(new goals.GoalFollow(e, 1.5), `chase-${e.id}`);
+          setGoal(new goals.GoalFollow(e, 1.0), `chase-${e.id}`);
+          if (
+            t.isArcher &&
+            t.los &&
+            Math.abs(e.position.y - me.y) < 1.2 &&
+            typeof bot.blockAt === 'function' &&
+            !dropAhead(ctx.bot, e.position.x - me.x, e.position.z - me.z) &&
+            !bot.pathfinder.isMoving?.()
+          ) {
+            await bot.lookAt(e.position.offset(0, (e.height ?? 1.8) * 0.8, 0), true);
+            bot.setControlState('forward', true);
+            bot.setControlState('sprint', true);
+          }
           await sleep(100);
           continue;
         }
@@ -371,7 +469,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
         await bestWeaponInHand(ctx.bot);
         await bot.lookAt(e.position.offset(0, (e.height ?? 1.8) * 0.8, 0), true);
         if (Date.now() - lastSwing >= SWING_MS && e.isValid !== false && !body.reflexActive) {
-          bot.attack(e);
+          await meleeStrike(ctx.bot, e, { crit: threats.length === 1 && canJumpCrit(ctx.bot), sprintReset: true });
           lastSwing = Date.now();
         }
         await sleep(100);

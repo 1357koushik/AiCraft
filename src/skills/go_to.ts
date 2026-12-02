@@ -4,6 +4,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { updatePathfinderMovements } from '../actions/techniques.js';
 import { getPlaces, normalizeName } from '../memory/places.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, FailureCause } from './contract.js';
+import { crossWaterByBoat } from './boat.js';
 
 /**
  * go_to: walk to a point. No distance cap: a long trip is split into legs of at most LEG blocks so the
@@ -93,6 +94,9 @@ export async function travel(ctx: SkillContext, x: number, y: number, z: number,
 
   for (let leg = 0; leg < 200; leg++) {
     if (ctx.signal.aborted) return result(false, 'Cancelled while walking.', 'interrupted');
+    const boat = await crossWaterByBoat(ctx, Math.floor(x) + 0.5, Math.floor(z) + 0.5, range);
+    if (ctx.signal.aborted) return result(false, 'Cancelled while walking.', 'interrupted');
+    if (boat.used) watchdog.touch();
     const p = bot.entity.position;
     const flat = Math.hypot(p.x - (Math.floor(x) + 0.5), p.z - (Math.floor(z) + 0.5));
     let goal: any;

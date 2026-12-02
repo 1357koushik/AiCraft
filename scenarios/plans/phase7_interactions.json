@@ -1,0 +1,80 @@
+{
+  "id": "phase7_interactions",
+  "seed": "20261109",
+  "timeoutSec": 180,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 115",
+    "fill 94 120 94 114 120 114 stone",
+    "fill 94 121 94 114 128 114 air",
+    "setblock 100 121 100 smithing_table",
+    "setblock 102 121 100 enchanting_table",
+    "setblock 104 121 100 grindstone",
+    "summon sheep 106.5 121 100.5 {PersistenceRequired:1b,Color:0b}",
+    "tp dragonai 98.5 121 100.5",
+    "time set day",
+    "xp set dragonai 5 levels",
+    "give dragonai diamond_sword 1",
+    "give dragonai netherite_ingot 1",
+    "give dragonai netherite_upgrade_smithing_template 1",
+    "give dragonai iron_pickaxe 1",
+    "give dragonai lapis_lazuli 4",
+    "give dragonai shears 1"
+  ],
+  "plan": {
+    "notes": "Upgrade diamond_sword to netherite_sword at smithing_table, enchant iron_pickaxe, disenchant at grindstone, and shear a sheep.",
+    "steps": [
+      {
+        "skill": "use_station",
+        "args": {
+          "station": "smithing_table",
+          "template": "netherite_upgrade_smithing_template",
+          "input": "diamond_sword",
+          "input2": "netherite_ingot",
+          "x": 100,
+          "y": 121,
+          "z": 100
+        }
+      },
+      {
+        "skill": "use_station",
+        "args": {
+          "station": "enchanting_table",
+          "input": "iron_pickaxe",
+          "choice": 0,
+          "x": 102,
+          "y": 121,
+          "z": 100
+        }
+      },
+      {
+        "skill": "use_station",
+        "args": {
+          "station": "grindstone",
+          "input": "iron_pickaxe",
+          "x": 104,
+          "y": 121,
+          "z": 100
+        }
+      },
+      {
+        "skill": "interact_entity",
+        "args": {
+          "action": "shear",
+          "entity": "sheep"
+        }
+      }
+    ]
+  },
+  "expect": {
+    "inventory": {
+      "netherite_sword": ">=1",
+      "iron_pickaxe": ">=1",
+      "white_wool": ">=1"
+    },
+    "stats": {
+      "picked_up:white_wool": ">=1"
+    },
+    "maxDeaths": 0
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "build_golems",
+  "text": "build 1 snow golem at 100 121 100",
+  "timeoutSec": 120,
+  "callBudget": 4,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 115",
+    "fill 94 120 94 110 120 110 stone",
+    "fill 94 121 94 110 128 110 air",
+    "tp dragonai 97.5 121 100.5",
+    "time set day",
+    "give dragonai snow_block 2",
+    "give dragonai carved_pumpkin 1"
+  ],
+  "expect": {
+    "entities": [
+      { "type": "snow_golem", "x": 100, "y": 121, "z": 100, "radius": 20, "count": ">=1" }
+    ],
+    "maxDeaths": 0
+  }
+}

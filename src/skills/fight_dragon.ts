@@ -1,0 +1,315 @@
+import { z } from 'zod';
+import type { Bot } from 'mineflayer';
+import { Vec3 } from 'vec3';
+import { bestWeaponInHand, dropAhead } from '../reflexes/guard.js';
+import { canJumpCrit, hasBowAndArrows, meleeStrike, shootBowAt } from '../reflexes/combat.js';
+import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
+import { equipItem } from './equip.js';
+import { travel } from './go_to.js';
+import { placeSkill } from './place.js';
+import { bagCounts } from './store.js';
+import { sleep } from './world.js';
+
+/**
+ * fight_dragon: End combat skill that bridges void gaps from the obsidian spawn platform toward (0, y, 0),
+ * destroys `end_crystal`s (bow or close melee), avoids `area_effect_cloud` dragon breath hazards,
+ * shoots the airborne dragon with a bow when possible, and strikes with melee when perched over the center
+ * fountain `(0, y, 0)` until `ender_dragon` dies (or all crystals are cleared when `crystalsOnly: true`).
+ */
+
+const Args = z.object({
+  timeoutSec: z.number().int().min(30).max(900).default(360),
+  crystalsOnly: z.boolean().default(false),
+});
+type DragonArgs = z.infer<typeof Args>;
+
+export const BRIDGE_SCAFFOLDS = ['cobblestone', 'end_stone', 'netherrack', 'dirt', 'oak_planks', 'stone'] as const;
+const FLUID_OR_AIR = /^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava)$/;
+
+export function isDragonPerched(dragonPos: Vec3, centerY = 64): boolean {
+  return Math.hypot(dragonPos.x, dragonPos.z) <= 8 && dragonPos.y <= centerY + 8;
+}
+
+/** Normalized horizontal unit vector pointing from `pos` toward `(0, z=0)`. */
+export function bridgeDirectionToOrigin(pos: { x: number; z: number }): Vec3 {
+  const dx = -pos.x;
+  const dz = -pos.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return new Vec3(-1, 0, 0);
+  return new Vec3(dx / len, 0, dz / len);
+}
+
+/** First available solid bridging block carried by the bot, or null if none. */
+export function pickBridgeScaffold(bot: Bot): string | null {
+  const bag = bagCounts(bot);
+  return BRIDGE_SCAFFOLDS.find((name) => (bag[name] ?? 0) > 0) ?? null;
+}
+
+function isSolidBlock(b: any): boolean {
+  return Boolean(b) && b.boundingBox === 'block' && !FLUID_OR_AIR.test(b.name ?? '');
+}
+
+/**
+ * True when the bot is outside the main End island (`distanceTo(0, 64, 0) > 65`) and at least one
+ * intermediate column toward `(0, y, 0)` has air/void underneath instead of solid terrain.
+ */
+export function needsVoidBridge(bot: Bot): boolean {
+  const pos = bot?.entity?.position;
+  if (!pos) return false;
+  if (pos.distanceTo(new Vec3(0, 64, 0)) <= 65) return false;
+  if (typeof bot.blockAt !== 'function') return false;
+
+  const dir = bridgeDirectionToOrigin(pos);
+  const baseY = Math.floor(pos.y) - 1;
+  for (let step = 1; step <= 6; step++) {
+    const cx = Math.floor(pos.x + dir.x * step);
+    const cz = Math.floor(pos.z + dir.z * step);
+    const top = bot.blockAt(new Vec3(cx, baseY, cz));
+    if (!top) continue; // unloaded chunk
+    let hasSolid = false;
+    for (let dy = 0; dy >= -6; dy--) {
+      if (isSolidBlock(bot.blockAt(new Vec3(cx, baseY + dy, cz)))) {
+        hasSolid = true;
+        break;
+      }
+    }
+    if (!hasSolid) return true;
+  }
+  return false;
+}
+
+/** Chooses melee, bow, or approach based on distance to crystal and bow/arrow availability. */
+export function crystalEngageMode(dist: number, hasBow: boolean): 'melee' | 'bow' | 'approach' {
+  if (dist <= 4.2 || (!hasBow && dist <= 4.5)) return 'melee';
+  if (hasBow && dist <= 28) return 'bow';
+  return 'approach';
+}
+
+function isCrystalGone(bot: Bot, crystal: any): boolean {
+  return (crystal as any).isValid === false || !bot.entities?.[crystal.id];
+}
+
+function findEntity(bot: Bot, name: string, maxDist = 128): any | null {
+  const me = bot.entity?.position;
+  if (!me) return null;
+  let best: any = null;
+  let bestD = maxDist;
+  for (const e of Object.values(bot.entities ?? {})) {
+    if (!e || !e.position || (e as any).isValid === false || e.name !== name) continue;
+    const d = e.position.distanceTo(me);
+    if (d < bestD) {
+      bestD = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
+function nearestBreathCloud(bot: Bot): any | null {
+  return findEntity(bot, 'area_effect_cloud', 5);
+}
+
+/** Places one scaffold block ahead toward `(0, y, 0)` and sneak-walks onto it safely. */
+async function bridgeStepTowardOrigin(ctx: SkillContext, scaffold: string): Promise<boolean> {
+  const bot = ctx.bot;
+  const pos = bot.entity.position;
+  const floorY = Math.floor(pos.y) - 1;
+  const cx = Math.floor(pos.x);
+  const cz = Math.floor(pos.z);
+
+  const stepX = Math.abs(pos.x) >= Math.abs(pos.z) ? (pos.x >= 0 ? -1 : 1) : 0;
+  const stepZ = stepX === 0 ? (pos.z >= 0 ? -1 : 1) : 0;
+  const nx = cx + stepX;
+  const nz = cz + stepZ;
+
+  // If the island cliff meets us at body level, stop bridging so travel can climb.
+  if (isSolidBlock(bot.blockAt(new Vec3(nx, floorY + 1, nz)))) {
+    return false;
+  }
+
+  const targetCell = bot.blockAt(new Vec3(nx, floorY, nz));
+  if (!isSolidBlock(targetCell)) {
+    const res = await runSkill(placeSkill, ctx, { item: scaffold, x: nx, y: floorY, z: nz });
+    if (res.status !== 'done' && !isSolidBlock(bot.blockAt(new Vec3(nx, floorY, nz)))) {
+      return false;
+    }
+  }
+
+  if (
+    isSolidBlock(bot.blockAt(new Vec3(nx, floorY, nz))) &&
+    !isSolidBlock(bot.blockAt(new Vec3(nx, floorY + 1, nz))) &&
+    !isSolidBlock(bot.blockAt(new Vec3(nx, floorY + 2, nz)))
+  ) {
+    const dest = new Vec3(nx + 0.5, floorY + 1, nz + 0.5);
+    await bot.lookAt(dest.offset(0, 1.6, 0), true);
+    bot.setControlState('sneak', true);
+    bot.setControlState('forward', true);
+    const until = Date.now() + 900;
+    while (Date.now() < until && !ctx.signal.aborted) {
+      if (Math.hypot(bot.entity.position.x - dest.x, bot.entity.position.z - dest.z) <= 0.45) break;
+      await sleep(50);
+    }
+    bot.clearControlStates();
+    return true;
+  }
+  return false;
+}
+
+function evaluate(bot: Bot, args: DragonArgs): Precondition {
+  if (!args.crystalsOnly && bot.game?.dimension && !String(bot.game.dimension).includes('the_end')) {
+    return { ok: false, cause: 'unreachable', message: `Must be in the_end to fight the dragon (currently in ${bot.game.dimension}).`, fix: 'enter the End portal first' };
+  }
+  if (needsVoidBridge(bot) && !pickBridgeScaffold(bot)) {
+    return { ok: false, cause: 'missing_item', message: 'Separated from the End island by void and carrying no scaffold blocks to bridge.', fix: 'obtain cobblestone or other solid scaffold blocks' };
+  }
+  return { ok: true };
+}
+
+export const fightDragonSkill: SkillDefinition<DragonArgs> = {
+  name: 'fight_dragon',
+  summary: 'fight_dragon {timeoutSec?=360, crystalsOnly?=false}: bridge End void if needed, break End crystals, evade dragon breath clouds, and kill the Ender Dragon until it dies.',
+  args: Args,
+  check(ctx, args) {
+    return evaluate(ctx.bot, args);
+  },
+  async run(ctx, args): Promise<SkillOutcome> {
+    const bot = ctx.bot;
+    const pre = evaluate(bot, args);
+    if (!pre.ok) return { status: 'failed', cause: pre.cause, message: pre.message, fix: pre.fix, evidence: [] };
+    const evidence: string[] = [];
+    const deadline = Date.now() + args.timeoutSec * 1000;
+    let crystalsBroken = 0;
+    let dragonSeen = false;
+    let bridged = false;
+
+    while (Date.now() < deadline && !ctx.signal.aborted) {
+      // 1. Dodge dragon breath clouds immediately.
+      const breath = nearestBreathCloud(bot);
+      if (breath) {
+        const away = bot.entity.position.minus(breath.position);
+        if (!dropAhead(bot, away.x, away.z)) {
+          await bot.lookAt(bot.entity.position.plus(new Vec3(away.x, 0, away.z).normalize().scaled(4)).offset(0, 1.6, 0), true);
+          bot.setControlState('forward', true);
+          bot.setControlState('sprint', true);
+          await sleep(400);
+          bot.clearControlStates();
+          continue;
+        }
+      }
+
+      // 2. Break remaining End crystals when already in melee/bow range, or bridge void first.
+      const crystal = findEntity(bot, 'end_crystal', 128);
+      if (crystal) {
+        const d = crystal.position.distanceTo(bot.entity.position);
+        const mode = crystalEngageMode(d, hasBowAndArrows(bot));
+        if (mode === 'melee') {
+          await bot.lookAt(crystal.position.offset(0, 0.5, 0), true);
+          bot.attack(crystal);
+          for (let i = 0; i < 4 && !isCrystalGone(bot, crystal) && !ctx.signal.aborted; i++) {
+            await sleep(100);
+          }
+          if (isCrystalGone(bot, crystal)) {
+            crystalsBroken++;
+            evidence.push(`destroyed end_crystal by melee at ${crystal.position.floored()}`);
+          }
+          continue;
+        }
+        if (mode === 'bow') {
+          if (!(await equipItem(bot, 'bow', 'hand'))) {
+            if (await shootBowAt(bot, crystal, 1100)) {
+              for (let i = 0; i < 8 && !isCrystalGone(bot, crystal) && !ctx.signal.aborted; i++) {
+                await sleep(100);
+              }
+              if (isCrystalGone(bot, crystal)) {
+                crystalsBroken++;
+                evidence.push(`destroyed end_crystal with bow at ${crystal.position.floored()}`);
+              }
+            }
+            continue;
+          }
+        }
+      }
+
+      if (needsVoidBridge(bot)) {
+        const scaffold = pickBridgeScaffold(bot);
+        if (!scaffold) {
+          return { status: 'failed', cause: 'missing_item', message: 'Ran out of scaffold blocks while bridging the End void.', fix: 'bring more solid blocks', evidence };
+        }
+        if (await bridgeStepTowardOrigin(ctx, scaffold)) {
+          if (!bridged) {
+            bridged = true;
+            evidence.push(`bridged End void toward (0, 0) using ${scaffold}`);
+          }
+          continue;
+        }
+      }
+
+      if (crystal) {
+        if (hasBowAndArrows(bot)) {
+          await travel(ctx, crystal.position.x, Math.round(bot.entity.position.y), crystal.position.z, 12);
+          continue;
+        }
+        if (crystal.position.y - bot.entity.position.y <= 5) {
+          await travel(ctx, crystal.position.x, crystal.position.y, crystal.position.z, 3);
+          continue;
+        }
+      }
+
+      if (!crystal && args.crystalsOnly) {
+        await sleep(250);
+        if (!findEntity(bot, 'end_crystal', 128)) {
+          evidence.push(`crystals broken: ${crystalsBroken}`);
+          return { status: 'done', message: `Cleared ${crystalsBroken} End crystal(s).`, evidence };
+        }
+      }
+
+      // 3. Engage Ender Dragon.
+      const dragon = findEntity(bot, 'ender_dragon', 128);
+      if (!dragon) {
+        if (dragonSeen) {
+          evidence.push(`crystals broken: ${crystalsBroken}; ender_dragon defeated`);
+          return { status: 'done', message: `Defeated the Ender Dragon (broke ${crystalsBroken} crystal(s)).`, evidence };
+        }
+        // Check if exit portal already open.
+        const portalId = (bot.registry as any).blocksByName?.end_portal?.id;
+        if (portalId && bot.findBlock({ matching: portalId, maxDistance: 64 })) {
+          return { status: 'done', message: 'The End exit portal is already open.', evidence };
+        }
+        if (Math.hypot(bot.entity.position.x, bot.entity.position.z) > 24 && !needsVoidBridge(bot)) {
+          await travel(ctx, 0, 64, 0, 12);
+          continue;
+        }
+        await sleep(500);
+        continue;
+      }
+      dragonSeen = true;
+
+      if (isDragonPerched(dragon.position)) {
+        const d = dragon.position.distanceTo(bot.entity.position);
+        if (d > 4.2) {
+          await travel(ctx, 0, Math.round(dragon.position.y), 0, 3);
+        } else {
+          await bestWeaponInHand(bot);
+          await meleeStrike(bot, dragon, { crit: canJumpCrit(bot), sprintReset: true });
+          await sleep(650);
+        }
+      } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 28) {
+        if (!(await equipItem(bot, 'bow', 'hand'))) {
+          await shootBowAt(bot, dragon, 1000);
+        }
+        await sleep(300);
+      } else {
+        // Wait near the center fountain for the next perch phase.
+        if (Math.hypot(bot.entity.position.x, bot.entity.position.z) > 12) {
+          await travel(ctx, 0, Math.round(bot.entity.position.y), 0, 6);
+        } else {
+          await sleep(400);
+        }
+      }
+    }
+
+    evidence.push(`crystals broken: ${crystalsBroken}`);
+    if (ctx.signal.aborted) return { status: 'interrupted', cause: 'interrupted', message: 'Dragon fight cancelled.', evidence };
+    return { status: 'partial', cause: 'no_progress', message: `Dragon fight timed out after ${args.timeoutSec} s.`, evidence };
+  },
+};

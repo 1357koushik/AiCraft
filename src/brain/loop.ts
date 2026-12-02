@@ -1,10 +1,10 @@
 import type { Bot } from 'mineflayer';
-import { HandoverTally, KillTally, GivenFn, KilledFn } from './handovers.js';
+import { AdvancementFn, AdvancementTally, HandoverTally, KillTally, GivenFn, KilledFn } from './handovers.js';
 import { Vec3 } from 'vec3';
 import { runPlan, runSkill, SkillRegistry, StepPlan, StepRecord } from '../skills/contract.js';
 import { parseComparison, compare } from '../oracle/expect.js';
 import { ChatClient } from './llm_client.js';
-import { parseDecision, planRunsUntilStopped, DoneWhen } from './decision.js';
+import { formatTaskNotes, parseDecision, planRunsUntilStopped, DoneWhen } from './decision.js';
 import { watchDeaths, whyNotRecoverable, describeItems, DeathRecord } from '../survival/deaths.js';
 import { recoverItemsSkill } from '../skills/recover_items.js';
 import { systemPrompt, userBrief, RequirementsSource, BriefState } from './brief.js';
@@ -80,8 +80,38 @@ function blockMatches(bot: Bot, x: number, y: number, z: number, want: string): 
   });
 }
 
+function regionMismatches(bot: Bot, r: NonNullable<DoneWhen['region']>): number {
+  const lo = [0, 1, 2].map((i) => Math.floor(Math.min(r.from[i], r.to[i])));
+  const hi = [0, 1, 2].map((i) => Math.floor(Math.max(r.from[i], r.to[i])));
+  const vol = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+  if (vol > 4096) return 1;
+  let bad = 0;
+  for (let x = lo[0]; x <= hi[0]; x++) {
+    for (let y = lo[1]; y <= hi[1]; y++) {
+      for (let z = lo[2]; z <= hi[2]; z++) {
+        const m = blockMatches(bot, x, y, z, r.block);
+        if (m === null) return 1;
+        if (r.mode === 'none' ? m : !m) bad++;
+      }
+    }
+  }
+  return bad;
+}
+
+function matchingEntitiesCount(bot: Bot, e: NonNullable<DoneWhen['entity_count']>): number {
+  const want = e.type.replace(/^minecraft:/, '');
+  const center = new Vec3(e.x, e.y, e.z);
+  let count = 0;
+  for (const ent of Object.values(bot.entities ?? {})) {
+    if (!ent || !ent.position || (ent as any).isValid === false) continue;
+    if ((ent.name ?? '').replace(/^minecraft:/, '') !== want) continue;
+    if (ent.position.distanceTo(center) <= e.radius) count++;
+  }
+  return count;
+}
+
 /** Checks the done-condition from what the bot can see. Only code decides that a task is finished. */
-export function isDone(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn, killed?: KilledFn): boolean {
+export function isDone(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn, killed?: KilledFn, hasAdvancement?: AdvancementFn): boolean {
   if (!doneWhen) return false;
   const parts: boolean[] = [];
   if (doneWhen.given) {
@@ -93,9 +123,13 @@ export function isDone(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn
     parts.push(Object.entries(doneWhen.inventory).every(([item, expr]) => compare(have[item.replace(/^minecraft:/, '')] ?? 0, parseComparison(expr))));
   }
   if (doneWhen.blocks?.length) parts.push(doneWhen.blocks.every((b) => blockMatches(bot, b.x, b.y, b.z, b.block) === true));
+  if (doneWhen.region) parts.push(regionMismatches(bot, doneWhen.region) === 0);
+  if (doneWhen.entity_count) parts.push(compare(matchingEntitiesCount(bot, doneWhen.entity_count), parseComparison(doneWhen.entity_count.count)));
   if (doneWhen.food_at_least !== undefined) parts.push((bot.food ?? 0) >= doneWhen.food_at_least);
   if (doneWhen.killed) parts.push(Boolean(killed) && Object.entries(doneWhen.killed).every(([mob, n]) => killed!(mob) >= n));
   if (doneWhen.time_of_day !== undefined) parts.push(compare(Number(bot.time?.timeOfDay ?? 0), parseComparison(doneWhen.time_of_day)));
+  if (doneWhen.advancement) parts.push(Boolean(hasAdvancement?.(doneWhen.advancement)));
+  if (doneWhen.dimension) parts.push(String(bot.game?.dimension ?? '').replace(/^minecraft:/, '') === doneWhen.dimension.replace(/^minecraft:/, ''));
   if (doneWhen.near) {
     const n = doneWhen.near;
     parts.push(bot.entity.position.distanceTo(new Vec3(n.x + 0.5, n.y, n.z + 0.5)) <= n.range + 0.5);
@@ -104,15 +138,23 @@ export function isDone(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn
 }
 
 /** How far the bot is from the done-condition: missing items, wrong blocks, and distance. Lower is better. */
-function shortfall(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn, killed?: KilledFn): number {
+function shortfall(bot: Bot, doneWhen: DoneWhen | undefined, given?: GivenFn, killed?: KilledFn, hasAdvancement?: AdvancementFn): number {
   if (!doneWhen) return Number.POSITIVE_INFINITY;
   const have = inventory(bot);
   let missing = 0;
   if (doneWhen.given) for (const [item, n] of Object.entries(doneWhen.given.items)) missing += Math.max(0, n - (given?.(doneWhen.given.player, item) ?? 0));
   for (const b of doneWhen.blocks ?? []) if (blockMatches(bot, b.x, b.y, b.z, b.block) !== true) missing++;
+  if (doneWhen.region) missing += regionMismatches(bot, doneWhen.region);
+  if (doneWhen.entity_count) {
+    const c = parseComparison(doneWhen.entity_count.count);
+    const haveEnts = matchingEntitiesCount(bot, doneWhen.entity_count);
+    if (c.op === '>=' || c.op === '>' || c.op === '==') missing += Math.max(0, c.value + (c.op === '>' ? 1 : 0) - haveEnts);
+  }
   if (doneWhen.food_at_least !== undefined) missing += Math.max(0, doneWhen.food_at_least - (bot.food ?? 0));
   for (const [mob, n] of Object.entries(doneWhen.killed ?? {})) missing += Math.max(0, n - (killed?.(mob) ?? 0));
   if (doneWhen.time_of_day !== undefined && !compare(Number(bot.time?.timeOfDay ?? 0), parseComparison(doneWhen.time_of_day))) missing++;
+  if (doneWhen.advancement && !hasAdvancement?.(doneWhen.advancement)) missing++;
+  if (doneWhen.dimension && String(bot.game?.dimension ?? '').replace(/^minecraft:/, '') !== doneWhen.dimension.replace(/^minecraft:/, '')) missing++;
   if (doneWhen.near) {
     const n = doneWhen.near;
     missing += Math.max(0, Math.floor(bot.entity.position.distanceTo(new Vec3(n.x + 0.5, n.y, n.z + 0.5)) - n.range));
@@ -130,15 +172,17 @@ const stepKey = (skill: string, args: unknown) => `${skill} ${JSON.stringify(arg
 export async function runBrain(o: BrainOptions): Promise<BrainResult> {
   const tally = new HandoverTally(o.bot);
   const kills = new KillTally(o.bot);
+  const advs = new AdvancementTally(o.bot);
   try {
-    return await runBrainWith(o, tally.given, kills.killed);
+    return await runBrainWith(o, tally.given, kills.killed, advs.has);
   } finally {
+    advs.dispose();
     kills.dispose();
     tally.dispose();
   }
 }
 
-async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): Promise<BrainResult> {
+async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn, hasAdvancement: AdvancementFn): Promise<BrainResult> {
   const callBudget = o.callBudget ?? 12;
   const stallLimit = o.stallLimit ?? 4;
   const knownItems = new Set(Object.keys((o.bot.registry as any).itemsByName));
@@ -157,6 +201,8 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
 
   const deaths = watchDeaths(o.bot);
   const startedAt = Date.now();
+  let lastReviewAt = startedAt;
+  let stepsSinceReview = 0;
   /**
    * After a death: wait for the respawn, go back for the drops by code (no LLM call needed to decide that), and
    * tell the LLM what happened so it can carry on with the task from the new situation.
@@ -200,11 +246,11 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
       state.trigger = after.trigger;
       continue;
     }
-    if (isDone(o.bot, state.doneWhen, given, killed)) return finish('done', `Done-condition met: ${JSON.stringify(state.doneWhen)}.`);
+    if (isDone(o.bot, state.doneWhen, given, killed, hasAdvancement)) return finish('done', `Done-condition met: ${JSON.stringify(state.doneWhen)}.`);
     if (state.callsUsed >= callBudget) return finish('budget_exhausted', `Used all ${callBudget} decisions without finishing.`);
 
     // Progress is the shortfall against the done-condition; a decision that does not reduce it counts as a stall.
-    const now = shortfall(o.bot, state.doneWhen, given, killed);
+    const now = shortfall(o.bot, state.doneWhen, given, killed, hasAdvancement);
     if (now < best || lastPlanProgressed) {
       best = Math.min(best, now);
       stalled = 0;
@@ -238,10 +284,10 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
     }
     if (!parsed || !parsed.ok) return finish('llm_error', `No valid decision: ${parsed && !parsed.ok ? parsed.error : 'none'}.`);
     const d = parsed.decision;
-    state.notes = d.notes;
+    state.notes = formatTaskNotes(d.notes);
     // A plan that only looks (inspect a chest to answer "what's in it?") needs no done_when: run it, then ask for the answer.
     const lookOnly = parsed.plan?.steps.every((s) => o.registry.get(s.skill)?.readOnly === true) ?? false;
-    if (lookOnly && !d.standing && !state.doneWhen && (!d.done_when || isDone(o.bot, d.done_when, given, killed))) {
+    if (lookOnly && !d.standing && !state.doneWhen && (!d.done_when || isDone(o.bot, d.done_when, given, killed, hasAdvancement))) {
       o.log(`[brain] look: ${parsed.plan!.steps.map((s) => stepKey(s.skill, s.args)).join(' -> ')}`);
       const look = await runPlan(parsed.plan!, o.registry, { bot: o.bot, signal: o.signal, log: o.log });
       result.steps.push(...look.steps);
@@ -259,7 +305,7 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
     // The LLM may tighten its done-condition once it learns more (e.g. how much a chest holds),
     // but a new condition that is already true is refused, so it cannot be used to declare success.
     if (d.done_when && state.doneWhen && JSON.stringify(d.done_when) !== JSON.stringify(state.doneWhen)) {
-      if (isDone(o.bot, d.done_when, given, killed)) {
+      if (isDone(o.bot, d.done_when, given, killed, hasAdvancement)) {
         state.journal.push(`Kept done_when ${JSON.stringify(state.doneWhen)}; the proposed ${JSON.stringify(d.done_when)} is already true.`);
       } else {
         state.journal.push(`done_when changed from ${JSON.stringify(state.doneWhen)} to ${JSON.stringify(d.done_when)}.`);
@@ -271,14 +317,14 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
       // A condition that is already true before any step has run cannot tell whether the task was done.
       // Kills and handovers are counted from this task's start, so if they are already met it happened during the task.
       const sinceTaskStart = Object.keys(d.done_when).every((k) => k === 'killed' || k === 'given');
-      if (result.steps.length === 0 && !sinceTaskStart && isDone(o.bot, d.done_when, given, killed) && !d.answer && !d.give_up && !d.ask_owner) {
+      if (result.steps.length === 0 && !sinceTaskStart && isDone(o.bot, d.done_when, given, killed, hasAdvancement) && !d.answer && !d.give_up && !d.ask_owner) {
         state.trigger = `Your done_when ${JSON.stringify(d.done_when)} is already true now, before anything was done, so it cannot show the task was finished. Describe the end state the owner asked for (for a block, include its state, e.g. "lever[powered=true]").`;
         state.journal.push(`Rejected done_when ${JSON.stringify(d.done_when)}: already true at the start.`);
         o.log(`[brain] rejected done_when that is already true: ${JSON.stringify(d.done_when)}`);
         continue;
       }
       state.doneWhen = d.done_when;
-      best = shortfall(o.bot, state.doneWhen, given, killed);
+      best = shortfall(o.bot, state.doneWhen, given, killed, hasAdvancement);
       o.log(`[brain] done_when ${JSON.stringify(d.done_when)}`);
     }
     if (d.answer) return finish('answered', d.answer);
@@ -288,7 +334,7 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
       state.trigger = 'You did not set done_when. Set it in this reply (or send "answer" if the task is only a question).';
       continue;
     }
-    if (isDone(o.bot, state.doneWhen, given, killed)) continue;
+    if (isDone(o.bot, state.doneWhen, given, killed, hasAdvancement)) continue;
     // after_plan is only for a timed duty: without a step that has `minutes`, the plan's end proves nothing.
     if (state.doneWhen.after_plan && !parsed.plan!.steps.some((s) => typeof (s.args as any)?.minutes === 'number')) {
       state.doneWhen = undefined;
@@ -357,9 +403,17 @@ async function runBrainWith(o: BrainOptions, given: GivenFn, killed: KilledFn): 
       continue;
     }
     if (run.outcome === 'completed' && state.doneWhen?.after_plan) return finish('done', 'The timed duty ran to its end.');
+    stepsSinceReview += run.steps.length;
+    const reviewDue = run.outcome === 'completed' && (stepsSinceReview >= 6 || Date.now() - lastReviewAt >= 90_000);
+    if (reviewDue) {
+      stepsSinceReview = 0;
+      lastReviewAt = Date.now();
+    }
     state.trigger =
       run.outcome === 'completed'
-        ? 'Your plan finished. Check DONE WHEN and decide what is left.'
+        ? reviewDue
+          ? 'Long stretch finished. Review YOUR NOTES, check DONE WHEN and decide the next milestone.'
+          : 'Your plan finished. Check DONE WHEN and decide what is left.'
         : run.outcome === 'invalid'
           ? `Your plan was rejected: ${run.message}`
           : `A step did not finish: ${run.message}`;

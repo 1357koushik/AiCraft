@@ -288,7 +288,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (e.name === 'creeper') {
           // Hit and step back, as guard does, so the fuse (inside about 3 blocks) cannot run.
           if (now < backoffUntil) {
-            creeperBackStep(ctx.bot);
+            creeperBackStep(ctx.bot, e.position);
             await sleep(50);
             continue;
           }

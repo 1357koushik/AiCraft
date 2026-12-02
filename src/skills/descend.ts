@@ -423,3 +423,51 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
     };
   },
 };
+
+/**
+ * Safely branch-mines a 2x1 horizontal tunnel at depth (avoiding lava/water/bedrock, bridging gaps,
+ * placing torches, and crafting stone pickaxes if needed) until any block in `targetBlocks` appears within 48 blocks.
+ */
+export async function branchMineForOre(ctx: SkillContext, targetBlocks: string[], maxSteps = 48): Promise<boolean> {
+  const bot = ctx.bot;
+  const hasOre = () => Boolean(bot.findBlock({ matching: (b: any) => targetBlocks.includes(b.name), maxDistance: 48 }));
+  if (hasOre()) return true;
+  let heading = 0;
+  let nextCraftTry = 0;
+  for (let step = 0; step < maxSteps && !ctx.signal.aborted; step++) {
+    if (hasOre()) return true;
+    if (!bot.inventory.items().some((i) => LOW_TIER.test(i.name)) && Date.now() >= nextCraftTry) {
+      const made = await replaceDigPickaxe(ctx);
+      if (made && !made.startsWith('done')) nextCraftTry = Date.now() + 60000;
+    }
+    if (!digPickaxeName(bot.inventory.items().map((i) => i.name))) return false;
+    await holdPickaxe(bot);
+    const feet = bot.entity.position.floored();
+    let moved = false;
+    for (const turn of [0, 1, 3, 2]) {
+      const h = HEADINGS[(heading + turn) % 4];
+      const bridgeable = countItems(bot, (n) => n === 'cobblestone') > 0;
+      const hz = stepHazard((p) => nameAt(bot, p), (p) => solid(bot, p), feet, h, 0);
+      if (hz && !(bridgeable && hz.startsWith('no solid floor'))) continue;
+      const front = feet.plus(h);
+      if (!(await clearCell(bot, front.offset(0, 1, 0), ctx.signal))) continue;
+      if (!(await clearCell(bot, front, ctx.signal))) continue;
+      const hz2 = stepHazard((p) => nameAt(bot, p), (p) => solid(bot, p), feet, h, 0);
+      if (hz2 && !(bridgeable && hz2.startsWith('no solid floor'))) continue;
+      if (!solid(bot, front.offset(0, -1, 0))) {
+        const bridged = await bridge(bot, feet, h);
+        await holdPickaxe(bot);
+        if (!bridged) continue;
+      }
+      if (await walkInto(bot, front, ctx.signal)) {
+        heading = (heading + turn) % 4;
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) return false;
+    if (step % 6 === 0) await lightIfDark(bot);
+    await holdPickaxe(bot);
+  }
+  return hasOre();
+}

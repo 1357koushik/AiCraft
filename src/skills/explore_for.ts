@@ -4,6 +4,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';
 import { SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { goTo } from './world.js';
+import { crossWaterByBoat } from './boat.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 
 /**
@@ -22,7 +23,7 @@ type Direction = (typeof DIRECTIONS)[number];
 
 const Args = z.object({
   target: z.string().min(1).transform((s) => s.trim().toLowerCase().replace(/^minecraft:/, '').replace(/[\s-]+/g, '_')),
-  maxDistance: z.number().int().min(16).max(1024).default(256),
+  maxDistance: z.number().int().min(16).max(2048).optional(),
   direction: z
     .string()
     .transform((s) => s.trim().toLowerCase().replace(/[\s_-]+/g, ''))
@@ -30,6 +31,8 @@ const Args = z.object({
     .optional(),
 });
 type ExploreArgs = z.infer<typeof Args>;
+
+const effectiveMaxDistance = (a: ExploreArgs): number => a.maxDistance ?? (a.target === 'village' || a.target === 'villages' ? 1536 : 256);
 
 /** How far the bot looks in the loaded chunks (the server sends 10 chunks = 160 blocks around the bot). */
 const SIGHT = 112;
@@ -63,6 +66,9 @@ export function resolveTarget(blockNames: string[], rawTarget: string): Target |
   const t = rawTarget;
   const has = (n: string) => blockNames.includes(n);
   if (t === 'village' || t === 'villages') return { label: 'village', names: VILLAGE_BLOCKS.filter(has), structure: true };
+  if (t === 'fortress' || t === 'nether_fortress') return { label: 'nether_fortress', names: ['nether_bricks', 'nether_brick_fence'].filter(has), structure: true };
+  if (t === 'bastion' || t === 'bastion_remnant') return { label: 'bastion', names: ['polished_blackstone_bricks', 'gilded_blackstone'].filter(has), structure: true };
+  if (t === 'stronghold') return { label: 'stronghold', names: ['end_portal_frame', 'mossy_stone_bricks'].filter(has), structure: true };
   if (['log', 'logs', 'tree', 'trees', 'wood'].includes(t)) return { label: 'logs', names: blockNames.filter((n) => /_(log|stem)$/.test(n) && !n.startsWith('stripped_')) };
   let name = RAW_TO_ORE[t] ?? t;
   if (ORE_WORDS.includes(name)) name = `${name}_ore`;
@@ -150,10 +156,15 @@ type WalkEnd = 'arrived' | 'stopped' | 'no_path' | 'stuck' | 'aborted' | 'error'
 async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number, range: number, stop: () => boolean): Promise<WalkEnd> {
   const bot = ctx.bot;
   const flatTo = (tx: number, tz: number) => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz);
-  for (let leg = 0; leg < 80; leg++) {
+  const maxLegs = Math.max(80, Math.ceil((flatTo(x, z) / LEG) * 3) + 20);
+  for (let leg = 0; leg < maxLegs; leg++) {
     if (ctx.signal.aborted) return 'aborted';
     const flat = flatTo(x, z);
     if (flat <= range + 0.5) return 'arrived';
+    const boat = await crossWaterByBoat(ctx, x, z, range, stop);
+    if (ctx.signal.aborted) return 'aborted';
+    if (boat.stopped) return 'stopped';
+    if (boat.used && flatTo(x, z) <= range + 0.5) return 'arrived';
     let wx = x;
     let wz = z;
     let wr = range;
@@ -212,7 +223,7 @@ const fmtPos = (p: { x: number; y: number; z: number }) => `${Math.floor(p.x)} $
 export const exploreForSkill: SkillDefinition<ExploreArgs> = {
   name: 'explore_for',
   summary:
-    'explore_for {target, maxDistance?=256, direction?}: walk the surface looking for a block kind (iron_ore, oak_log, sand, water, ...) or a "village", going to a remembered place first, else outward in legs along direction (north/south/east/west/northeast...) or in a spiral. Ends within ~40 blocks of what it found and says where. Deep underground ores are only located, not reached: mining down is a separate step.',
+    'explore_for {target, maxDistance?, direction?}: walk (or boat across wide water) the surface looking for a block kind (iron_ore, oak_log, sand, water, ...) or a "village" (defaults to 1536 blocks for villages, 256 otherwise; max 2048), going to a remembered place first, else outward along direction (north/south/east/west/northeast...) or in a spiral. Ends within ~40 blocks of what it found and says where. Deep underground ores are only located, not reached: mining down is a separate step.',
   args: Args,
   check(ctx, a) {
     if (!(ctx.bot as any).pathfinder) return { ok: false, cause: 'unknown', message: 'The pathfinder is not available.' };
@@ -239,7 +250,19 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
 
     const isRejected = (p: Vec3) => rejected.some((r) => r.distanceTo(p) < 24);
     const states = stateIdsFor(bot, target.names);
-    const look = async (radius: number): Promise<Vec3[]> => (await findBlocksAsync(bot, states, radius, 16)).filter((p) => !isRejected(p));
+    const look = async (radius: number): Promise<Vec3[]> => {
+      const hits = (await findBlocksAsync(bot, states, radius, 16)).filter((p) => !isRejected(p));
+      if (target.structure && target.label === 'village') {
+        const me = bot.entity.position;
+        for (const e of Object.values(bot.entities)) {
+          if (!e?.position || (e as any).isValid === false || e.name !== 'villager') continue;
+          const p = e.position.floored();
+          if (p.distanceTo(me) <= radius && !isRejected(p)) hits.push(p);
+        }
+        hits.sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+      }
+      return hits;
+    };
     const nearestHit = async (radius: number): Promise<Vec3 | null> => (await look(radius))[0] ?? null;
     // While walking, the pathfinder loop asks a plain yes/no once a second; the look itself runs in the background.
     let peeking = false;
@@ -318,8 +341,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     }
 
     // 3. Search outward.
-    const cap = a.maxDistance * WALK_BUDGET_FACTOR;
-    const waypoints = searchWaypoints(a.maxDistance, a.direction as Direction | undefined);
+    const maxDist = effectiveMaxDistance(a);
+    const cap = maxDist * WALK_BUDGET_FACTOR;
+    const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
     for (const w of waypoints) {
       if (ctx.signal.aborted) return interrupted();
       if (walk.walked > cap) break;
@@ -380,7 +404,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     return {
       status: 'failed',
       cause: 'not_found_nearby',
-      message: `No ${target.label} found: searched ${searched}, up to about ${Math.round(reach)} blocks from the start (limit ${a.maxDistance}), walking ${walk.walked.toFixed(0)} blocks.${failedInRow >= MAX_FAILED_LEGS ? ' The search stopped early because the way was blocked.' : ''} It may be underground (only surface and cave ground is searched).`,
+      message: `No ${target.label} found: searched ${searched}, up to about ${Math.round(reach)} blocks from the start (limit ${maxDist}), walking ${walk.walked.toFixed(0)} blocks.${failedInRow >= MAX_FAILED_LEGS ? ' The search stopped early because the way was blocked.' : ''} It may be underground (only surface and cave ground is searched).`,
       fix: a.direction ? 'try another direction or a larger maxDistance' : 'try a direction, a larger maxDistance, or a different place',
       evidence,
     };

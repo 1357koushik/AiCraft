@@ -1,0 +1,38 @@
+{
+  "id": "obtain_diamond_armor",
+  "seed": "20261109",
+  "timeoutSec": 1800,
+  "setup": [
+    "time set day",
+    "give dragonai iron_pickaxe 2",
+    "give dragonai stone_pickaxe 2",
+    "give dragonai torch 64",
+    "give dragonai cobblestone 32",
+    "give dragonai bread 16",
+    "give dragonai water_bucket 1",
+    "give dragonai stick 16",
+    "give dragonai crafting_table 1"
+  ],
+  "plan": {
+    "notes": "From the surface with pickaxes, torches, sticks, bread and a crafting table: descend to diamond level, mine/branch-mine 24 diamonds and craft a full set of diamond armor.",
+    "steps": [
+      { "skill": "obtain", "args": { "item": "diamond", "count": 24 } },
+      { "skill": "craft", "args": { "item": "diamond_helmet", "count": 1 } },
+      { "skill": "craft", "args": { "item": "diamond_chestplate", "count": 1 } },
+      { "skill": "craft", "args": { "item": "diamond_leggings", "count": 1 } },
+      { "skill": "craft", "args": { "item": "diamond_boots", "count": 1 } }
+    ]
+  },
+  "expect": {
+    "inventory": {
+      "diamond_helmet": ">=1",
+      "diamond_chestplate": ">=1",
+      "diamond_leggings": ">=1",
+      "diamond_boots": ">=1"
+    },
+    "stats": {
+      "picked_up:diamond": ">=24"
+    },
+    "maxDeaths": 0
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "id": "phase6_clear_build",
+  "seed": "20261109",
+  "timeoutSec": 240,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 115",
+    "fill 94 120 94 114 120 114 stone",
+    "fill 94 121 94 114 128 114 air",
+    "fill 100 121 100 103 122 103 dirt",
+    "setblock 101 121 101 chest[facing=west]",
+    "tp dragonai 97.5 121 100.5",
+    "time set day",
+    "give dragonai iron_shovel 1",
+    "give dragonai oak_planks 40"
+  ],
+  "plan": {
+    "notes": "Clear the dirt mound while protecting the chest inside it, then build a 4x2x4 hollow oak_planks enclosure.",
+    "steps": [
+      { "skill": "clear", "args": { "from": { "x": 100, "y": 121, "z": 100 }, "to": { "x": 103, "y": 122, "z": 103 }, "protectStations": true } },
+      {
+        "skill": "build",
+        "args": {
+          "design": {
+            "id": "hut_test",
+            "origin": { "x": 105, "y": 121, "z": 100 },
+            "layers": [
+              { "kind": "box", "from": [0, 0, 0], "to": [3, 1, 3], "block": "oak_planks", "hollow": true },
+              { "kind": "box", "from": [1, 0, 0], "to": [1, 1, 0], "block": "air", "hollow": false }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "blocks": [
+      { "x": 101, "y": 121, "z": 101, "block": "chest" },
+      { "x": 105, "y": 121, "z": 100, "block": "oak_planks" },
+      { "x": 105, "y": 122, "z": 100, "block": "oak_planks" },
+      { "x": 108, "y": 122, "z": 103, "block": "oak_planks" },
+      { "x": 106, "y": 121, "z": 100, "block": "air" }
+    ],
+    "maxDeaths": 0
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "id": "phase6_library_smelter",
+  "seed": "20261109",
+  "timeoutSec": 240,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 115",
+    "fill 94 120 94 114 120 114 stone",
+    "fill 94 121 94 114 130 114 air",
+    "tp dragonai 97.5 121 100.5",
+    "time set day",
+    "give dragonai stone_bricks 16",
+    "give dragonai oak_planks 22",
+    "give dragonai chest 1",
+    "give dragonai furnace 1",
+    "give dragonai hopper 1"
+  ],
+  "plan": {
+    "notes": "Build a compact 3-layer multi-material smelting station hut using design shapes and blocks, then verify regions and station blocks.",
+    "steps": [
+      {
+        "skill": "build",
+        "args": {
+          "design": {
+            "id": "library_smelter_hut",
+            "origin": { "x": 100, "y": 121, "z": 100 },
+            "layers": [
+              { "kind": "box", "from": [0, 0, 0], "to": [3, 0, 3], "block": "stone_bricks", "hollow": false },
+              { "kind": "box", "from": [0, 1, 0], "to": [3, 2, 3], "block": "oak_planks", "hollow": false },
+              { "kind": "box", "from": [1, 1, 1], "to": [2, 2, 2], "block": "air", "hollow": false },
+              { "kind": "box", "from": [1, 1, 0], "to": [1, 2, 0], "block": "air", "hollow": false },
+              {
+                "kind": "blocks",
+                "blocks": [
+                  { "dx": 1, "dy": 1, "dz": 2, "block": "chest" },
+                  { "dx": 2, "dy": 1, "dz": 2, "block": "furnace" },
+                  { "dx": 2, "dy": 2, "dz": 2, "block": "hopper" }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "expect": {
+    "regions": [
+      { "from": [100, 121, 100], "to": [103, 121, 103], "block": "stone_bricks", "mode": "all" },
+      { "from": [100, 122, 103], "to": [103, 123, 103], "block": "oak_planks", "mode": "all" },
+      { "from": [101, 122, 100], "to": [101, 123, 100], "block": "air", "mode": "all" }
+    ],
+    "blocks": [
+      { "x": 101, "y": 122, "z": 102, "block": "chest" },
+      { "x": 102, "y": 122, "z": 102, "block": "furnace" },
+      { "x": 102, "y": 123, "z": 102, "block": "hopper" }
+    ],
+    "maxDeaths": 0
+  }
+}

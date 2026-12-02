@@ -28,51 +28,40 @@ Asking an LLM what to do on every game tick does not work: replies take seconds,
 | Skills | seconds to minutes | code | one step such as `mine 3 iron_ore` or `guard OwnerPlayer`, checked against the world when it ends |
 | Decisions | when something needs deciding | LLM | read a short brief of the situation and choose the next few steps |
 
-Code, not the LLM, decides when a task is finished. The LLM states a condition ("the owner has received 5 oak logs", "a zombie was killed", "it is morning") and code checks it against the game. The design is written up in [ROADMAP.md](ROADMAP.md), and the full list of what a player can do in the game, which the project works through, is in [CAPABILITIES.md](CAPABILITIES.md).
+Code, not the LLM, decides when a task is finished. The LLM states a condition ("the owner has received 5 oak logs", "a zombie was killed", "it is morning") and code checks it against the game. The design is written up in [docs/ROADMAP.md](docs/ROADMAP.md), the full vanilla survival catalogue is in [docs/CAPABILITIES.md](docs/CAPABILITIES.md), and the folder map is in [docs/STRUCTURE.md](docs/STRUCTURE.md).
 
 ## Status
 
-The project is in active development. Each line below was run on three fixed world seeds (20261109, 7 and 42) against a real 1.21.6 server, and passed only if the server's own data agreed. [STATUS.md](STATUS.md) has every result with its evidence and the known failures.
+The project is in Phase 9 (Hardening). Checks below run on fixed world seeds (20261109, 7 and 42) against a real 1.21.6 server and pass only if the server's own evidence agrees. [docs/STATUS.md](docs/STATUS.md) has every result with pass rates and known limits.
 
 | Phase | What it covers | State |
 | --- | --- | --- |
 | 0 | The judge: reads the server over RCON, a datapack and the stats files | done |
 | 1 | Skills: craft, mine, chop, smelt, store, place, equip, eat, reflexes | done |
 | 2 | The LLM decision loop | done |
-| 3 | Getting any item, exploring, remembering places | done, except travel beyond 256 blocks |
-| 4 | Working with an owner: chat, a task queue, follow, give, guard, standing orders | done, except friends and pets lists |
-| 5 | Staying alive: nights, food, armor, death recovery, deep mining | mostly done |
-| 6 | Building, farms, golems | not started |
-| 7 | Trading, enchanting, brewing, taming, redstone | not started |
-| 8 | The Nether and the End | not started |
+| 3 | Getting any item, exploring (up to 2048 blocks, boats), remembering places | done |
+| 4 | Working with an owner: chat, a task queue, follow, give, guard, standing orders | done (except friends/pets lists) |
+| 5 | Staying alive: nights, food, armor, death recovery, branch mining, combat LOS | done (`guard_night` 2/3, diamond armor 1/1 live seed) |
+| 6 | Building, parametric designs, library smelters, farms, golems, storage sorting | implemented; core and smelter hut plans 3/3 live (`>2,000`-block resume unit-tested) |
+| 7 | Trading, enchanting, anvil, loom, brewing, taming, milking, shearing, fishing | implemented; core station, anvil/loom/brewing and animal plans 3/3 live |
+| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | portals, bartering and crystal arena 3/3 live; triangulation and full dragon kill unit-tested |
+| 9 | Hardening: regression matrix with failure labels, script typecheck, live bugfixes | active (`quick` matrix 14/14 on seed 20261109; 67 test files / 802 tests green) |
 
-### What works today
+### Results checked by the server
 
 | Request | Result |
 | --- | --- |
 | "craft a stone pickaxe" from an empty inventory | 6 of 6, median 4 LLM calls |
-| "get me 4 sand" | 3 of 3 |
-| iron ingots from an empty inventory (skills only, no LLM) | 4 of 4 |
+| "get me 4 sand" / iron ingots from scratch / full diamond armor from iron pickaxes | 3 of 3 / 4 of 4 / 1 of 1 (seed 20261109, 26 diamonds) |
 | "give me 5 oak logs" (checked in the owner's inventory) | 9 of 9 |
-| "protect me from the zombies", "guard me against the creeper" | 3 of 3 each, owner unhurt |
-| "kill that zombie" | 3 of 3, one LLM call each |
-| "guard me for the night" with 12 mobs over the night | 3 of 3, every mob killed |
-| "it's getting dark, get through the night safely" | 3 of 3 (sleeps in a bed) |
-| "make me 2 cooked beef" with cows nearby | 3 of 3 |
-| 3 diamonds from the surface with an iron pickaxe (skills only, no LLM) | 3 of 3, 4 to 9 minutes each |
-| killed in the middle of a task | 3 of 3, walks back, picks up its items, finishes |
-| "every night, sleep in your bed" and other standing orders | 3 of 3 |
-| 2 hours of mixed requests with two disconnects and two LLM outages | ended alive with every world check passing |
+| "protect me from zombies" / "guard creeper" / "guard me for the night" | 3 of 3 / 3 of 3 / 2 of 3 (no deaths and no craters on any seed; on seed 7 the owner took 12 hp against a limit of 6) |
+| Snow and iron golems, 30-block hut build, 41-block smelter hut, crop farm + storage sort | 3 of 3 each (`phase6_*` + brain `build_golems`) |
+| Enchanting, smithing netherite, grindstone, anvil, loom, brewing, sheep shear, cow milk, wolf tame | 3 of 3 each (`phase7_interactions`, `phase7_stations_full`, `phase7_animals_trade`) |
+| Build/enter Nether portal, piglin barter, activate/enter End portal, End crystal arena | 3 of 3 each (`phase8_nether_portal`, `phase8_barter`, `phase8_end_portal`, `phase8_dragon_crystals`) |
+| Regression matrix (`npm run matrix -- --suite quick --seeds 20261109`) | 14 of 14 across all 12 capability families |
+| 2 hours of mixed chat requests with two disconnects and two LLM outages | ended alive with every world check passing |
 
-### What does not work yet
-
-- Diamond armor (24 diamonds) and other long obtain chains have not been tried.
-- Finding a village: the test seeds put the nearest one 700 to 1,250 blocks away, past the current 256-block search.
-- Melee is basic: no critical hits or sprint resets, and no bow.
-- Building from a description, farms and golems (Phase 6).
-- One guard test is flaky on one seed because the zombies in it do not always leave their pen.
-
-The full list, with causes, is under "Known issues" in [STATUS.md](STATUS.md).
+The full list of remaining gaps (including unassisted fresh-spawn End kill, stronghold triangulation, cartography/beacon/lectern/fishing live checks, and >2,000-block resumed builds) is under "Known issues" in [docs/STATUS.md](docs/STATUS.md).
 
 ## Getting started
 
@@ -122,15 +111,18 @@ Anything else is a task. Lines typed in the console are tasks too.
 
 ```bash
 npm test                 # unit tests, no server needed
-npm run typecheck
+npm run typecheck        # type-check src/
+npm run typecheck:scripts # type-check scripts/
+npm run coverage         # verify vanilla registry -> docs/CAPABILITIES.md mapping
 ```
 
-The live tests start a fresh seeded server for each run. They need Java 21 and the official 1.21.6 server jar, which is not in the repository: download it from minecraft.net, save it as `server/server.jar`, read the [Minecraft EULA](https://aka.ms/MinecraftEULA) and, if you accept it, create `server/eula.txt` containing `eula=true`. Then:
+The live tests start a fresh seeded server for each run. They need Java 21+ and the official 1.21.6 server jar, which is not in the repository: download it from minecraft.net, save it as `server/server.jar`, read the [Minecraft EULA](https://aka.ms/MinecraftEULA) and, if you accept it, create `server/eula.txt` containing `eula=true`. Then:
 
 ```bash
-npm run plan -- plans/stone_pickaxe.json --seeds 20261109,7,42           # skills alone, no LLM
-npm run brain -- brain_tasks/guard_night.json --seeds 20261109,7,42      # one request through the LLM
-npm run companion:test -- companion_tasks/chat_queue.json                # an owner speaking in chat
+npm run plan -- scenarios/plans/stone_pickaxe.json --seeds 20261109,7,42        # skills alone, no LLM
+npm run brain -- scenarios/brain/guard_night.json --seeds 20261109,7,42          # one request through the LLM
+npm run matrix -- --suite quick --seeds 20261109                                 # cross-family regression matrix
+npm run companion:test -- scenarios/companion/chat_queue.json                    # an owner speaking in chat
 ```
 
 Each run writes `logs/runs/<runId>/` with the verdict, the server log, a timeline of server snapshots, a packet trace, and every LLM prompt and reply.
@@ -141,21 +133,27 @@ A test passes only on evidence from the server: inventories and positions read o
 
 ## Project layout
 
+See [docs/STRUCTURE.md](docs/STRUCTURE.md) for the complete folder and module guide.
+
 ```
-src/skills/       skills the LLM can call, each checking its own result
-src/reflexes/     the 4 Hz safety layer
-src/brain/        the decision loop, the brief shown to the LLM, done-conditions
-src/companion/    chat intake, the task queue, standing orders
-src/oracle/       the server-side judge
-src/harness/      seeded test servers and the plan, brain and chat runners
-plans/            skill tests with hand-written steps
-brain_tasks/      single requests judged end to end
-companion_tasks/  chat scenarios, including the soak tests
+src/skills/            skills the LLM can call, each checking its own result
+src/reflexes/          the 4 Hz safety layer
+src/brain/             the decision loop, the brief shown to the LLM, done-conditions
+src/companion/         chat intake, the task queue, standing orders
+src/building/          parametric design compiler, library automation designs, BuildProgress
+src/oracle/            the server-side judge
+src/harness/           seeded test servers and the plan, brain, companion and matrix runners
+scenarios/plans/       skill tests with hand-written steps
+scenarios/brain/       single requests judged end to end
+scenarios/companion/   chat scenarios, including the soak tests
+scenarios/legacy/      legacy v1 task specs
+tests/                 grouped unit tests (skills/, brain/, harness/, legacy/, helpers/)
+docs/                  STRUCTURE.md, STATUS.md, ROADMAP.md, CAPABILITIES.md, CHARTER.md, ACTION_AUDIT.md
 ```
 
 ## Contributing
 
-Contributions are welcome, from bug reports to new skills. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Issues marked `good first issue` are a good place to begin, and the "Known issues" list in [STATUS.md](STATUS.md) has work that is ready to pick up. The project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
+Contributions are welcome, from bug reports to new skills. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Issues marked `good first issue` are a good place to begin, and the "Known issues" list in [docs/STATUS.md](docs/STATUS.md) has work that is ready to pick up. The project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
 
 ## Related projects
 

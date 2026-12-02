@@ -7,7 +7,7 @@ import { craftSkill } from './craft.js';
 import { mineSkill } from './mine.js';
 import { chopTreeSkill } from './chop_tree.js';
 import { useStationSkill } from './use_station.js';
-import { descendSkill, descentTarget } from './descend.js';
+import { branchMineForOre, deepTargetY, descendSkill, descentTarget } from './descend.js';
 import { exploreForSkill } from './explore_for.js';
 import { animalsDropping, huntSkill } from './hunt.js';
 
@@ -27,7 +27,7 @@ const Args = z.object({
 type ObtainArgs = z.infer<typeof Args>;
 
 const MAX_DEPTH = 12;
-const MAX_STEPS = 40;
+const MAX_STEPS = 64;
 const FUELS = ['coal', 'charcoal', 'coal_block', 'blaze_rod', 'lava_bucket', 'dried_kelp_block'];
 const WOOD_FUEL = /_(log|wood|planks|stem|hyphae)$|^stick$/;
 
@@ -103,7 +103,7 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   job.stack.push(item);
   try {
     for (let rounds = 0; held(bot, names) < target; rounds++) {
-      if (rounds > 6) throw new ObtainStop(`Could not get ${count} ${item} after several rounds.`, 'no_progress');
+      if (rounds > 12) throw new ObtainStop(`Could not get ${count} ${item} after several rounds.`, 'no_progress');
       const need = target - held(bot, names);
 
       // Logs come from trees.
@@ -232,10 +232,15 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     near = nearBlock();
   }
   if (!near) {
-    // Nothing within reach: go looking (the places memory first, then outward), then mine what was found.
+    // Nothing within reach: go looking (the places memory first, then outward), or branch-mine if deep underground.
     const found = await step(job, `find ${way.blocks[0]}`, exploreForSkill, { target: way.blocks[0] });
-    if (found.status === 'failed') throw new ObtainStop(`No ${way.blocks[0]} within reach and the search failed: ${found.message}`, found.cause ?? 'not_found_nearby', found.fix);
     near = nearBlock();
+    if (!near && deepTargetY(way.blocks[0]) !== null && Math.floor(bot.entity.position.y) <= 0) {
+      job.ctx.log(`[obtain] branch-mining at depth for ${way.blocks[0]}`);
+      await branchMineForOre(job.ctx, way.blocks, 48);
+      near = nearBlock();
+    }
+    if (!near && found.status === 'failed') throw new ObtainStop(`No ${way.blocks[0]} within reach and the search failed: ${found.message}`, found.cause ?? 'not_found_nearby', found.fix);
   }
   near ??= way.blocks[0];
   const r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: need, maxDistance: 64 });

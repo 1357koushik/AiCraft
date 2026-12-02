@@ -2,7 +2,7 @@ import fs from 'fs';
 import { RconClient } from './rcon.js';
 import { LogTailer, parseServerLogLine, isAssistingCommand, ServerLogEntry } from './log.js';
 import { readAdvancements, readStats, diffStats, shortId } from './files.js';
-import { snapshotPlayer, hasAdvancement, trackStat, readScore, PlayerSnapshot, testBlock, countRegion, containerItems } from './probe.js';
+import { snapshotPlayer, hasAdvancement, trackStat, readScore, PlayerSnapshot, testBlock, countRegion, containerItems, countEntities } from './probe.js';
 import { TaskExpectations, Evidence, OwnerDistanceSample, CheckResult, evaluateExpectations, hasExpectations, hasWorldExpectations, WorldEvidence } from './expect.js';
 import { offlinePlayerUuid } from './uuid.js';
 
@@ -164,7 +164,9 @@ export class OracleSession {
     }
     const containers: WorldEvidence['containers'] = [];
     for (const c of expect.containers ?? []) containers.push(await containerItems(rcon, c.x, c.y, c.z));
-    this.lastWorld = { blocks, regions, containers };
+    const entities: number[] = [];
+    for (const e of expect.entities ?? []) entities.push(await countEntities(rcon, e.type, e.x, e.y, e.z, e.radius));
+    this.lastWorld = { blocks, regions, containers, entities };
     return this.lastWorld;
   }
 

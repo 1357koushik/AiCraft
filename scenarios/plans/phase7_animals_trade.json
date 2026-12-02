@@ -1,0 +1,51 @@
+{
+  "id": "phase7_animals_trade",
+  "seed": "20261109",
+  "timeoutSec": 180,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 115",
+    "fill 94 120 94 108 120 108 stone",
+    "fill 94 121 94 108 128 108 air",
+    "fill 94 121 94 108 122 94 cobblestone",
+    "fill 94 121 108 108 122 108 cobblestone",
+    "fill 94 121 94 94 122 108 cobblestone",
+    "fill 108 121 94 108 122 108 cobblestone",
+    "summon cow 102.5 121 100.5 {PersistenceRequired:1b}",
+    "summon wolf 104.5 121 100.5 {PersistenceRequired:1b}",
+    "tp dragonai 98.5 121 100.5",
+    "time set day",
+    "give dragonai bucket 1",
+    "give dragonai bone 16"
+  ],
+  "plan": {
+    "notes": "Milk a cow with an empty bucket to obtain a milk_bucket, then tame a wolf with bones.",
+    "steps": [
+      {
+        "skill": "interact_entity",
+        "args": {
+          "action": "milk",
+          "entity": "cow"
+        }
+      },
+      {
+        "skill": "interact_entity",
+        "args": {
+          "action": "tame",
+          "entity": "wolf",
+          "count": 16
+        }
+      }
+    ]
+  },
+  "expect": {
+    "inventory": {
+      "milk_bucket": ">=1",
+      "bucket": "==0"
+    },
+    "advancements": [
+      "husbandry/tame_an_animal"
+    ],
+    "maxDeaths": 0
+  }
+}

@@ -11,6 +11,7 @@
     "test:unit": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
+    "typecheck:scripts": "tsc -p tsconfig.scripts.json --noEmit",
     "live:connect": "tsx scripts/test_live_auto.ts",
     "inspect:world": "tsx scripts/inspect_world.ts",
     "task": "tsx scripts/run_task.ts",
@@ -19,7 +20,8 @@
     "brain": "tsx scripts/run_brain.ts",
     "companion": "tsx src/companion/main.ts",
     "companion:test": "tsx scripts/run_companion.ts",
-    "coverage": "tsx scripts/check_coverage.ts"
+    "coverage": "tsx scripts/check_coverage.ts",
+    "matrix": "tsx scripts/run_matrix.ts"
   },
   "keywords": [
     "minecraft",

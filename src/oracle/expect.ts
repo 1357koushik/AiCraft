@@ -25,6 +25,8 @@ export interface TaskExpectations {
   regions?: Array<{ from: [number, number, number]; to: [number, number, number]; block: string; mode?: 'all' | 'none' }>;
   /** Container blocks that must hold these item counts, e.g. { x, y, z, items: { iron_ingot: ">=20" } }. */
   containers?: Array<{ x: number; y: number; z: number; items: Record<string, string> }>;
+  /** Entity counts near a point, e.g. { type: "iron_golem", x, y, z, radius: 16, count: ">=3" }. */
+  entities?: Array<{ type: string; x: number; y: number; z: number; radius: number; count: string }>;
   /** The bot must end within `range` blocks of this point (read from the server's position data). */
   near?: { x: number; y: number; z: number; range: number };
   /** The owner's item counts (inventory + equipment) read from the server, e.g. { oak_log: ">=5" }. Needs a task owner. */
@@ -64,6 +66,7 @@ export interface WorldEvidence {
   regions: Array<{ matching: number; volume: number }>;
   /** null when there is no container at that spot. */
   containers: Array<Record<string, number> | null>;
+  entities?: number[];
 }
 
 export interface Evidence {
@@ -137,6 +140,7 @@ export function validateExpectations(expect: TaskExpectations): void {
   }
   if (expect.daytime !== undefined) parseComparison(expect.daytime);
   if (expect.food !== undefined) parseComparison(expect.food);
+  for (const e of expect.entities ?? []) parseComparison(e.count);
   if (expect.nearOwner) {
     const n = expect.nearOwner;
     if (typeof n.range !== 'number' || !(n.range > 0)) throw new Error(`nearOwner.range must be a positive number, got ${JSON.stringify(n.range)}`);
@@ -163,7 +167,7 @@ export function validateExpectations(expect: TaskExpectations): void {
 }
 
 export function hasWorldExpectations(expect: TaskExpectations | undefined): boolean {
-  return Boolean(expect && ((expect.blocks ?? []).length || (expect.regions ?? []).length || (expect.containers ?? []).length));
+  return Boolean(expect && ((expect.blocks ?? []).length || (expect.regions ?? []).length || (expect.containers ?? []).length || (expect.entities ?? []).length));
 }
 
 export function hasExpectations(expect: TaskExpectations | undefined): boolean {
@@ -240,6 +244,16 @@ export function evaluateExpectations(expect: TaskExpectations, evidence: Evidenc
         source: 'RCON data get block',
       });
     }
+  });
+  (expect.entities ?? []).forEach((e, i) => {
+    const actual = world?.entities?.[i];
+    results.push({
+      check: `entity ${shortId(e.type)} within ${e.radius} of ${e.x} ${e.y} ${e.z}`,
+      expected: e.count,
+      actual: actual === undefined ? 'not checked' : String(actual),
+      ok: actual !== undefined && compare(actual, parseComparison(e.count)),
+      source: 'RCON execute if entity',
+    });
   });
   if (expect.near) {
     const n = expect.near;

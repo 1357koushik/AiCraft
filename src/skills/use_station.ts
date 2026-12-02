@@ -9,6 +9,7 @@ import { ContainerError, closeContainer, moveBetween, openContainer } from './co
 import { travel } from './go_to.js';
 import { sleep } from './world.js';
 import { bagCounts } from './store.js';
+import { WINDOW_LAYOUTS, runSpecialStation } from './windows.js';
 
 /**
  * use_station: run a furnace, smoker, blast furnace or stonecutter job from start to finish.
@@ -20,26 +21,37 @@ import { bagCounts } from './store.js';
  * Mineflayer's furnace helpers, which pipeline their clicks. Success is judged by what the inventory gained.
  */
 
-const STATIONS = ['furnace', 'smoker', 'blast_furnace', 'stonecutter'] as const;
+const COOKING_STATIONS = ['furnace', 'smoker', 'blast_furnace'] as const;
+const STATIONS = [
+  'furnace', 'smoker', 'blast_furnace', 'stonecutter',
+  'enchanting_table', 'anvil', 'smithing_table', 'grindstone',
+  'brewing_stand', 'loom', 'cartography_table', 'beacon', 'lectern',
+] as const;
 type Station = (typeof STATIONS)[number];
 
 const Args = z
   .object({
     station: z.enum(STATIONS),
-    input: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')),
-    count: z.number().int().min(1).max(2304),
+    input: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')).optional(),
+    input2: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')).optional(),
+    template: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')).optional(),
+    count: z.number().int().min(1).max(2304).optional(),
     output: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')).optional(),
     fuel: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')).optional(),
+    choice: z.number().int().min(0).max(200).optional(),
+    rename: z.string().max(64).optional(),
     x: z.number().int().optional(),
     y: z.number().int().optional(),
     z: z.number().int().optional(),
   })
-  .refine((a) => [a.x, a.y, a.z].every((v) => v === undefined) || [a.x, a.y, a.z].every((v) => v !== undefined), { message: 'give all of x, y, z or none' });
+  .refine((a) => [a.x, a.y, a.z].every((v) => v === undefined) || [a.x, a.y, a.z].every((v) => v !== undefined), { message: 'give all of x, y, z or none' })
+  .refine((a) => a.input !== undefined || (COOKING_STATIONS as readonly string[]).includes(a.station) || a.station === 'lectern', { message: 'this station needs an input item' })
+  .refine((a) => a.input === undefined || a.count !== undefined || Boolean(WINDOW_LAYOUTS[a.station]), { message: 'give count for the input item' });
 type UseStationArgs = z.infer<typeof Args>;
 
 const REACH = 4.0;
 const FIND_DISTANCE = 32;
-const RECIPE_TYPE: Record<Station, string> = {
+const RECIPE_TYPE: Partial<Record<Station, string>> = {
   furnace: 'minecraft:smelting',
   smoker: 'minecraft:smoking',
   blast_furnace: 'minecraft:blasting',
@@ -72,13 +84,15 @@ function ingredientNames(ing: any): string[] {
 
 /** Every recipe for the station, one entry per (input item, recipe), in recipe-id order. */
 function stationRecipes(station: Station): StationRecipe[] {
+  const recipeType = RECIPE_TYPE[station];
+  if (!recipeType) return [];
   const cached = recipeCache.get(station);
   if (cached) return cached;
   const out: StationRecipe[] = [];
   const all = getRecipes();
   for (const id of Object.keys(all).sort()) {
     const r = all[id];
-    if (r.type !== RECIPE_TYPE[station]) continue;
+    if (r.type !== recipeType) continue;
     const result = typeof r.result === 'string' ? { id: r.result, count: 1 } : r.result;
     if (!result?.id) continue;
     for (const input of ingredientNames(r.ingredient)) {
@@ -146,7 +160,9 @@ function fuelOrder(bot: Bot, args: UseStationArgs, needTicks: number): string[] 
 // ---------------------------------------------------------------------------------------------
 
 interface Plan {
-  recipe: StationRecipe;
+  recipe?: StationRecipe;
+  fuelOnly?: { fuel: string; count: number };
+  special?: true;
 }
 
 const hasItem = (bot: Bot, name: string) => (bag(bot)[name] ?? 0) > 0;
@@ -161,6 +177,47 @@ function stationAt(bot: Bot, args: UseStationArgs): any | null {
 
 function evaluate(bot: Bot, args: UseStationArgs): (Precondition & { plan?: Plan }) {
   const reg: any = bot.registry;
+  if (WINDOW_LAYOUTS[args.station]) {
+    const need: Record<string, number> = {};
+    for (const item of [args.input, args.input2, args.template].filter(Boolean) as string[]) {
+      if (!reg.itemsByName[item]) return { ok: false, cause: 'invalid_args', message: `There is no item called "${item}".` };
+      need[item] = (need[item] ?? 0) + 1;
+    }
+    for (const [item, qty] of Object.entries(need)) {
+      if ((bag(bot)[item] ?? 0) < qty) return { ok: false, cause: 'missing_item', message: `Needs ${qty} ${item} in inventory.` };
+    }
+    if (!stationAt(bot, args) && !(args.x === undefined && hasItem(bot, args.station))) {
+      return {
+        ok: false,
+        cause: 'missing_station',
+        message: args.x !== undefined ? `There is no ${args.station} at ${args.x}, ${args.y}, ${args.z}.` : `No ${args.station} within ${FIND_DISTANCE} blocks and none in the inventory to place.`,
+      };
+    }
+    return { ok: true, plan: { special: true } };
+  }
+  if (args.input === undefined) {
+    if (args.fuel && burnTicks(args.fuel) <= 0) return { ok: false, cause: 'invalid_args', message: `${args.fuel} is not a fuel.` };
+    const want = args.count ?? 1;
+    const fuel = args.fuel ?? fuelOrder(bot, args, 1).find((n) => hasItem(bot, n));
+    if (!fuel || (bag(bot)[fuel] ?? 0) < want) {
+      return {
+        ok: false,
+        cause: 'missing_item',
+        message: fuel ? `Needs ${want} ${fuel} for fuel, the inventory holds ${bag(bot)[fuel] ?? 0}.` : 'No fuel held to add to the station.',
+        fix: 'get coal, charcoal, logs or planks',
+      };
+    }
+    if (!stationAt(bot, args) && !(args.x === undefined && hasItem(bot, args.station))) {
+      return {
+        ok: false,
+        cause: 'missing_station',
+        message: args.x !== undefined ? `There is no ${args.station} at ${args.x}, ${args.y}, ${args.z}.` : `No ${args.station} within ${FIND_DISTANCE} blocks and none in the inventory to place.`,
+        fix: `craft a ${args.station} or go to one`,
+      };
+    }
+    return { ok: true, plan: { fuelOnly: { fuel, count: want } } };
+  }
+  const count = args.count!;
   if (!reg.itemsByName[args.input]) return { ok: false, cause: 'invalid_args', message: `There is no item called "${args.input}".` };
   const recipes = stationRecipes(args.station).filter((r) => r.input === args.input);
   if (!recipes.length) {
@@ -177,15 +234,15 @@ function evaluate(bot: Bot, args: UseStationArgs): (Precondition & { plan?: Plan
   }
 
   const have = bag(bot)[args.input] ?? 0;
-  if (have < args.count) {
-    return { ok: false, cause: 'missing_item', message: `Needs ${args.count} ${args.input}, the inventory holds ${have}.`, fix: `get ${args.count - have} more ${args.input}, or ask for fewer` };
+  if (have < count) {
+    return { ok: false, cause: 'missing_item', message: `Needs ${count} ${args.input}, the inventory holds ${have}.`, fix: `get ${count - have} more ${args.input}, or ask for fewer` };
   }
   if (args.station !== 'stonecutter') {
     if (args.fuel && burnTicks(args.fuel) <= 0) return { ok: false, cause: 'invalid_args', message: `${args.fuel} is not a fuel.` };
     const order = fuelOrder(bot, args, 1);
     const fuelHeld = order.filter((n) => hasItem(bot, n));
     if (!fuelHeld.length) {
-      return { ok: false, cause: 'missing_item', message: `No fuel held${args.fuel ? ` (no ${args.fuel})` : ''}; ${args.count} ${args.input} needs ${((recipe.cookTicks * args.count) / 20).toFixed(0)} s of burning.`, fix: 'get coal, charcoal, logs or planks' };
+      return { ok: false, cause: 'missing_item', message: `No fuel held${args.fuel ? ` (no ${args.fuel})` : ''}; ${count} ${args.input} needs ${((recipe.cookTicks * count) / 20).toFixed(0)} s of burning.`, fix: 'get coal, charcoal, logs or planks' };
     }
   }
   if (!stationAt(bot, args) && !(args.x === undefined && hasItem(bot, args.station))) {
@@ -315,14 +372,16 @@ async function ensureOpen(bot: Bot, block: any, s: Session): Promise<void> {
 
 async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: StationRecipe, block: any, evidence: string[]): Promise<SkillOutcome> {
   const bot = ctx.bot;
+  const input = args.input!;
+  const count = args.count!;
   const held0 = bag(bot);
   const outBefore = held0[recipe.output] ?? 0;
-  const inBefore = held0[args.input] ?? 0;
-  const fuelNames = fuelOrder(bot, args, recipe.cookTicks * args.count);
+  const inBefore = held0[input] ?? 0;
+  const fuelNames = fuelOrder(bot, args, recipe.cookTicks * count);
   const fuelBefore = Object.fromEntries(fuelNames.map((n) => [n, held0[n] ?? 0]));
   const s: Session = { win: null };
   const cookMs = recipe.cookTicks * 50;
-  evidence.push(`${args.station}: ${args.count} ${args.input} -> ${recipe.output}, ${recipe.cookTicks / 20} s each, expect about ${Math.round((cookMs * args.count) / 1000)} s; fuel order ${fuelNames.join(', ') || 'none'}`);
+  evidence.push(`${args.station}: ${count} ${input} -> ${recipe.output}, ${recipe.cookTicks / 20} s each, expect about ${Math.round((cookMs * count) / 1000)} s; fuel order ${fuelNames.join(', ') || 'none'}`);
 
   let taken = 0;
   let outOfFuel = false;
@@ -377,7 +436,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
     await ensureOpen(bot, block, s);
     evidence.push(`opened ${block.name}: input ${at(s.win, 0)?.name ?? '-'}, fuel ${at(s.win, 1)?.name ?? '-'}, output ${at(s.win, 2)?.name ?? '-'}`);
     const slot0 = at(s.win, 0);
-    if (slot0 && slot0.name !== args.input) {
+    if (slot0 && slot0.name !== input) {
       return { status: 'failed', cause: 'blocked', message: `The ${args.station} is busy: its input slot holds ${slot0.name}.`, fix: 'use another station or empty it', evidence };
     }
     const slot2 = at(s.win, 2);
@@ -385,18 +444,18 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
       return { status: 'failed', cause: 'blocked', message: `The ${args.station}'s output slot holds ${slot2.name}.`, fix: 'empty it first', evidence };
     }
 
-    let remaining = args.count;
+    let remaining = count;
     while (remaining > 0 && !ctx.signal.aborted && !outOfFuel && !stuck && !invFull && !rejected) {
       await ensureOpen(bot, block, s);
-      const heldNow = bag(bot)[args.input] ?? 0;
-      const room = stackOf(bot, { type: bot.registry.itemsByName[args.input].id }) - (at(s.win, 0)?.count ?? 0);
+      const heldNow = bag(bot)[input] ?? 0;
+      const room = stackOf(bot, { type: bot.registry.itemsByName[input].id }) - (at(s.win, 0)?.count ?? 0);
       const batch = Math.min(remaining, heldNow, room);
       if (batch <= 0) break;
       const before0 = at(s.win, 0)?.count ?? 0;
-      const moved = await withInventoryLock(() => putInto(bot, s.win, args.input, 0, batch));
-      evidence.push(`input: put ${moved}/${batch} ${args.input} (slot had ${before0})`);
+      const moved = await withInventoryLock(() => putInto(bot, s.win, input, 0, batch));
+      evidence.push(`input: put ${moved}/${batch} ${input} (slot had ${before0})`);
       if (moved <= 0) {
-        rejected = `the server did not accept ${args.input} into the input slot`;
+        rejected = `the server did not accept ${input} into the input slot`;
         break;
       }
       startedWork = true;
@@ -472,7 +531,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
           }
           for (const slot of [0, 1]) {
             const it = at(s.win, slot);
-            if (it && (it.name === args.input || fuelNames.includes(it.name))) {
+            if (it && (it.name === input || fuelNames.includes(it.name))) {
               const n = await takeSlot(bot, s.win, slot);
               evidence.push(`took back ${it.name} x${it.count} from slot ${slot}${n < 0 ? ' (no room, left in the station)' : ''}`);
             }
@@ -487,13 +546,13 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
 
   const after = bag(bot);
   const gained = (after[recipe.output] ?? 0) - outBefore;
-  const used = inBefore - (after[args.input] ?? 0);
-  evidence.push(`${recipe.output} ${outBefore} -> ${after[recipe.output] ?? 0}; ${args.input} ${inBefore} -> ${after[args.input] ?? 0}`);
+  const used = inBefore - (after[input] ?? 0);
+  evidence.push(`${recipe.output} ${outBefore} -> ${after[recipe.output] ?? 0}; ${input} ${inBefore} -> ${after[input] ?? 0}`);
   for (const n of fuelNames) if ((fuelBefore[n] ?? 0) !== (after[n] ?? 0)) evidence.push(`fuel ${n} ${fuelBefore[n]} -> ${after[n] ?? 0}`);
   if ((bot.inventory as any).selectedItem) evidence.push(`cursor still holds ${(bot.inventory as any).selectedItem.name}`);
 
-  if (gained >= args.count) {
-    return { status: 'done', message: `Made ${gained} ${recipe.output} from ${used} ${args.input} in the ${args.station}.`, evidence };
+  if (gained >= count) {
+    return { status: 'done', message: `Made ${gained} ${recipe.output} from ${used} ${input} in the ${args.station}.`, evidence };
   }
   let cause: FailureCause = 'server_rejected';
   let why = rejected || 'it stopped short';
@@ -508,7 +567,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   } else if (outOfFuel) {
     cause = 'missing_item';
     why = 'the fuel ran out';
-    fix = `get more fuel (coal, charcoal, logs) for the remaining ${args.count - gained} ${args.input}`;
+    fix = `get more fuel (coal, charcoal, logs) for the remaining ${count - gained} ${input}`;
   } else if (stuck) {
     cause = 'no_progress';
     why = 'the station stopped producing';
@@ -519,7 +578,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   return {
     status: ctx.signal.aborted ? 'interrupted' : gained > 0 ? 'partial' : 'failed',
     cause,
-    message: `${args.station} made ${gained} of ${args.count} ${recipe.output}: ${why}.`,
+    message: `${args.station} made ${gained} of ${count} ${recipe.output}: ${why}.`,
     fix,
     evidence,
   };
@@ -555,9 +614,11 @@ async function selectRecipe(bot: Bot, win: any, args: UseStationArgs, recipe: St
 
 async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: StationRecipe, block: any, evidence: string[]): Promise<SkillOutcome> {
   const bot = ctx.bot;
+  const input = args.input!;
+  const count = args.count!;
   const held0 = bag(bot);
   const outBefore = held0[recipe.output] ?? 0;
-  const inBefore = held0[args.input] ?? 0;
+  const inBefore = held0[input] ?? 0;
   const s: Session = { win: null };
   let crafts = 0;
   let invFull = false;
@@ -566,17 +627,17 @@ async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   let rejected = '';
   try {
     await ensureOpen(bot, block, s);
-    if (at(s.win, 0) && at(s.win, 0).name !== args.input) {
+    if (at(s.win, 0) && at(s.win, 0).name !== input) {
       return { status: 'failed', cause: 'blocked', message: `The stonecutter's input slot holds ${at(s.win, 0).name}.`, evidence };
     }
-    let remaining = args.count;
+    let remaining = count;
     const wd = new ProgressWatchdog(15000, 0, false);
     while (remaining > 0 && !ctx.signal.aborted && !invFull && !stuck && !noButton && !rejected) {
       await ensureOpen(bot, block, s);
-      const batch = Math.min(remaining, bag(bot)[args.input] ?? 0, stackOf(bot, { type: bot.registry.itemsByName[args.input].id }) - (at(s.win, 0)?.count ?? 0));
+      const batch = Math.min(remaining, bag(bot)[input] ?? 0, stackOf(bot, { type: bot.registry.itemsByName[input].id }) - (at(s.win, 0)?.count ?? 0));
       if (batch <= 0) break;
-      const moved = await withInventoryLock(() => putInto(bot, s.win, args.input, 0, batch));
-      evidence.push(`input: put ${moved}/${batch} ${args.input}`);
+      const moved = await withInventoryLock(() => putInto(bot, s.win, input, 0, batch));
+      evidence.push(`input: put ${moved}/${batch} ${input}`);
       if (moved <= 0) {
         rejected = 'the server did not accept the input';
         break;
@@ -624,7 +685,7 @@ async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: Stati
           const out = at(s.win, 1);
           if (out && out.name === recipe.output) await takeSlot(bot, s.win, 1);
           const it = at(s.win, 0);
-          if (it && it.name === args.input) {
+          if (it && it.name === input) {
             const n = await takeSlot(bot, s.win, 0);
             evidence.push(`took back ${it.count} ${it.name}${n < 0 ? ' (no room, left in the station)' : ''}`);
           }
@@ -637,12 +698,12 @@ async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   }
   const after = bag(bot);
   const gained = (after[recipe.output] ?? 0) - outBefore;
-  const used = inBefore - (after[args.input] ?? 0);
-  evidence.push(`${recipe.output} ${outBefore} -> ${after[recipe.output] ?? 0}; ${args.input} ${inBefore} -> ${after[args.input] ?? 0}; ${crafts} cuts`);
+  const used = inBefore - (after[input] ?? 0);
+  evidence.push(`${recipe.output} ${outBefore} -> ${after[recipe.output] ?? 0}; ${input} ${inBefore} -> ${after[input] ?? 0}; ${crafts} cuts`);
   if ((bot.inventory as any).selectedItem) evidence.push(`cursor still holds ${(bot.inventory as any).selectedItem.name}`);
-  const want = args.count * recipe.outCount;
-  if (gained >= want && used === args.count) {
-    return { status: 'done', message: `Cut ${used} ${args.input} into ${gained} ${recipe.output}.`, evidence };
+  const want = count * recipe.outCount;
+  if (gained >= want && used === count) {
+    return { status: 'done', message: `Cut ${used} ${input} into ${gained} ${recipe.output}.`, evidence };
   }
   let cause: FailureCause = 'server_rejected';
   let why = rejected || 'it stopped short';
@@ -669,10 +730,45 @@ async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: Stati
 
 // ---------------------------------------------------------------------------------------------
 
+async function runFuelOnly(ctx: SkillContext, args: UseStationArgs, fuel: string, count: number, block: any, evidence: string[]): Promise<SkillOutcome> {
+  const bot = ctx.bot;
+  const before = bag(bot)[fuel] ?? 0;
+  const s: Session = { win: null };
+  let moved = 0;
+  let blockedMsg = '';
+  try {
+    await ensureOpen(bot, block, s);
+    const cur = at(s.win, 1);
+    if (cur && cur.name !== fuel) {
+      blockedMsg = `The ${args.station}'s fuel slot already holds ${cur.name}.`;
+    } else {
+      const room = cur ? stackOf(bot, cur) - cur.count : stackOf(bot, { type: bot.registry.itemsByName[fuel].id });
+      const want = Math.min(count, room);
+      if (want > 0) moved = await withInventoryLock(() => putInto(bot, s.win, fuel, 1, want));
+    }
+  } catch (err) {
+    evidence.push(`error: ${(err as Error).message}`);
+    return { status: 'failed', cause: 'server_rejected', message: `Adding fuel failed: ${(err as Error).message}`, evidence };
+  } finally {
+    if (s.win) {
+      try {
+        await withInventoryLock(() => closeContainer(bot, s.win));
+      } catch {
+        // ignore
+      }
+    }
+  }
+  const used = before - (bag(bot)[fuel] ?? 0);
+  evidence.push(`fuel ${fuel}: ${before} -> ${bag(bot)[fuel] ?? 0} (moved ${moved})`);
+  if (blockedMsg) return { status: 'failed', cause: 'blocked', message: blockedMsg, fix: `use ${at(s.win, 1)?.name ?? 'the current fuel'} or wait for it to burn`, evidence };
+  if (used > 0) return { status: 'done', message: `Added ${used} ${fuel} to the ${args.station}.`, evidence };
+  return { status: 'failed', cause: 'blocked', message: `Could not add ${fuel} to the ${args.station} (fuel slot may be full).`, evidence };
+}
+
 export const useStationSkill: SkillDefinition<UseStationArgs> = {
   name: 'use_station',
   summary:
-    'use_station {station: furnace|smoker|blast_furnace|stonecutter, input, count, output? (required for stonecutter), fuel?, x?, y?, z?}: process `count` input items in the nearest station (or the one at x,y,z; places one from the inventory if none is near): smelt, smoke, blast or stonecut. Picks fuel itself. Furnaces make 1 output per input; a stonecutter may make several.',
+    'use_station {station: furnace|smoker|blast_furnace|stonecutter|enchanting_table|anvil|smithing_table|grindstone|brewing_stand|loom|cartography_table|beacon|lectern, input?, input2?, template?, count?, output?, fuel?, choice?, rename?, x?, y?, z?}: process items in any workstation (or omit input to fuel a furnace).',
   args: Args,
   check(ctx, args) {
     const r = evaluate(ctx.bot, args);
@@ -682,11 +778,21 @@ export const useStationSkill: SkillDefinition<UseStationArgs> = {
     const evidence: string[] = [];
     const r = evaluate(ctx.bot, args);
     if (!r.ok) return { status: 'failed', cause: r.cause, message: r.message, fix: r.fix, evidence };
-    const recipe = r.plan!.recipe;
     const acq = await acquire(ctx, args, evidence);
     if (acq.failure) return acq.failure;
     const block = acq.block;
     evidence.push(`using ${block.name} at ${block.position}`);
+    if (r.plan!.special) {
+      const out = await runSpecialStation(ctx, args, block, evidence);
+      if (acq.placed) out.worldDelta = { placed: [acq.placed], broken: [] };
+      return out;
+    }
+    if (r.plan!.fuelOnly) {
+      const out = await runFuelOnly(ctx, args, r.plan!.fuelOnly.fuel, r.plan!.fuelOnly.count, block, evidence);
+      if (acq.placed) out.worldDelta = { placed: [acq.placed], broken: [] };
+      return out;
+    }
+    const recipe = r.plan!.recipe!;
     const out = args.station === 'stonecutter' ? await runCutting(ctx, args, recipe, block, evidence) : await runCooking(ctx, args, recipe, block, evidence);
     if (acq.placed) out.worldDelta = { placed: [acq.placed], broken: [] };
     return out;

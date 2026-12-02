@@ -1,0 +1,38 @@
+{
+  "id": "phase8_end_portal",
+  "seed": "20261109",
+  "timeoutSec": 240,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 115 115",
+    "fill 94 120 94 106 120 106 stone",
+    "fill 94 121 94 106 127 106 air",
+    "setblock 99 121 98 minecraft:end_portal_frame[facing=south,eye=true]",
+    "setblock 100 121 98 minecraft:end_portal_frame[facing=south,eye=true]",
+    "setblock 101 121 98 minecraft:end_portal_frame[facing=south,eye=true]",
+    "setblock 99 121 102 minecraft:end_portal_frame[facing=north,eye=false]",
+    "setblock 100 121 102 minecraft:end_portal_frame[facing=north,eye=false]",
+    "setblock 101 121 102 minecraft:end_portal_frame[facing=north,eye=true]",
+    "setblock 98 121 99 minecraft:end_portal_frame[facing=east,eye=true]",
+    "setblock 98 121 100 minecraft:end_portal_frame[facing=east,eye=true]",
+    "setblock 98 121 101 minecraft:end_portal_frame[facing=east,eye=true]",
+    "setblock 102 121 99 minecraft:end_portal_frame[facing=west,eye=true]",
+    "setblock 102 121 100 minecraft:end_portal_frame[facing=west,eye=true]",
+    "setblock 102 121 101 minecraft:end_portal_frame[facing=west,eye=true]",
+    "tp dragonai 97.5 121 104.5",
+    "time set day",
+    "give dragonai ender_eye 2"
+  ],
+  "plan": {
+    "notes": "Fill the missing ender eyes in the End portal frame and step through into the End.",
+    "steps": [
+      { "skill": "portal", "args": { "action": "activate_end" } },
+      { "skill": "portal", "args": { "action": "enter_end" } }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_end",
+    "advancements": ["story/enter_the_end"],
+    "maxDeaths": 0
+  }
+}

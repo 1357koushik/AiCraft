@@ -7,15 +7,38 @@ import { StepSchema, SkillRegistry, validatePlan, StepPlan } from '../skills/con
  */
 
 const Coord = z.number().finite();
+const ComparisonOrCount = z.union([z.string().regex(/^(>=|<=|==|=|>|<)?\s*\d+$/), z.number().int().min(0).transform((n) => (n === 0 ? '==0' : `>=${n}`))]);
 export const DoneWhenSchema = z
   .object({
     /** Item counts the bot must hold, e.g. { "stone_pickaxe": ">=1" }. */
     // A bare number is accepted: 0 means "exactly none", any other number means "at least that many".
     inventory: z
-      .record(z.union([z.string().regex(/^(>=|<=|==|=|>|<)?\s*\d+$/), z.number().int().min(0).transform((n) => (n === 0 ? '==0' : `>=${n}`))]))
+      .record(ComparisonOrCount)
       .optional(),
     /** Blocks that must be at these spots ("air" for a cleared spot). */
     blocks: z.array(z.object({ x: Coord, y: Coord, z: Coord, block: z.string().min(1) }).strict()).max(256).optional(),
+    /** Box regions where every block ("all") or no block ("none") matches `block`. */
+    region: z
+      .object({
+        from: z.tuple([Coord, Coord, Coord]),
+        to: z.tuple([Coord, Coord, Coord]),
+        block: z.string().min(1),
+        mode: z.enum(['all', 'none']).default('all'),
+      })
+      .strict()
+      .optional(),
+    /** Entities of `type` within `radius` of `(x, y, z)`, e.g. {"type":"snow_golem","x":0,"y":64,"z":0,"radius":12,"count":">=1"}. */
+    entity_count: z
+      .object({
+        type: z.string().min(1),
+        x: Coord,
+        y: Coord,
+        z: Coord,
+        radius: z.number().positive().max(64).default(16),
+        count: ComparisonOrCount,
+      })
+      .strict()
+      .optional(),
     /** The bot must be within `range` blocks of this point. */
     near: z.object({ x: Coord, y: Coord, z: Coord, range: z.number().positive().max(64).default(2) }).strict().optional(),
     /** A timed duty that changes nothing measurable ("guard me for a minute"): done when the plan has run to its end. Needs a step with `minutes`. */
@@ -31,16 +54,42 @@ export const DoneWhenSchema = z
     killed: z.record(z.number().int().min(1).max(1000)).refine((r) => Object.keys(r).length > 0, 'killed must name at least one mob').optional(),
     /** The time of day (0-23999, 0 is sunrise, night is 12542-23459) compared, e.g. "<2000" for "the night is over". */
     time_of_day: z.string().regex(/^(>=|<=|==|=|>|<)?\s*\d+$/).optional(),
+    /** Advancement id (e.g. "story/upgrade_tools", "end/kill_dragon") that must be earned. */
+    advancement: z.string().min(1).optional(),
+    /** Target dimension (e.g. "minecraft:the_nether", "the_end"). */
+    dimension: z.string().min(1).optional(),
   })
   .strict()
-  .refine((d) => Boolean(d.inventory && Object.keys(d.inventory).length) || Boolean(d.blocks?.length) || Boolean(d.near) || d.after_plan === true || Boolean(d.given) || d.food_at_least !== undefined || d.time_of_day !== undefined || Boolean(d.killed), {
-    message: 'done_when needs at least one of inventory, blocks, near, given, killed, food_at_least, time_of_day or after_plan',
+  .refine((d) => Boolean(d.inventory && Object.keys(d.inventory).length) || Boolean(d.blocks?.length) || Boolean(d.region) || Boolean(d.entity_count) || Boolean(d.near) || d.after_plan === true || Boolean(d.given) || d.food_at_least !== undefined || d.time_of_day !== undefined || Boolean(d.killed) || Boolean(d.advancement) || Boolean(d.dimension), {
+    message: 'done_when needs at least one of inventory, blocks, region, entity_count, near, given, killed, food_at_least, time_of_day, advancement, dimension or after_plan',
   });
 export type DoneWhen = z.infer<typeof DoneWhenSchema>;
 
+export const TaskNotesSchema = z
+  .object({
+    goal: z.string().max(200).optional(),
+    done: z.array(z.string().max(120)).max(12).optional(),
+    current: z.string().max(200).optional(),
+    next: z.array(z.string().max(120)).max(8).optional(),
+  })
+  .strict();
+export type TaskNotes = z.infer<typeof TaskNotesSchema>;
+
+/** Turns either plain-text notes or structured milestone notes into a compact summary string. */
+export function formatTaskNotes(notes: string | TaskNotes | undefined): string {
+  if (!notes) return '';
+  if (typeof notes === 'string') return notes;
+  const parts: string[] = [];
+  if (notes.goal) parts.push(`goal: ${notes.goal}`);
+  if (notes.done?.length) parts.push(`done: ${notes.done.join(', ')}`);
+  if (notes.current) parts.push(`now: ${notes.current}`);
+  if (notes.next?.length) parts.push(`next: ${notes.next.join(', ')}`);
+  return parts.join(' | ').slice(0, 1200);
+}
+
 export const DecisionSchema = z
   .object({
-    notes: z.string().max(1200).default(''),
+    notes: z.union([z.string().max(1200), TaskNotesSchema]).default(''),
     steps: z.array(StepSchema).max(12).default([]),
     done_when: DoneWhenSchema.optional(),
     ask_owner: z.string().max(300).optional(),
@@ -130,7 +179,7 @@ export function parseDecision(text: string, registry: SkillRegistry, knownItems:
   }
   if (d.standing && !d.steps.length) return { ok: false, error: 'a standing order needs the "steps" to repeat' };
   if (!d.steps.length) return { ok: true, decision: d, plan: null };
-  const v = validatePlan({ steps: d.steps, notes: d.notes }, registry);
+  const v = validatePlan({ steps: d.steps, notes: formatTaskNotes(d.notes) }, registry);
   if (!v.ok) return { ok: false, error: v.errors.join('; ') };
   if (d.standing) {
     const { every_minutes, when } = d.standing;

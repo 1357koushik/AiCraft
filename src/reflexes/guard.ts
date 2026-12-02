@@ -2,9 +2,10 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
-import { inventoryLockBusy, withInventoryLock } from '../actions/reliable_craft.js';
+import { inventoryLockBusy, settleInventory, withInventoryLock } from '../actions/reliable_craft.js';
 import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
+import { hasLineOfSight, meleeStrike } from './combat.js';
 
 /**
  * Reflexes: the per-tick layer that keeps the bot alive while a skill runs (ROADMAP.md section 3, the reflex
@@ -68,17 +69,36 @@ export interface ReflexEvent {
   detail: string;
 }
 
-function nearestThreat(bot: Bot, range: number, skipCreepers = false, ignored?: Map<number, number>): Entity | null {
+const RANGED_HOSTILES = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
+const REFLEX_IMMEDIATE_DIST = 3.2;
+
+export function nearestThreat(bot: Bot, range: number, skipCreepers = false, ignored?: Map<number, number>, prioritizeRanged = false): Entity | null {
   const me = bot.entity.position;
   let best: Entity | null = null;
   let bestD = range;
+  let bestLos = false;
+  let bestImmediate = false;
+  let bestRanged = false;
   const now = Date.now();
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || !e.name || !HOSTILE.has(e.name) || (skipCreepers && e.name === 'creeper')) continue;
     if ((e as any).isValid === false || (ignored?.get(e.id) ?? 0) > now) continue;
     const d = e.position.distanceTo(me);
-    if (d < bestD) {
+    if (d >= range) continue;
+    const los = hasLineOfSight(bot, e);
+    const immediate = prioritizeRanged && d <= REFLEX_IMMEDIATE_DIST;
+    const ranged = prioritizeRanged && RANGED_HOSTILES.has(e.name);
+    const better =
+      !best ||
+      (los !== bestLos ? los :
+      prioritizeRanged && immediate !== bestImmediate ? immediate :
+      prioritizeRanged && !immediate && ranged !== bestRanged ? ranged :
+      d < bestD);
+    if (better) {
       bestD = d;
+      bestLos = los;
+      bestImmediate = immediate;
+      bestRanged = ranged;
       best = e;
     }
   }
@@ -156,13 +176,13 @@ function setShield(bot: Bot, up: boolean): void {
 }
 
 const ARCHERS = new Set(['skeleton', 'stray', 'bogged']);
-/** A skeleton within 16 blocks with its bow drawn (living-entity hand-state flag, metadata 8, bit 1). */
+/** A skeleton within 16 blocks with clear line of sight and its bow drawn (living-entity hand-state flag, metadata 8, bit 1). */
 function archerAiming(bot: Bot): boolean {
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || !e.name || !ARCHERS.has(e.name) || e.position.distanceTo(bot.entity.position) > 16) continue;
     const m: any = ((e as any).metadata ?? [])[8];
     const flags = m && typeof m === 'object' && 'value' in m ? m.value : m;
-    if (typeof flags === 'number' && (flags & 1) !== 0) return true;
+    if (typeof flags === 'number' && (flags & 1) !== 0 && hasLineOfSight(bot, e)) return true;
   }
   return false;
 }
@@ -199,28 +219,49 @@ async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => 
 export async function bestWeaponInHand(bot: Bot): Promise<void> {
   const weapon = WEAPONS.map((n) => bot.inventory.items().find((i) => i.name === n)).find(Boolean);
   if (!weapon || bot.heldItem?.name === weapon.name) return;
-  // A craft or another equip is in progress: fight with what is in hand rather than queue behind it and move items later.
-  if (inventoryLockBusy()) return;
+  // A craft, window interaction, or another equip is in progress: fight with what is in hand rather than race or queue.
+  const win: any = (bot as any).currentWindow;
+  if (inventoryLockBusy() || (win && win !== (bot.inventory as any))) return;
   try {
-    await withInventoryLock(() => bot.equip(weapon, 'hand'));
+    await withInventoryLock(async () => {
+      if ((bot.inventory as any).slots) await settleInventory(bot);
+      await bot.equip(weapon, 'hand');
+      const inv: any = bot.inventory;
+      if (inv.slots && inv.selectedItem) {
+        for (let i = 9; i < 45; i++) {
+          const it = inv.slots[i];
+          if (!it || (it.type === inv.selectedItem.type && it.count < (it.stackSize ?? 64))) {
+            await Promise.race([bot.clickWindow(i, 0, 0).catch(() => undefined), sleep(1000)]);
+            await settleInventory(bot);
+            if (!inv.selectedItem) break;
+          }
+        }
+      }
+    });
   } catch {
     // keep what is in hand
   }
 }
 
-/** Fights `target` for up to 15 s. Returns whether it was hurt at all: a mob never hurt was out of reach (a spider on a cave wall). */
-async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<boolean> {
+/** Fights `target` for up to 15 s. Returns 'killed' when dead, 'engaged' when hurt/interrupted, or 'unreachable' when never hurt. */
+async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable'> {
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
   let lastSwing = 0;
+  const aggroSwungAt = new Map<number, number>();
   let hurt = false;
+  let targetDead = false;
   const onHurt = (e: Entity) => {
     if (e === target) hurt = true;
   };
+  const onDead = (e: Entity) => {
+    if (e === target) targetDead = true;
+  };
   bot.on('entityHurt', onHurt);
+  bot.on('entityDead', onDead);
   try {
   // A lit fuse or a creeper at arm's length ends the fight at once, so the next tick can flee (explosions come first).
-  while (Date.now() < until && target.isValid !== false && bot.health > 6 && !explosiveEmergency(bot)) {
+  while (Date.now() < until && !targetDead && target.isValid !== false && bot.health > 6 && !explosiveEmergency(bot)) {
     const d = target.position.distanceTo(bot.entity.position);
     if (d > 8) break;
     await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
@@ -228,8 +269,11 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     setShield(bot, d > 3 && archerAiming(bot));
     if (d > 3) {
       const toward = target.position.minus(bot.entity.position);
-      if (dropAhead(bot, toward.x, toward.z)) {
-        // A ledge between the bot and the mob: let it come instead of running off.
+      const creeperInPath = Object.values(bot.entities).some(
+        (e) => e !== bot.entity && e.name === 'creeper' && (e as any).isValid !== false && e.position && e.position.distanceTo(target.position) < 4.5 && e.position.distanceTo(bot.entity.position) < 6
+      );
+      if (dropAhead(bot, toward.x, toward.z) || creeperInPath) {
+        // A ledge or a creeper between the bot and the mob: let it come or let guard/flee handle the creeper.
         bot.setControlState('forward', false);
         bot.setControlState('sprint', false);
       } else {
@@ -240,9 +284,23 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     } else {
       bot.setControlState('forward', false);
       bot.setControlState('sprint', false);
-      // ~0.65 s matches a sword's attack cooldown; full-strength hits instead of spam.
-      if (Date.now() - lastSwing > 650) {
-        bot.attack(target);
+      // ~0.65 s matches a sword's attack cooldown; tag a second close hostile so it cannot walk unhit past to the owner.
+      const nowMs = Date.now();
+      if (nowMs - lastSwing > 650) {
+        let strikeTarget: Entity = target;
+        for (const e of Object.values(bot.entities)) {
+          if (e === bot.entity || e === target || !e?.position || !e.name || (e as any).isValid === false) continue;
+          if (!HOSTILE.has(e.name) || FLEE_FROM.has(e.name)) continue;
+          if (e.position.distanceTo(bot.entity.position) <= 3.4 && nowMs - (aggroSwungAt.get(e.id) ?? 0) > 2500) {
+            strikeTarget = e;
+            break;
+          }
+        }
+        if (strikeTarget !== target) {
+          aggroSwungAt.set(strikeTarget.id, nowMs);
+          await bot.lookAt(strikeTarget.position.offset(0, (strikeTarget.height ?? 1.8) * 0.8, 0), true);
+        }
+        await meleeStrike(bot, strikeTarget, { crit: false, sprintReset: true });
         lastSwing = Date.now();
       }
     }
@@ -250,11 +308,16 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   }
   } finally {
     bot.off('entityHurt', onHurt);
+    bot.off('entityDead', onDead);
   }
   setShield(bot, false);
   bot.clearControlStates();
-  log({ reflex: 'fight', detail: `${target.name} ${target.isValid === false ? 'killed or gone' : hurt ? 'left or bot hurt' : 'out of reach: left alone for 30 s'}` });
-  return hurt || target.isValid === false;
+  const emergency = bot.health <= 6 || Boolean(explosiveEmergency(bot));
+  log({ reflex: 'fight', detail: `${target.name} ${targetDead || target.isValid === false ? 'killed or gone' : hurt || emergency ? 'left or bot hurt' : 'out of reach: left alone for 30 s'}` });
+  if (targetDead || target.isValid === false) return 'killed';
+  // If interrupted by a nearby creeper before hurting the target, yield cleanly so flee/guard can clear the creeper without ping-ponging.
+  if (hurt || bot.health <= 6) return 'engaged';
+  return 'unreachable';
 }
 
 function bestFood(bot: Bot): any | null {
@@ -404,7 +467,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     const threat = nearestThreat(bot, 8);
-    const fightThreat = nearestThreat(bot, 8, true, outOfReach);
+    const fightThreat = nearestThreat(bot, 8, true, outOfReach, true);
     const recentAttacker = lastHurtBy && Date.now() - lastHurtAt < 3000 && lastHurtBy.isValid !== false ? lastHurtBy : null;
 
     // 3. Flee a creeper (or warden, ravager) that is close, or anything dangerous when health is low.
@@ -412,7 +475,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // guard skill), so a walking creeper is not run from. Warden, ravager and elder guardian are still fled at 7.
     const bomb = explosiveEmergency(bot);
     if (bomb) {
-      void act('flee', async () => moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > 5) || bomb.position.distanceTo(bot.entity.position) > 12));
+      void act('flee', async () => moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > 6.5) || bomb.position.distanceTo(bot.entity.position) > 12));
       return;
     }
     if (threat && threat.name !== 'creeper' && FLEE_FROM.has(threat.name!) && threat.position.distanceTo(pos) < 7) {
@@ -430,8 +493,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
     if (fightTarget) {
       void act('fight', async () => {
-        // A mob the bot cannot hurt (on a wall, behind a block) is left alone for a while instead of fought forever.
-        if (!(await fight(bot, fightTarget, onEvent))) outOfReach.set(fightTarget.id, Date.now() + OUT_OF_REACH_MS);
+        // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.
+        const outcome = await fight(bot, fightTarget, onEvent);
+        if (outcome === 'killed') outOfReach.set(fightTarget.id, Date.now() + 3000);
+        else if (outcome === 'unreachable') outOfReach.set(fightTarget.id, Date.now() + OUT_OF_REACH_MS);
       });
       return;
     }

@@ -1,0 +1,35 @@
+{
+  "id": "phase8_barter",
+  "seed": "20261109",
+  "timeoutSec": 180,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 115 115",
+    "fill 94 120 94 106 120 106 stone",
+    "fill 94 121 94 106 126 106 air",
+    "fill 94 121 94 106 123 94 cobblestone",
+    "fill 94 121 106 106 123 106 cobblestone",
+    "fill 94 121 94 94 123 106 cobblestone",
+    "fill 106 121 94 106 123 106 cobblestone",
+    "tp dragonai 98.5 121 100.5",
+    "time set day",
+    "item replace entity dragonai armor.head with minecraft:golden_helmet",
+    "give dragonai gold_ingot 1",
+    "summon piglin 101.5 121 100.5 {IsImmuneToZombification:1b,PersistenceRequired:1b}"
+  ],
+  "plan": {
+    "notes": "With gold armor worn so the piglin stays neutral, barter 1 gold_ingot and collect its drop.",
+    "steps": [
+      { "skill": "barter", "args": { "count": 1 } }
+    ]
+  },
+  "expect": {
+    "inventory": {
+      "gold_ingot": 0
+    },
+    "stats": {
+      "dropped:gold_ingot": ">=1"
+    },
+    "maxDeaths": 0
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "id": "fuel_furnace",
+  "seed": "20261109",
+  "timeoutSec": 120,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 110",
+    "fill 96 120 96 106 120 106 stone",
+    "fill 96 121 96 106 126 106 air",
+    "tp dragonai 98.5 121 100.5",
+    "time set day",
+    "setblock 101 121 100 furnace[facing=west]",
+    "give dragonai coal 4"
+  ],
+  "plan": {
+    "notes": "Top up fuel in an existing furnace using use_station without an input item.",
+    "steps": [
+      {
+        "skill": "use_station",
+        "args": {
+          "station": "furnace",
+          "fuel": "coal",
+          "count": 3,
+          "x": 101,
+          "y": 121,
+          "z": 100
+        }
+      }
+    ]
+  },
+  "expect": {
+    "inventory": {
+      "coal": "==1"
+    },
+    "containers": [
+      {
+        "x": 101,
+        "y": 121,
+        "z": 100,
+        "items": {
+          "coal": ">=3"
+        }
+      }
+    ],
+    "maxDeaths": 0
+  }
+}
