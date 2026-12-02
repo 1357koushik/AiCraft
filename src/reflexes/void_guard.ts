@@ -130,11 +130,19 @@ export function installVoidGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     if (placing || !bot.entity) return;
     const e: any = bot.entity;
     const action = voidGuardAction({ blockAt, pos: e.position, vel: e.velocity ?? { x: 0, z: 0 }, onGround: e.onGround === true, dimension: (bot as any).game?.dimension });
-    if (action.kind === 'stop') {
+    if (action.kind === 'stop' && !body.bridging) {
+      // The pathfinder sets the controls again on its own tick, so stopping it is what actually holds the bot back.
+      if (!stopped) {
+        try {
+          (bot as any).pathfinder?.setGoal?.(null);
+        } catch {
+          // no pathfinder
+        }
+        onEvent({ reflex: 'void', detail: 'stopped at the edge of the void' });
+      }
       bot.setControlState('forward', false);
       bot.setControlState('sprint', false);
       bot.setControlState('sneak', true);
-      if (!stopped) onEvent({ reflex: 'void', detail: 'stopped at the edge of the void' });
       stopped = true;
       return;
     }

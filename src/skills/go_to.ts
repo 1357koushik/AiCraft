@@ -5,6 +5,8 @@ import { updatePathfinderMovements } from '../actions/techniques.js';
 import { getPlaces, normalizeName } from '../memory/places.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, FailureCause } from './contract.js';
 import { crossWaterByBoat } from './boat.js';
+import { Vec3 } from 'vec3';
+import { bridgeToward, voidBetween } from './void_bridge.js';
 
 /**
  * go_to: walk to a point. No distance cap: a long trip is split into legs of at most LEG blocks so the
@@ -136,6 +138,23 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
   return p ? { x: p.x, y: p.y, z: p.z } : null;
 }
 
+const inEnd = (bot: Bot) => String((bot as any).game?.dimension ?? '').includes('the_end');
+
+function voidAheadOf(bot: Bot, target: { x: number; z: number }): boolean {
+  const p = bot.entity?.position;
+  if (!p) return false;
+  return voidBetween((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, p, target);
+}
+
+/** In the End, bridges first when the way ahead crosses the void, then walks. Notes what it bridged in `bridged`. */
+async function walkOrBridge(ctx: SkillContext, target: { x: number; y: number; z: number }, range: number, bridged: string[]): Promise<TravelResult> {
+  if (inEnd(ctx.bot) && voidAheadOf(ctx.bot, target)) {
+    const b = await bridgeToward(ctx, target);
+    bridged.push(`bridged ${b.placed} block(s) over the void (${b.stop === 'clear' ? 'reached ground' : b.stop === 'no_blocks' ? 'no blocks left' : b.stop})`);
+  }
+  return travel(ctx, target.x, target.y, target.z, range);
+}
+
 export const goToSkill: SkillDefinition<GoToArgs> = {
   name: 'go_to',
   summary: 'go_to {x, y, z, range?=1} or {place, range?}: walk (pathfinding around obstacles, any distance) to within `range` blocks of a point, or of a place named with remember_place.',
@@ -153,8 +172,16 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
   },
   async run(ctx, args): Promise<SkillOutcome> {
     const target = targetOf(args)!;
-    const t = await travel(ctx, target.x, target.y, target.z, args.range);
-    const evidence = [`start ${t.start}`, `end ${t.end}`, `distance left ${t.left}`];
+    const bridged: string[] = [];
+    let t = await walkOrBridge(ctx, target, args.range, bridged);
+    // A walk can end at the next gap (the platform, then a dip between islands): bridge and walk again, a few times.
+    for (let round = 1; !t.ok && round < 3 && inEnd(ctx.bot) && voidAheadOf(ctx.bot, target) && !ctx.signal.aborted; round++) {
+      t = await walkOrBridge(ctx, target, args.range, bridged);
+    }
+    const evidence = [`start ${t.start}`, `end ${t.end}`, `distance left ${t.left}`, ...bridged];
+    if (bridged.some((b) => /no blocks/.test(b)) && !t.ok) {
+      return { status: 'failed', cause: 'missing_item', message: `The way crosses the void and the bot has no blocks left to bridge with. ${t.message}`, evidence, fix: 'bring cobblestone or end stone to bridge with' };
+    }
     if (t.ok) return { status: 'done', message: `Arrived at ${t.end} (${t.left} blocks from the target).`, evidence };
     return {
       status: t.cause === 'interrupted' ? 'interrupted' : 'failed',

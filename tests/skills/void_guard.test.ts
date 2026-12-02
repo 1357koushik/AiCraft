@@ -48,3 +48,28 @@ describe('void guard', () => {
     expect(bridgePlacement(island, { x: 1.5, y: 49, z: 0.5 })).toBeNull();
   });
 });
+
+describe('bridging over the void toward a target', () => {
+  // The arrival platform: 5x5 obsidian at y 48 around x 100; the island's edge at x <= 80; void in between.
+  const end: BlockAt = (x, y, z) =>
+    (y === 48 && x >= 98 && x <= 102 && z >= -2 && z <= 2) || (x <= 80 && y <= 60 && y >= 40) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+
+  it('steps one cardinal cell at a time, along the longer way first', async () => {
+    const { nextBridgeCell } = await import('../../src/skills/void_bridge.js');
+    expect(nextBridgeCell({ x: 100.5, z: 0.5 }, { x: 0, z: 0 })).toEqual({ x: 99, z: 0 });
+    expect(nextBridgeCell({ x: 100.5, z: 0.5 }, { x: 100, z: 40 })).toEqual({ x: 100, z: 1 });
+    expect(nextBridgeCell({ x: 3.5, z: 3.5 }, { x: 3.2, z: 3.9 })).toEqual({ x: 3, z: 3 });
+  });
+
+  it('sees the void between the platform and the island, and not on the island', async () => {
+    const { voidBetween, pickBridgeBlock } = await import('../../src/skills/void_bridge.js');
+    // From the platform's west edge toward the fountain: x 97 and on has no floor.
+    expect(voidBetween(end, { x: 98.5, y: 49, z: 0.5 }, { x: 0, z: 0 })).toBe(true);
+    // In the middle of the platform the next few cells still have floor... until the edge, within 6 cells.
+    expect(voidBetween(end, { x: 101.5, y: 49, z: 0.5 }, { x: 0, z: 0 })).toBe(true);
+    // Walking on the island toward the fountain: floor all the way.
+    expect(voidBetween(end, { x: 60.5, y: 61, z: 0.5 }, { x: 0, z: 0 })).toBe(false);
+    expect(pickBridgeBlock({ end_stone: 0, cobblestone: 12 })).toBe('cobblestone');
+    expect(pickBridgeBlock({ bread: 3 })).toBeNull();
+  });
+});
