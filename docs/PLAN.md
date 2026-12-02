@@ -1,6 +1,6 @@
 # Plan for the remaining work
 
-Written on 2026-12-02 from four part plans. Each part was drafted by a planner that read the code, the docs and the run folders, and then revised after reading the other three drafts. Results go into [STATUS.md](STATUS.md) as each step lands, with run IDs. Wave 1 landed on 2026-12-02; see [Wave 1 results](#wave-1-results-2026-12-02).
+Written on 2026-12-02 from four part plans. Each part was drafted by a planner that read the code, the docs and the run folders, and then revised after reading the other three drafts. Results go into [STATUS.md](STATUS.md) as each step lands, with run IDs. Wave 1 landed on 2026-12-02 ([results](#wave-1-results-2026-12-02)), and Wave 2 on 2026-12-03 ([results](#wave-2-results-2026-12-02-to-2026-12-03)).
 
 ## Where things stand
 
@@ -93,6 +93,41 @@ First guard_night check with fight-2 to fight-4 (this is `fight-5`'s first batch
 | `fight-9` shelter with a mob already next to the bot | In shelter.ts, when waitForNearMobs times out with a hostile still within 2 blocks: - If the bot is armed and its health is above 10, let the fight reflex finish the mob, waiting up to 15 s. - Otherwise pillar up 3 blocks (techniquePillarUp) and wall in at... | Unit test: an adjacent mob picks the pillar method with the right block count. Live: shelter_adjacent 3/3. shelter_night and shelter_walls stay 3/3. | 30 min | fight-6 |
 | `obtain-1` Equipment check on diamond armor, then baseline seeds 7 and 42 | Add expect.equipment {head: diamond_helmet, chest: diamond_chestplate, legs: diamond_leggings, feet: diamond_boots} to scenarios/plans/obtain_diamond_armor.json. This tightens the test. Leave timeoutSec 1800 and the 24-diamond count unchanged. Run seeds 7... | Two verdict.json files (seeds 7 and 42) with the equipment check evaluated. Any FAIL goes to obtain-2 with its cause from plan.log and timeline.ndjson. | 50 min | hard-1 |
 | `hard-3` Overnight baseline: full matrix on one seed at current HEAD | Run in the first overnight window, before the fight/obtain/endgame changes land: `npm run matrix -- --suite full --seeds 20261109 --skip guard_night` guard_night is skipped because fight-2 already re-baselines it on 3 seeds. Record per-cell pass, labels... | logs/runs/matrix_<ts>_full/summary.json with 59 cells, all with verdicts and none in ERROR from the lock. The STATUS block cites the folder. The FAIL list goes to the owners. | 85 min | hard-2 |
+
+### Wave 2 results (2026-12-02 to 2026-12-03)
+
+The code is in `main` (commits f6420de through d3d8319; see `git log`). `npm test` passes 912 tests in 78 files, and both type-checks are clean. Three live rounds ran, one server at a time whenever free memory was under about 3.5 GB. Every result below was read from the run's own `verdict.json`.
+
+| Step | Result | Run IDs (2026-12-02) |
+| --- | --- | --- |
+| `fight-6` guard_night | **6 of 6** on the final creeper code (rounds 2 and 3). 5 runs had 0 owner damage; one had a single 1 hp drop at 180 s, inside the 6 hp limit but after the 25 s target. | 180824, 180826, 181407, 191205, 191214, 191341 |
+| `fight-6` guard_creeper, kill_zombie_far | 3 of 3 each | 145422, 145448, 145518; 184713, 184913, 184958 |
+| `fight-6` kill_zombie, reflex_fight, phase8_dragon_crystals | 1 of 1 each, after the reflex changes (3 of 3 each in Wave 1) | 185045; plan 185123; plan 185208 |
+| `fight-7` guard_me | **6 of 9**, short of 6 of 6. The door-open check passes every time, but on some seeds only one zombie leaves the pen within the minute. | pass 145638, 145704, 183951, 184139, 184339, 191114; fail 145827, 190948, 191009 |
+| `fight-8` guard_night_kit | **2 of 3** in round 3, after guard learned to fetch its own kit. The failing run took and wore the whole kit and killed 8 mobs, then died chasing a single mob 55 blocks from the owner. | pass 185346, 185349; fail 185347 |
+| `fight-9` shelter_adjacent | **0 of 3** in round 3 (2 of 3 in round 1, before the pillar change). Zombie hits knock the bot off its first pillar block. | fail 190506, 190605, 190700 |
+| `fight-9` shelter_night, shelter_walls | still pass: 4 of 4 and 4 of 4 | 144622, 144746, 144918, 191736; 145858, 150016, 150046, 191901 |
+| `build-2` chat_queue with a restart at 10 s | **PASS**. The log shows "loaded 14 places from disk" and "companion loaded queue 2 from disk", and both tasks then finished. | brain 185332 |
+| `end-2` checkpoints | **PASS**. phase8_end_portal saved `end_arrival` on all 3 seeds; checkpoint_smoke passed from it; the same world expecting `story/enter_the_end` failed with "already had at start", which is `end-1` proven live. | plan 180832, 182016, 182755; 182934; 183001 |
+| `end-V` phase8_end_walk | **2 of 3** after go_to learned to bridge. Seed 42 stalls on the way back: the island's cliff stands 10 blocks above the arrival platform, and the pathfinder will not drop more than 4. | pass 190757, 190828; fail 190943 |
+| `hard-2` matrix | Unit-proven, and `--suite full --dry-run` lists 62 specs plus 4 in the long lane. The live 14/14 with Ctrl+C and `--resume` has not been run. | - |
+| `obtain-1` | The equipment check is in `obtain_diamond_armor.json`. The seed 7 and 42 baselines (50 min) have not been run. | - |
+| `hard-3` | Not run (85 min on one server). | - |
+
+Found and fixed on the way:
+
+- The LLM provider answered 503 "high demand" for longer than the 13 s of retries, and whole runs failed before they began. Retries now cover about a minute, and the matrix labels such runs Harness, not Brain.
+- Two regexes held a literal backspace character where `\b` was meant. Earlier scripted edits had turned `\\b` into a backspace. As a result the LLM retry never read the HTTP status, and the standing-order "nothing to do" exemption never matched. Both are fixed and covered by tests.
+- The judge read a player's main hand from the `equipment` compound, which never holds it, so `equipment.mainhand` could never pass. It now reads the selected hotbar slot.
+- guard_night seed 7's creeper wave had three causes: the leash kept the bot beside the owner, the flee ran past the owner, and guard chased the creeper to 1 block. Creepers are now met out of the leash, hit from 3.5 to 3.8 blocks, and flights avoid the guarded spot.
+- Seed 42 lost the owner because the bot sat at 11 health with food 16 and never healed. It now eats when it is hurt and its food is under 18.
+
+Next, for Wave 3 and the End work:
+
+- shelter_adjacent: pillar so a hit cannot spoil the first two blocks (for example, keep jumping and placing through a knock-back), or wall in at ground level with the mob's own cell placed last.
+- guard: leash a single far target too, so the bot does not end 55 blocks from the owner.
+- guard_me: find why only some zombies leave the pen (possibly whether they can see the owner through the door) before calling the release deterministic.
+- End traversal: get down a cliff onto a lower platform, with a staircase or a counted, survivable drop.
 
 ### Wave 3: obtain chains and live proof of unit-only skills
 
