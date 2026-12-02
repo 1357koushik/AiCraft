@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { manifestFromRun, refuseToSave, resolveCheckpoint, writeCheckpoint } from './checkpoint.js';
+import { startStallWatch } from './stall_watch.js';
 import path from 'path';
 import mineflayer, { Bot } from 'mineflayer';
 import { pathfinder } from 'mineflayer-pathfinder';
@@ -161,6 +162,8 @@ export async function runJudged(
     fs.writeFileSync(path.join(runDir, name), JSON.stringify(content, null, 2));
   }
   const fileLog = fs.createWriteStream(path.join(runDir, `${spec.kind}.log`));
+  // A frozen main thread runs nothing else: catch it, write where it was stuck, and end the run (see stall_watch.ts).
+  const stopStallWatch = startStallWatch(path.join(runDir, 'stall.txt'));
   const runLog = (line: string) => {
     fileLog.write(`${new Date().toISOString()} ${line}\n`);
     log(line);
@@ -373,6 +376,7 @@ export async function runJudged(
       if (fs.existsSync(running.logPath)) fs.copyFileSync(running.logPath, path.join(runDir, 'server.log'));
       await running.stop();
     }
+    stopStallWatch();
     fileLog.end();
   }
 
