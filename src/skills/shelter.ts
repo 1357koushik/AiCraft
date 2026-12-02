@@ -640,8 +640,8 @@ function hostilesNear(bot: Bot, range: number): any[] {
 }
 
 /** How far the bot runs from a mob before pillaring, and for how long at most. */
-const CLEAR_DISTANCE = 5;
-const CLEAR_MS = 1500;
+const CLEAR_DISTANCE = 7;
+const CLEAR_MS = 3000;
 
 /**
  * Sprints straight away from the nearest of `mobs` (turning aside from a drop) until it is CLEAR_DISTANCE away or
@@ -804,7 +804,7 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
     evidence.push(`stepped ${gained.toFixed(1)} blocks clear of the mob before climbing`);
   }
 
-  const home = cellOf(bot);
+  let home = cellOf(bot);
   const view = viewOf(bot);
   const walls = planEnclosure(view, home);
   const hole = planDigDown(view, home);
@@ -833,6 +833,12 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
     // A mob bumping the bot (or a reflex swing) can spoil a placement: carry on from the height reached, a few times.
     for (let attempt = 1; attempt <= PILLAR_ATTEMPTS && cellOf(bot).y < home.y + PILLAR_HEIGHT && !ctx.signal.aborted; attempt++) {
       if (body.reflexActive) await body.waitForRelease(ctx.signal);
+      // A mob caught up again (it knocked the bot off last time): get a gap before climbing.
+      if (attempt > 1 && cellOf(bot).y <= home.y && hostilesNear(bot, WEAK_PILLAR_RANGE).length) {
+        const gained = await stepClear(ctx, hostilesNear(bot, WEAK_PILLAR_RANGE));
+        evidence.push(`stepped ${gained.toFixed(1)} blocks clear again`);
+        home = cellOf(bot);
+      }
       const left = home.y + PILLAR_HEIGHT - cellOf(bot).y;
       const r = await techniquePillarUp(bot, left, ctx.signal);
       evidence.push(`pillar up ${left} (attempt ${attempt}): ${r.status}${r.reason ? ` ${r.reason}` : ''}; feet now ${key(cellOf(bot))}`);
