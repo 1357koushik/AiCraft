@@ -1,19 +1,32 @@
 import { z } from 'zod';
 import type { Bot } from 'mineflayer';
+import { Vec3 } from 'vec3';
 import { equipItem } from './equip.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
-import { travel } from './go_to.js';
 import { bagCounts } from './store.js';
 import { sleep } from './world.js';
+import { pickUpDrops } from './collect_drops.js';
+import { digForStronghold, walkXZ, Walk } from './explore_for.js';
+import { getPlaces } from '../memory/places.js';
 
 /**
- * locate_stronghold: throws two `ender_eye`s from two spaced spots, tracks each spawned
- * `eye_of_ender` entity's actual world-space displacement `(dx, dz)` (avoiding yaw sign conventions),
- * and intersects the two rays to estimate the stronghold `(x, z)`.
+ * locate_stronghold: finds the stronghold with eyes of ender, and says it is found only when the bot has seen it.
+ *
+ * 1. Throw an eye, record its whole flight, and fit a line through it (fitEyeRay). Pick the eye back up.
+ * 2. Walk 150-250 blocks sideways and throw again. The two lines cross near the stronghold; the wider the walk, the
+ *    smaller the error (estimateErrorRadius).
+ * 3. Walk toward the estimate in legs of at most 200 blocks, throwing again after each leg to correct it. An eye that
+ *    drops almost straight down has reached the spot.
+ * 4. Dig down there until a portal frame or stronghold brick is in sight. Only that sighting is "done"; it is
+ *    remembered as the place "stronghold". Without it the result is partial, and the estimate is remembered as
+ *    "stronghold_estimate" for explore_for {target: "stronghold"} to dig under later.
  */
 
 const Args = z.object({
-  baseline: z.number().int().min(20).max(96).default(36),
+  /** Sideways walk between the first two throws. */
+  baseline: z.number().int().min(20).max(250).default(200),
+  /** Most walking legs toward the estimate. */
+  maxLegs: z.number().int().min(1).max(30).default(12),
 });
 type LocateArgs = z.infer<typeof Args>;
 
@@ -24,25 +37,124 @@ export interface Ray2D {
   dz: number;
 }
 
+export interface EyeSample {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Longest walk toward the estimate before throwing again. */
+export const MAX_LEG = 200;
+/** An eye breaks on one throw in five. */
+export const EYE_LOSS = 0.2;
+/** An eye's flight wobbles; a fitted direction is trusted to about this many degrees. */
+const ANGLE_ERROR_DEG = 1.5;
+
 /** Intersects two forward 2D rays `p1 + t1*d1 = p2 + t2*d2`; returns null if parallel or behind either ray. */
 export function intersectRays(r1: Ray2D, r2: Ray2D): { x: number; z: number } | null {
-  const det = r1.dx * (-r2.dz) - r1.dz * (-r2.dx);
+  const det = r1.dx * -r2.dz - r1.dz * -r2.dx;
   if (Math.abs(det) < 1e-6) return null;
   const bx = r2.x - r1.x;
   const bz = r2.z - r1.z;
-  const t1 = (bx * (-r2.dz) - bz * (-r2.dx)) / det;
+  const t1 = (bx * -r2.dz - bz * -r2.dx) / det;
   const t2 = (r1.dx * bz - r1.dz * bx) / det;
   if (t1 <= 0 || t2 <= 0) return null;
   return { x: Math.round(r1.x + t1 * r1.dx), z: Math.round(r1.z + t1 * r1.dz) };
 }
 
-async function throwAndTrackEye(bot: Bot, signal: AbortSignal): Promise<Ray2D | null> {
+/**
+ * The flight direction fitted over every tracked position (least squares through all of them, not just the first
+ * and last, so one jittery sample does not swing it). The ray starts at the samples' mean and points the way the eye
+ * flew. Null with fewer than 3 samples or under half a block of sideways travel.
+ */
+export function fitEyeRay(samples: EyeSample[]): Ray2D | null {
+  if (samples.length < 3) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const travel = Math.hypot(last.x - first.x, last.z - first.z);
+  if (travel < 0.5) return null;
+  const n = samples.length;
+  const mx = samples.reduce((a, s) => a + s.x, 0) / n;
+  const mz = samples.reduce((a, s) => a + s.z, 0) / n;
+  let sxx = 0;
+  let szz = 0;
+  let sxz = 0;
+  for (const s of samples) {
+    sxx += (s.x - mx) ** 2;
+    szz += (s.z - mz) ** 2;
+    sxz += (s.x - mx) * (s.z - mz);
+  }
+  const angle = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  let dx = Math.cos(angle);
+  let dz = Math.sin(angle);
+  if (dx * (last.x - first.x) + dz * (last.z - first.z) < 0) {
+    dx = -dx;
+    dz = -dz;
+  }
+  return { x: mx, z: mz, dx, dz };
+}
+
+/**
+ * True when the eye's flight ends dropping almost straight down: within 12 blocks of the stronghold an eye flies to
+ * the spot itself, which is underground, instead of rising ahead.
+ */
+export function eyeDropped(samples: EyeSample[]): boolean {
+  if (samples.length < 6) return false;
+  const tail = samples.slice(Math.floor(samples.length / 2));
+  const a = tail[0];
+  const b = tail[tail.length - 1];
+  const fall = a.y - b.y;
+  const flat = Math.hypot(b.x - a.x, b.z - a.z);
+  return fall > 1 && fall > 2 * flat;
+}
+
+/**
+ * How far off the crossing of two rays may be, in blocks: each direction is good to about `angleErrDeg`, so each
+ * line may be off sideways by distance x tan(error), and a shallow crossing angle stretches that. Infinity when the
+ * rays do not cross ahead.
+ */
+export function estimateErrorRadius(r1: Ray2D, r2: Ray2D, angleErrDeg = ANGLE_ERROR_DEG): number {
+  const hit = intersectRays(r1, r2);
+  if (!hit) return Infinity;
+  const d1 = Math.hypot(hit.x - r1.x, hit.z - r1.z);
+  const d2 = Math.hypot(hit.x - r2.x, hit.z - r2.z);
+  const l1 = Math.hypot(r1.dx, r1.dz);
+  const l2 = Math.hypot(r2.dx, r2.dz);
+  const sin = Math.abs(r1.dx * r2.dz - r1.dz * r2.dx) / (l1 * l2);
+  return (Math.hypot(d1, d2) * Math.tan((angleErrDeg * Math.PI) / 180)) / Math.max(sin, 0.02);
+}
+
+/** The sideways walk between the first two throws: wide enough for a usable crossing, short enough to be quick. */
+export function chooseBaseline(requested: number): number {
+  return Math.min(250, Math.max(150, requested));
+}
+
+/** Eyes needed from here: one per empty portal frame, plus the expected losses (one in five) of the throws left. */
+export function eyeBudget(emptyFrames: number, throws: number): number {
+  return Math.max(0, emptyFrames) + Math.ceil(Math.max(0, throws) * EYE_LOSS);
+}
+
+/** The next point to walk to: the estimate itself, or MAX_LEG blocks toward it. */
+export function nextLeg(from: { x: number; z: number }, to: { x: number; z: number }, maxLeg = MAX_LEG): { x: number; z: number } {
+  const d = Math.hypot(to.x - from.x, to.z - from.z);
+  if (d <= maxLeg) return { x: to.x, z: to.z };
+  return { x: from.x + ((to.x - from.x) / d) * maxLeg, z: from.z + ((to.z - from.z) / d) * maxLeg };
+}
+
+interface Throw {
+  ray: Ray2D | null;
+  dropped: boolean;
+  /** Where the eye was last seen. */
+  end: EyeSample | null;
+}
+
+async function throwAndTrackEye(ctx: SkillContext): Promise<Throw | null> {
+  const bot = ctx.bot;
   if (await equipItem(bot, 'ender_eye', 'hand')) return null;
-  const start = bot.entity.position.clone();
   const known = new Set(Object.keys(bot.entities ?? {}));
   bot.activateItem();
   let eye: any = null;
-  for (let i = 0; i < 20 && !signal.aborted; i++) {
+  for (let i = 0; i < 20 && !ctx.signal.aborted && !eye; i++) {
     await sleep(50);
     for (const [id, e] of Object.entries(bot.entities ?? {})) {
       if (known.has(id)) continue;
@@ -51,19 +163,18 @@ async function throwAndTrackEye(bot: Bot, signal: AbortSignal): Promise<Ray2D | 
         break;
       }
     }
-    if (eye) break;
   }
   if (!eye) return null;
-  const p0 = eye.position.clone();
-  let pLast = p0.clone();
-  for (let i = 0; i < 24 && !signal.aborted && eye.isValid !== false; i++) {
-    await sleep(75);
-    if (eye.position) pLast = eye.position.clone();
+  // An eye flies for 80 ticks (4 s); sample it every 100 ms until it is gone.
+  const samples: EyeSample[] = [];
+  for (let i = 0; i < 45 && !ctx.signal.aborted && eye.isValid !== false; i++) {
+    if (eye.position) samples.push({ x: eye.position.x, y: eye.position.y, z: eye.position.z });
+    await sleep(100);
   }
-  const dx = pLast.x - p0.x;
-  const dz = pLast.z - p0.z;
-  if (Math.hypot(dx, dz) < 0.25) return null;
-  return { x: start.x, z: start.z, dx, dz };
+  const end = samples[samples.length - 1] ?? null;
+  // A surviving eye drops as an item where it ended: pick it up again.
+  if (end) await pickUpDrops(ctx, { radius: 8, wanted: (n) => n === 'ender_eye', around: new Vec3(end.x, end.y, end.z), windowMs: 8000 }).catch(() => undefined);
+  return { ray: fitEyeRay(samples), dropped: eyeDropped(samples), end };
 }
 
 function evaluate(bot: Bot): Precondition {
@@ -73,9 +184,12 @@ function evaluate(bot: Bot): Precondition {
   return { ok: true };
 }
 
+const eyes = (bot: Bot) => bagCounts(bot).ender_eye ?? 0;
+
 export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
   name: 'locate_stronghold',
-  summary: 'locate_stronghold {baseline?=36}: throw two ender_eye from spaced points and triangulate the stronghold (x, z) from their world flight paths.',
+  summary:
+    'locate_stronghold {baseline?=200, maxLegs?=12}: find the stronghold with eyes of ender: throw, walk 150-250 blocks sideways, throw again, walk to where the flights cross in legs of 200 (re-throwing each leg, picking eyes back up), then dig down until a portal frame or stronghold brick is seen. Done only on that sighting; otherwise partial with the estimate, which is remembered for explore_for {target: "stronghold"}.',
   args: Args,
   check(ctx) {
     return evaluate(ctx.bot);
@@ -85,27 +199,103 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
     const pre = evaluate(bot);
     if (!pre.ok) return { status: 'failed', cause: pre.cause, message: pre.message, fix: pre.fix, evidence: [] };
     const evidence: string[] = [];
+    const places = getPlaces();
+    const walk: Walk = { walked: 0, last: null };
+    const startEyes = eyes(bot);
+    let throws = 0;
+    const throwOnce = async (): Promise<Throw | null> => {
+      if (eyes(bot) < 1) return null;
+      throws++;
+      const t = await throwAndTrackEye(ctx);
+      if (t?.ray) evidence.push(`throw ${throws} from ${bot.entity.position.x.toFixed(0)} ${bot.entity.position.z.toFixed(0)}: heading ${t.ray.dx.toFixed(2)} ${t.ray.dz.toFixed(2)}${t.dropped ? ', dropped here' : ''}`);
+      return t;
+    };
+    const interrupted = (): SkillOutcome => ({ status: 'interrupted', cause: 'interrupted', message: 'locate_stronghold was cancelled.', evidence });
 
-    const r1 = await throwAndTrackEye(bot, ctx.signal);
-    if (!r1) return { status: 'failed', cause: 'no_progress', message: 'Could not observe the first eye of ender flight.', evidence };
-    evidence.push(`ray1 from (${r1.x.toFixed(0)},${r1.z.toFixed(0)}) dir (${r1.dx.toFixed(1)},${r1.dz.toFixed(1)})`);
+    let spot: { x: number; z: number } | null = null;
+    let estimate: { x: number; z: number } | null = null;
+    let radius = Infinity;
 
-    // Walk perpendicular to the first ray for a wide baseline.
-    const len = Math.hypot(r1.dx, r1.dz);
-    const px = (-r1.dz / len) * args.baseline;
-    const pz = (r1.dx / len) * args.baseline;
-    const me = bot.entity.position;
-    await travel(ctx, Math.round(me.x + px), Math.round(me.y), Math.round(me.z + pz), 3);
+    // 1. First throw.
+    const t1 = await throwOnce();
+    if (ctx.signal.aborted) return interrupted();
+    if (!t1?.ray && !t1?.dropped) return { status: 'failed', cause: 'no_progress', message: 'Could not follow the first eye of ender.', evidence };
+    let best = t1.ray;
+    if (t1.dropped && t1.end) spot = { x: t1.end.x, z: t1.end.z };
 
-    const r2 = await throwAndTrackEye(bot, ctx.signal);
-    if (!r2) return { status: 'partial', cause: 'no_progress', message: 'Tracked the first eye, but could not observe the second eye.', evidence };
-    evidence.push(`ray2 from (${r2.x.toFixed(0)},${r2.z.toFixed(0)}) dir (${r2.dx.toFixed(1)},${r2.dz.toFixed(1)})`);
-
-    const hit = intersectRays(r1, r2);
-    if (!hit) {
-      return { status: 'partial', cause: 'no_progress', message: 'The two eye flights were nearly parallel; move further sideways and try again.', evidence };
+    // 2. A sideways walk and a second throw.
+    if (!spot && best) {
+      const base = chooseBaseline(args.baseline);
+      const me = bot.entity.position;
+      const side = { x: me.x - best.dz * base, z: me.z + best.dx * base };
+      const end = await walkXZ(ctx, walk, side.x, side.z, 6, () => false);
+      if (end === 'aborted') return interrupted();
+      if (end !== 'arrived') evidence.push(`sideways walk ended ${end}, ${Math.hypot(bot.entity.position.x - me.x, bot.entity.position.z - me.z).toFixed(0)} blocks out`);
+      const t2 = await throwOnce();
+      if (ctx.signal.aborted) return interrupted();
+      if (t2?.dropped && t2.end) spot = { x: t2.end.x, z: t2.end.z };
+      else if (t2?.ray) {
+        estimate = intersectRays(best, t2.ray);
+        radius = estimateErrorRadius(best, t2.ray);
+        best = t2.ray;
+      }
+      if (!spot && !estimate) return { status: 'partial', cause: 'no_progress', message: 'The two eye flights did not cross ahead (nearly parallel, or the second eye was lost); walk further sideways and try again.', evidence };
     }
-    evidence.push(`estimated stronghold at ${hit.x}, ${hit.z}`);
-    return { status: 'done', message: `Estimated stronghold near x=${hit.x}, z=${hit.z}.`, evidence };
+
+    // 3. Walk toward the estimate, correcting it after each leg.
+    for (let leg = 0; !spot && estimate && leg < args.maxLegs; leg++) {
+      if (ctx.signal.aborted) return interrupted();
+      const me = bot.entity.position;
+      const dist = Math.hypot(estimate.x - me.x, estimate.z - me.z);
+      evidence.push(`estimate ${estimate.x} ${estimate.z}, give or take ${Number.isFinite(radius) ? radius.toFixed(0) : '?'} blocks, ${dist.toFixed(0)} blocks away`);
+      const to = nextLeg(me, estimate);
+      const end = await walkXZ(ctx, walk, to.x, to.z, 8, () => false);
+      if (end === 'aborted') return interrupted();
+      if (end !== 'arrived') evidence.push(`leg ended ${end}`);
+      if (dist <= MAX_LEG && end === 'arrived' && eyes(bot) < 1) break;
+      const t = await throwOnce();
+      if (ctx.signal.aborted) return interrupted();
+      if (!t) break;
+      if (t.dropped && t.end) {
+        spot = { x: t.end.x, z: t.end.z };
+        break;
+      }
+      if (t.ray && best) {
+        const hit = intersectRays(best, t.ray);
+        const r = estimateErrorRadius(best, t.ray);
+        // Keep the better-crossing pair; a nearly parallel pair says little.
+        if (hit && r < radius * 1.5) {
+          estimate = hit;
+          radius = r;
+        }
+        best = t.ray;
+      }
+      if (dist <= 24) break;
+    }
+
+    // 4. Dig down at the spot (or the estimate) until a stronghold block is in sight.
+    const target = spot ?? estimate;
+    if (!target) return { status: 'partial', cause: 'no_progress', message: 'No usable estimate of the stronghold.', evidence };
+    const arrive = await walkXZ(ctx, walk, target.x, target.z, 4, () => false);
+    if (arrive === 'aborted') return interrupted();
+    const sign = await digForStronghold(ctx, evidence);
+    if (ctx.signal.aborted) return interrupted();
+    const used = startEyes - eyes(bot);
+    const eyeNote = `${eyes(bot)} ender_eye left (${used} lost on ${throws} throws); the portal needs up to ${eyeBudget(12, 0)}, one per empty frame`;
+    if (sign) {
+      const p = sign.position;
+      places.see('stronghold', p, sign.name, true);
+      places.setNamed('stronghold', p);
+      evidence.push(`saw ${sign.name} at ${p.x} ${p.y} ${p.z}`);
+      return { status: 'done', message: `Found the stronghold: ${sign.name} at ${p.x} ${p.y} ${p.z}, remembered as "stronghold". ${eyeNote}.`, evidence };
+    }
+    places.setNamed('stronghold_estimate', { x: Math.round(target.x), y: Math.floor(bot.entity.position.y), z: Math.round(target.z) });
+    return {
+      status: 'partial',
+      cause: 'not_found_nearby',
+      message: `The eyes point to about x=${Math.round(target.x)}, z=${Math.round(target.z)}${spot ? ' (an eye dropped there)' : Number.isFinite(radius) ? `, give or take ${radius.toFixed(0)} blocks` : ''}, but no stronghold block was seen there. Remembered as "stronghold_estimate". ${eyeNote}.`,
+      fix: 'explore_for {target: "stronghold"} digs under the estimate; or throw again from closer',
+      evidence,
+    };
   },
 };

@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { Bot } from 'mineflayer';
 import { goals } from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';
-import { SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
+import { runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
+import { descendSkill } from './descend.js';
 import { goTo } from './world.js';
 import { crossWaterByBoat } from './boat.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
@@ -68,7 +69,7 @@ export function resolveTarget(blockNames: string[], rawTarget: string): Target |
   if (t === 'village' || t === 'villages') return { label: 'village', names: VILLAGE_BLOCKS.filter(has), structure: true };
   if (t === 'fortress' || t === 'nether_fortress') return { label: 'nether_fortress', names: ['nether_bricks', 'nether_brick_fence'].filter(has), structure: true };
   if (t === 'bastion' || t === 'bastion_remnant') return { label: 'bastion', names: ['polished_blackstone_bricks', 'gilded_blackstone'].filter(has), structure: true };
-  if (t === 'stronghold') return { label: 'stronghold', names: ['end_portal_frame', 'mossy_stone_bricks'].filter(has), structure: true };
+  if (t === 'stronghold') return { label: 'stronghold', names: ['end_portal_frame', 'mossy_stone_bricks', 'cracked_stone_bricks'].filter(has), structure: true };
   if (['log', 'logs', 'tree', 'trees', 'wood'].includes(t)) return { label: 'logs', names: blockNames.filter((n) => /_(log|stem)$/.test(n) && !n.startsWith('stripped_')) };
   let name = RAW_TO_ORE[t] ?? t;
   if (ORE_WORDS.includes(name)) name = `${name}_ore`;
@@ -138,22 +139,73 @@ export function compass(dx: number, dz: number): string {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Strongholds: underground, so looking from the surface is not enough
+// ---------------------------------------------------------------------------------------------
+
+/** Blocks that mark a stronghold. A portal frame settles it; brick alone could be a ruin, so it takes several. */
+export const STRONGHOLD_FRAME = 'end_portal_frame';
+export const STRONGHOLD_BRICKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'infested_stone_bricks', 'infested_mossy_stone_bricks', 'infested_cracked_stone_bricks'];
+const BRICKS_NEEDED = 6;
+/** Depths to dig down to in turn, looking around after each (strongholds lie roughly between y 50 and y -40). */
+export const STRONGHOLD_DEPTHS = [40, 20, 0, -20, -40];
+
+/** The block that proves a stronghold among `hits` (nearest first): a portal frame, else one of 6+ bricks; else null. */
+export function strongholdSign<T extends { name: string }>(hits: T[]): T | null {
+  const frame = hits.find((h) => h.name === STRONGHOLD_FRAME);
+  if (frame) return frame;
+  const bricks = hits.filter((h) => STRONGHOLD_BRICKS.includes(h.name));
+  return bricks.length >= BRICKS_NEEDED ? bricks[0] : null;
+}
+
+/** Looks within `radius` of the bot for a stronghold sign. */
+export function lookForStronghold(bot: Bot, radius = 16): { name: string; position: Vec3 } | null {
+  const reg = (bot.registry as any).blocksByName ?? {};
+  const ids = [STRONGHOLD_FRAME, ...STRONGHOLD_BRICKS].map((n) => reg[n]?.id).filter((id) => id !== undefined);
+  if (!ids.length || typeof (bot as any).findBlocks !== 'function') return null;
+  const me = bot.entity.position;
+  const hits = (bot.findBlocks({ matching: ids, maxDistance: radius, count: 64 }) as Vec3[])
+    .map((p) => ({ name: bot.blockAt(p)?.name ?? '', position: p }))
+    .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+  return strongholdSign(hits);
+}
+
+/**
+ * Digs a staircase down from where the bot stands, stopping at each of STRONGHOLD_DEPTHS to look around for a
+ * stronghold sign. Returns the sign, or null when none was seen down to the last depth (or the digging stopped).
+ */
+export async function digForStronghold(ctx: SkillContext, evidence: string[]): Promise<{ name: string; position: Vec3 } | null> {
+  const bot = ctx.bot;
+  let sign = lookForStronghold(bot);
+  if (sign) return sign;
+  for (const y of STRONGHOLD_DEPTHS) {
+    if (ctx.signal.aborted) return null;
+    if (Math.floor(bot.entity.position.y) <= y + 4) continue;
+    const r = await runSkill(descendSkill, ctx, { y });
+    evidence.push(`dug down toward y ${y}: ${r.status}${r.cause ? ` (${r.cause})` : ''}`);
+    sign = lookForStronghold(bot);
+    if (sign) return sign;
+    if (r.status !== 'done') return null;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Walking
 // ---------------------------------------------------------------------------------------------
 
-interface Walk {
+export interface Walk {
   /** Blocks walked so far, summed over all legs. */
   walked: number;
   last: { x: number; z: number } | null;
 }
 
-type WalkEnd = 'arrived' | 'stopped' | 'no_path' | 'stuck' | 'aborted' | 'error';
+export type WalkEnd = 'arrived' | 'stopped' | 'no_path' | 'stuck' | 'aborted' | 'error';
 
 /**
  * Walks to within `range` blocks (flat) of x, z in legs of at most LEG blocks. `stop` is asked about once a
  * second and a true answer ends the walk early ('stopped').
  */
-async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number, range: number, stop: () => boolean): Promise<WalkEnd> {
+export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number, range: number, stop: () => boolean): Promise<WalkEnd> {
   const bot = ctx.bot;
   const flatTo = (tx: number, tz: number) => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz);
   const maxLegs = Math.max(80, Math.ceil((flatTo(x, z) / LEG) * 3) + 20);
@@ -323,7 +375,19 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const first = await tryHit(await nearestHit(SIGHT), 'already in view');
     if (first) return first;
 
-    // 2. A place the memory knows.
+    // 2. A stronghold estimate from locate_stronghold: walk there and dig down, since a stronghold is underground.
+    const estimate = target.label === 'stronghold' ? places.getNamed('stronghold_estimate') : null;
+    if (estimate) {
+      evidence.push(`going to the remembered stronghold estimate at ${estimate.x} ${estimate.z}`);
+      const end = await walkXZ(ctx, walk, estimate.x + 0.5, estimate.z + 0.5, 8, () => false);
+      if (end === 'aborted') return interrupted();
+      const sign = await digForStronghold(ctx, evidence);
+      if (ctx.signal.aborted) return interrupted();
+      if (sign) return await success(sign.position, 'dug down at the remembered estimate');
+      evidence.push('no stronghold block seen under the estimate');
+    }
+
+    // 3. A place the memory knows.
     const remembered = places.known(target.label, start, Boolean(target.structure)).filter((s) => !isRejected(new Vec3(s.x, s.y, s.z))).slice(0, 2);
     for (const s of remembered) {
       if (ctx.signal.aborted) return interrupted();
@@ -340,7 +404,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       rejected.push(here);
     }
 
-    // 3. Search outward.
+    // 4. Search outward.
     const maxDist = effectiveMaxDistance(a);
     const cap = maxDist * WALK_BUDGET_FACTOR;
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
