@@ -857,8 +857,8 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
     // A mob bumping the bot (or a reflex swing) can spoil a placement: carry on from the height reached, a few times.
     for (let attempt = 1; attempt <= PILLAR_ATTEMPTS && cellOf(bot).y < home.y + PILLAR_HEIGHT && !ctx.signal.aborted; attempt++) {
       if (body.reflexActive) await body.waitForRelease(ctx.signal);
-      // A mob caught up again (it knocked the bot off last time): get a gap before climbing.
-      if (attempt > 1 && cellOf(bot).y <= home.y && hostilesNear(bot, WEAK_PILLAR_RANGE).length) {
+      // A mob still (or again) within reach: get a gap before climbing; the first sprint often gains too little.
+      if (cellOf(bot).y <= home.y && hostilesNear(bot, WEAK_PILLAR_RANGE).length) {
         const gained = await stepClear(ctx, hostilesNear(bot, WEAK_PILLAR_RANGE));
         evidence.push(`stepped ${gained.toFixed(1)} blocks clear again`);
         home = cellOf(bot);
