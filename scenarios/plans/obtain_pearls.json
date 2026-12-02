@@ -1,0 +1,43 @@
+{
+  "id": "obtain_pearls",
+  "seed": "20261109",
+  "timeoutSec": 360,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "gamerule doDaylightCycle false",
+    "time set midnight",
+    "forceload add 70 70 130 130",
+    "fill 76 120 76 124 120 124 stone",
+    "fill 76 121 76 124 140 124 air",
+    "fill 75 121 75 125 123 75 stone",
+    "fill 75 121 125 125 123 125 stone",
+    "fill 75 121 75 75 123 125 stone",
+    "fill 125 121 75 125 123 125 stone",
+    "tp dragonai 100.5 121 100.5",
+    "item replace entity dragonai armor.head with diamond_helmet",
+    "item replace entity dragonai armor.chest with diamond_chestplate",
+    "item replace entity dragonai armor.legs with diamond_leggings",
+    "item replace entity dragonai armor.feet with diamond_boots",
+    "give dragonai diamond_sword 1",
+    "give dragonai cooked_beef 16",
+    "summon enderman 110.5 121 100.5",
+    "summon enderman 90.5 121 100.5",
+    "summon enderman 100.5 121 110.5",
+    "summon enderman 100.5 121 90.5",
+    "summon enderman 110.5 121 110.5",
+    "summon enderman 90.5 121 90.5",
+    "summon enderman 110.5 121 90.5",
+    "summon enderman 90.5 121 110.5"
+  ],
+  "plan": {
+    "notes": "audit1-c, prepared arena: in diamond armor with a diamond sword, at night in a walled sky arena with 8 summoned endermen, obtain 2 ender pearls. obtain must route the pearls to hunt, which kills endermen and picks up what they drop (0 or 1 pearl each).",
+    "steps": [
+      { "skill": "obtain", "args": { "item": "ender_pearl", "count": 2 } }
+    ]
+  },
+  "expect": {
+    "inventory": { "ender_pearl": ">=2" },
+    "stats": { "killed:enderman": ">=2", "picked_up:ender_pearl": ">=2" },
+    "maxDeaths": 0
+  }
+}

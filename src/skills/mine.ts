@@ -27,8 +27,12 @@ const Args = z.object({
 });
 type MineArgs = z.infer<typeof Args>;
 
+/** After a lost drop, blocks this close to it are skipped (their drops would land in the same place). */
+const LOST_SKIP_RADIUS = 1.5;
+
 // The tool/loot knowledge below lives in src/knowledge/harvest.ts so that bot-free code (src/brain/requirements.ts)
 // shares exactly the same rules. Behaviour here is unchanged.
+
 export { lootDrops };
 export type { ToolPlan };
 
@@ -302,7 +306,8 @@ export const mineSkill: SkillDefinition<MineArgs> = {
             lostStreak = true;
             break;
           }
-          for (const q of positions) if (q.distanceTo(target) <= 4) excluded.add(posKey(q));
+          // Only the blocks right next to it: a wider skip once threw away a whole 4x4 patch over one drop on a ledge.
+          for (const q of positions) if (q.distanceTo(target) <= LOST_SKIP_RADIUS) excluded.add(posKey(q));
         } else consecutiveLost = 0;
       }
     } finally {

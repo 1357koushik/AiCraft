@@ -6,7 +6,7 @@ import { updatePathfinderMovements } from '../actions/techniques.js';
 import { body } from '../reflexes/body.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
 import { HOSTILE, bestWeaponInHand, creeperFusing, dropAhead, hasMeleeWeapon } from '../reflexes/guard.js';
-import { canJumpCrit, hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, meleeStrike, shootBowAt, threatRank } from '../reflexes/combat.js';
+import { canJumpCrit, hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, meleeStrike, shootBowAt, threatRank, meleeAimPoint } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
 import { runSkill, SkillDefinition, SkillOutcome } from './contract.js';
 import { takeSkill } from './take.js';
@@ -199,7 +199,7 @@ export async function creeperStrike(ctx: { bot: Bot }, e: any, swingReach: numbe
   const bot: any = ctx.bot;
   stopPathfinder(ctx.bot);
   await bestWeaponInHand(ctx.bot);
-  await bot.lookAt(e.position.offset(0, (e.height ?? 1.7) * 0.8, 0), true);
+  await bot.lookAt(meleeAimPoint(e), true);
   // A sprinting swing knocks the creeper back; sprint is toggled so the server sees a fresh sprint start.
   bot.setControlState('sprint', false);
   bot.setControlState('sprint', true);
@@ -601,7 +601,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
               stopPathfinder(ctx.bot);
               goalFor = null;
             }
-            await bot.lookAt(e.position.offset(0, (e.height ?? 1.7) * 0.8, 0), true).catch(() => undefined);
+            await bot.lookAt(meleeAimPoint(e), true).catch(() => undefined);
           } else {
             setGoal(new goals.GoalFollow(e, CREEPER_HOLD_AT), `chase-${e.id}`);
           }
@@ -631,7 +631,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
             !dropAhead(ctx.bot, e.position.x - me.x, e.position.z - me.z) &&
             !bot.pathfinder.isMoving?.()
           ) {
-            await bot.lookAt(e.position.offset(0, (e.height ?? 1.8) * 0.8, 0), true);
+            await bot.lookAt(meleeAimPoint(e), true);
             bot.setControlState('forward', true);
             bot.setControlState('sprint', true);
           }
@@ -641,7 +641,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
         stopPathfinder(ctx.bot);
         goalFor = null;
         await bestWeaponInHand(ctx.bot);
-        await bot.lookAt(e.position.offset(0, (e.height ?? 1.8) * 0.8, 0), true);
+        await bot.lookAt(meleeAimPoint(e), true);
         if (Date.now() - lastSwing >= SWING_MS && e.isValid !== false && !body.reflexActive) {
           await meleeStrike(ctx.bot, e, { crit: threats.length === 1 && canJumpCrit(ctx.bot), sprintReset: true });
           lastSwing = Date.now();

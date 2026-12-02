@@ -69,6 +69,15 @@ export function hasLineOfSight(bot: Bot, target: Entity): boolean {
 }
 
 /** True when jumping for a falling critical hit is safe (on ground, clear ceiling, healthy, dry). */
+/**
+ * Where to look when swinging at a mob: high on the body, except an enderman's, which is aimed at the middle. An
+ * enderman looked at in the eyes from within 4 blocks teleports away (the game's stare check allows only about
+ * 0.025 / distance off its eyes), so aiming at 0.8 of its height made every swing chase it off.
+ */
+export function meleeAimPoint(e: { position: Vec3; height?: number; name?: string }): Vec3 {
+  return e.position.offset(0, (e.height ?? 1.8) * (e.name === 'enderman' ? 0.45 : 0.8), 0);
+}
+
 export function canJumpCrit(bot: Bot): boolean {
   if (!bot.entity?.position) return false;
   if ((bot.entity as any).onGround === false) return false;
@@ -103,7 +112,7 @@ export async function meleeStrike(bot: Bot, target: Entity, opts: MeleeOptions =
     }
     bot.setControlState('jump', false);
     if ((target as any).isValid !== false && target.position.distanceTo(bot.entity.position) <= 4.0) {
-      await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
+      await bot.lookAt(meleeAimPoint(target), true);
       bot.attack(target);
       return true;
     }

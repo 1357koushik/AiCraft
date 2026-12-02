@@ -6,7 +6,7 @@ import { inventoryLockBusy, settleInventory, withInventoryLock } from '../action
 import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
 import { installVoidGuard } from './void_guard.js';
-import { hasLineOfSight, meleeStrike, threatRank } from './combat.js';
+import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 
 /**
  * Reflexes: the per-tick layer that keeps the bot alive while a skill runs (ROADMAP.md section 3, the reflex
@@ -365,7 +365,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     }
     const d = target.position.distanceTo(bot.entity.position);
     if (d > 8) break;
-    await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
+    await bot.lookAt(meleeAimPoint(target), true);
     // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing.
     setShield(bot, d > 3 && archerAiming(bot));
     if (d > 3) {
@@ -399,7 +399,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
         }
         if (strikeTarget !== target) {
           aggroSwungAt.set(strikeTarget.id, nowMs);
-          await bot.lookAt(strikeTarget.position.offset(0, (strikeTarget.height ?? 1.8) * 0.8, 0), true);
+          await bot.lookAt(meleeAimPoint(strikeTarget), true);
         }
         await meleeStrike(bot, strikeTarget, { crit: false, sprintReset: true });
         lastSwing = Date.now();

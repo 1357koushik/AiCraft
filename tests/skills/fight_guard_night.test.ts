@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { meleeAimPoint } from '../../src/reflexes/combat.js';
 import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { guardSkill, morningReached } from '../../src/skills/guard.js';
@@ -21,6 +22,12 @@ describe('hunt takes a hostile mob only when it is named', () => {
     expect(isHuntTarget(mob(1, 'zombie', 1, 1))).toBe(false); // the default list is the passive animals
     expect(isHuntTarget(mob(1, 'zombie', 1, 1, { metadata: Object.assign([], { 2: { text: 'Bob' } }) }), ['zombie'])).toBe(false); // a named mob
     expect(isHuntTarget(mob(1, 'zombie', 1, 1, { isValid: false }), ['zombie'])).toBe(false);
+  });
+
+  it("aims a swing at an enderman's middle, not near its eyes, so it does not teleport away", () => {
+    const at = (name: string, height: number) => meleeAimPoint({ name, height, position: new Vec3(0, 64, 0) }).y - 64;
+    expect(at('enderman', 2.9)).toBeLessThan(1.4);
+    expect(at('zombie', 1.95)).toBeCloseTo(1.56, 2);
   });
 
   it('takes an enderman or a blaze only when the list names it, which only the item route (ender_pearl, blaze_rod) does', () => {

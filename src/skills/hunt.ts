@@ -10,7 +10,7 @@ import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './con
 import { pickUpDrops } from './collect_drops.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
-import { hasBowAndArrows, hasLineOfSight, shootBowAt } from '../reflexes/combat.js';
+import { hasBowAndArrows, hasLineOfSight, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
 
 /**
@@ -62,6 +62,10 @@ type HuntArgs = z.infer<typeof Args>;
 const SEARCH_RADIUS = 48;
 const SPARE_RADIUS = 32;
 const SWING_REACH = 3.0;
+/** How long a hunt for a mob drop (pearls, rods) waits for another mob to spawn before it gives up. */
+const SPAWN_WAIT_MS = 30000;
+/** shootBowAt refuses closer than 4 blocks; past this a flyer is shot, inside it the bot closes in to swing. */
+const BOW_MIN = 4.5;
 /** A creeper is struck from a little farther, as in guard, since the reflex runs from it inside 3 blocks. */
 const CREEPER_REACH = 3.2;
 /** A sword's attack cooldown, as in the fight reflex. */
@@ -187,6 +191,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     bot.pathfinder.thinkTimeout = 3000;
 
     const spot: Vec3 = bot.entity.position.clone();
+    // Pearls and rods come from mobs that keep spawning (at night, at a fortress spawner): wait a while for the next one.
+    const mobDrops = Boolean(args.item) && species.every((m) => (DROP_MOBS as readonly string[]).includes(m));
     const startedAt = Date.now();
     const startHeld = args.item ? heldCount(ctx.bot, args.item) : 0;
     const wantHeld = startHeld + args.count;
@@ -287,7 +293,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (!c.targets.length) {
           // Give the entity list a moment: animals can be briefly out of the loaded set while chasing.
           noneSeenSince = noneSeenSince ?? now;
-          if (now - noneSeenSince < 1500) {
+          if (now - noneSeenSince < (mobDrops ? SPAWN_WAIT_MS : 1500)) {
             await sleep(200);
             continue;
           }
@@ -296,10 +302,10 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         noneSeenSince = null;
         const e = c.targets[0];
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
-        if (now - engagedSince.get(e.id)! > ENGAGE_MS) {
+        if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
-          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${ENGAGE_MS / 1000} s`);
+          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${(FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS) / 1000} s`);
           continue;
         }
         const d = e.position.distanceTo(me);
@@ -320,11 +326,15 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           }
         }
         // A blaze hovers out of sword reach: shoot it when a bow is held, from where the bot stands.
-        if (FLYING.has(e.name) && d > SWING_REACH && hasBowAndArrows(ctx.bot) && d <= 28 && hasLineOfSight(ctx.bot, e)) {
+        if (FLYING.has(e.name) && d > BOW_MIN && hasBowAndArrows(ctx.bot) && d <= 28 && hasLineOfSight(ctx.bot, e)) {
           stopPathfinder(ctx.bot);
           goalFor = null;
           if (Date.now() - lastSwing >= 1200 && !(await equipItem(ctx.bot, 'bow', 'hand'))) {
-            if (await shootBowAt(ctx.bot, e)) lastSwing = Date.now();
+            if (await shootBowAt(ctx.bot, e)) {
+              lastSwing = Date.now();
+              // An arrow kill is the bot's kill too: count it and collect what it drops.
+              lastSwingAt.set(e.id, lastSwing);
+            }
           }
           await sleep(100);
           continue;
@@ -340,7 +350,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         stopPathfinder(ctx.bot);
         goalFor = null;
         await bestWeaponInHand(ctx.bot);
-        await bot.lookAt(e.position.offset(0, (e.height ?? 1.2) * 0.7, 0), true);
+        await bot.lookAt(meleeAimPoint(e), true);
         if (Date.now() - lastSwing >= SWING_MS && e.isValid !== false && !body.reflexActive && e.position.distanceTo(bot.entity.position) <= SWING_REACH + 0.5) {
           bot.attack(e);
           lastSwing = Date.now();
@@ -367,7 +377,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       status: got > 0 ? 'partial' : 'failed',
       cause: sparing ? 'blocked' : 'not_found_nearby',
       message: `Got ${got} of ${args.count} ${unit}: ${sparing ? `only the ${args.spare} animals to spare are left within ${SPARE_RADIUS} blocks` : `no more ${what} within ${SEARCH_RADIUS} blocks`}; killed ${killText()}.`,
-      fix: sparing ? `only the ${args.spare} spared ${what} are left here; set spare lower to take them, or find another herd` : `walk to where ${what} live (grassland or a village; explore_for searches blocks only) and hunt again`,
+      fix: sparing
+        ? `only the ${args.spare} spared ${what} are left here; set spare lower to take them, or find another herd`
+        : mobDrops
+          ? `go where ${what} spawn (blazes at a nether fortress, endermen on open ground at night, in the warped forest or the End) and hunt again`
+          : `walk to where ${what} live (grassland or a village; explore_for searches blocks only) and hunt again`,
     });
   },
 };
