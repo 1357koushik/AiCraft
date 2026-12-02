@@ -5,11 +5,13 @@ import { goals } from 'mineflayer-pathfinder';
 import { updatePathfinderMovements } from '../actions/techniques.js';
 import { body } from '../reflexes/body.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
-import { HOSTILE, bestWeaponInHand, creeperFusing, dropAhead } from '../reflexes/guard.js';
+import { HOSTILE, bestWeaponInHand, creeperFusing, dropAhead, hasMeleeWeapon } from '../reflexes/guard.js';
 import { canJumpCrit, hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, meleeStrike, shootBowAt, threatRank } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
 import { SkillDefinition, SkillOutcome } from './contract.js';
 import { playerEntity } from './come_to.js';
+import { CONTAINER_RE } from './container_io.js';
+import { getPlaces } from '../memory/places.js';
 import { sleep, stopMotion, stopPathfinder } from './world.js';
 
 /**
@@ -56,6 +58,22 @@ const KILL_WINDOW_MS = 3000;
 const LOST_MS = 20000;
 /** Back-off after a hit on a creeper. */
 const CREEPER_BACKOFF_MS = 600;
+/**
+ * A creeper's fuse starts when its target is under 3 blocks away, and the server accepts a hit from a little further
+ * than that. So the bot waits about 3.5 blocks out, hits as the creeper walks into 3.8, and the knock-back sends it
+ * back before its fuse can start. Chasing it to 1 block (as before) lit the fuse every time (guard_night, seed 7).
+ */
+export const CREEPER_STRIKE_AT = 3.8;
+export const CREEPER_HOLD_AT = 3.5;
+const CREEPER_FUSE_RANGE = 3;
+
+/** The next move against an unlit creeper `d` blocks away, given whether the sword is ready to swing. */
+export function creeperMove(d: number, swingReady: boolean): 'strike' | 'hold' | 'step_back' | 'approach' {
+  if (d <= CREEPER_STRIKE_AT && swingReady) return 'strike';
+  if (d < CREEPER_FUSE_RANGE) return 'step_back';
+  if (d <= CREEPER_STRIKE_AT) return 'hold';
+  return 'approach';
+}
 /** A creeper is met this much farther out than other mobs: a late response to one costs the owner the most. */
 const CREEPER_EXTRA_RADIUS = 8;
 
@@ -232,8 +250,43 @@ async function wearBestArmor(bot: Bot, evidence: string[]): Promise<void> {
   }
 }
 
+const WEAPON_RE = /_(sword|axe)$/;
+
+/**
+ * Where to get a weapon fast: a remembered container that held one, else the nearest container in sight. Named with
+ * its coordinates, because a bare "take from a known chest" left the LLM making a stone sword on a stone platform
+ * with a full kit in a chest 7 blocks away (guard_night_kit, seed 42).
+ */
+export function weaponSourceHint(bot: Bot): string | null {
+  const me = bot.entity?.position;
+  if (!me) return null;
+  const remembered = getPlaces()
+    .containersNear(me, 48)
+    .find((c) => Object.keys(c.items).some((n) => WEAPON_RE.test(n)));
+  if (remembered) {
+    const w = Object.keys(remembered.items).find((n) => WEAPON_RE.test(n))!;
+    return `the ${remembered.block} at ${remembered.x} ${remembered.y} ${remembered.z} held ${w} (take {x, y, z, items})`;
+  }
+  const reg: any = bot.registry;
+  if (typeof (bot as any).findBlocks !== 'function' || !reg?.blocksByName) return null;
+  const ids = Object.values(reg.blocksByName as Record<string, any>).filter((b) => CONTAINER_RE.test(b.name)).map((b) => b.id);
+  if (!ids.length) return null;
+  const near = (bot.findBlocks({ matching: ids, maxDistance: 24, count: 8 }) as Vec3[]).sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
+  return near ? `there is a container at ${near.x} ${near.y} ${near.z}, ${Math.round(near.distanceTo(me))} blocks away: inspect_container it, then take a weapon and armor` : null;
+}
+
 function check(ctx: { bot: Bot }, args: GuardArgs) {
   if (!(ctx.bot as any).pathfinder) return { ok: false as const, cause: 'unknown' as const, message: 'The pathfinder is not available.' };
+  // Guarding bare-handed loses to the first zombie: get a weapon first (a known chest, else make one).
+  if (!hasMeleeWeapon(ctx.bot)) {
+    const hint = weaponSourceHint(ctx.bot);
+    return {
+      ok: false as const,
+      cause: 'missing_tool' as const,
+      message: 'guard needs a sword or an axe, and none is held.',
+      fix: hint ? `take a sword first: ${hint}; only if that fails, obtain stone_sword` : 'take or obtain a sword first (take from a known chest, else obtain stone_sword)',
+    };
+  }
   if (args.player && !playerEntity(ctx.bot, args.player)) {
     return { ok: false as const, cause: 'not_found_nearby' as const, message: `${args.player} is not in sight.`, fix: 'use come_to first, or walk toward where they were last seen' };
   }
@@ -326,6 +379,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
       bot.off('entityGone', onGone);
       bot.off('entityHurt', onHurt);
       stopMotion(ctx.bot);
+      body.guardSpot = null;
     };
     const finish = (extra: Pick<SkillOutcome, 'status' | 'message'> & Partial<SkillOutcome>): SkillOutcome => {
       cleanup();
@@ -378,6 +432,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
           lostSince = null;
           spot = p.position;
         }
+        body.guardSpot = spot;
 
         for (const e of Object.values(bot.entities) as any[]) if (e?.name === 'creeper' && creeperFusing(e)) {
           if (!fusingSeenAt.has(e.id)) ctx.log(`[guard] creeper ${e.id} fuse lit; metadata[15..18] = ${JSON.stringify((e.metadata ?? []).slice(15, 19))}`);
@@ -441,7 +496,8 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
 
         // Several mobs about and this one still far from the owner: wait between them instead of chasing it away, and do
         // not count the wait against the give-up timer.
-        if (leashed(t.fromSpot, threats.length)) {
+        // Creepers are met, not waited for: one let in to the owner explodes next to them.
+        if (e.name !== 'creeper' && leashed(t.fromSpot, threats.length)) {
           engagedSince.delete(e.id);
           const post = interceptPoint(spot, e.position);
           if (me.distanceTo(post) > 1.2) setGoal(new goals.GoalNear(post.x, post.y, post.z, 1), `intercept-${Math.round(post.x)},${Math.round(post.z)}`);
@@ -461,16 +517,27 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
             continue;
           }
           bot.setControlState('back', false);
-          if (d <= SWING_REACH && now - lastSwing >= SWING_MS) {
+          const move = creeperMove(d, now - lastSwing >= SWING_MS);
+          if (move === 'strike') {
             goalFor = null;
-            if (await creeperStrike(ctx, e, SWING_REACH)) lastSwing = Date.now();
+            if (await creeperStrike(ctx, e, CREEPER_STRIKE_AT - 0.6)) lastSwing = Date.now();
             backoffUntil = Date.now() + CREEPER_BACKOFF_MS;
             await sleep(30);
             continue;
           }
-          if (d > SWING_REACH) {
-            bot.setControlState('back', false);
-            setGoal(new goals.GoalFollow(e, 1), `chase-${e.id}`);
+          if (move === 'step_back') {
+            stopPathfinder(ctx.bot);
+            goalFor = null;
+            creeperBackStep(ctx.bot, e.position);
+          } else if (move === 'hold') {
+            // Let it walk into reach: it is coming for the bot.
+            if (bot.pathfinder.goal && goalFor !== null) {
+              stopPathfinder(ctx.bot);
+              goalFor = null;
+            }
+            await bot.lookAt(e.position.offset(0, (e.height ?? 1.7) * 0.8, 0), true).catch(() => undefined);
+          } else {
+            setGoal(new goals.GoalFollow(e, CREEPER_HOLD_AT), `chase-${e.id}`);
           }
           await sleep(50);
           continue;

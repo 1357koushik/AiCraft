@@ -53,3 +53,53 @@ describe('guard reach', () => {
     expect(threatsNear(list, spot, 12, new Map(), 0, undefined, 0)).toEqual([]);
   });
 });
+
+describe('guard gear', () => {
+  it('refuses to guard without a weapon, and says to take or obtain one', () => {
+    const bot = (items: string[]): any => ({
+      pathfinder: {},
+      inventory: { items: () => items.map((name, i) => ({ name, count: 1, slot: 9 + i })) },
+      players: { OwnerPlayer: { entity: { position: new Vec3(0, 64, 0) } } },
+      entity: { position: new Vec3(1, 64, 0) },
+    });
+    const ctx = (b: any) => ({ bot: b, signal: new AbortController().signal, log: () => undefined });
+    const bare = guardSkill.check(ctx(bot(['bread'])) as any, guardSkill.args.parse({ player: 'OwnerPlayer' })) as any;
+    expect(bare).toMatchObject({ ok: false, cause: 'missing_tool' });
+    expect(bare.fix).toMatch(/take .*chest.*obtain stone_sword/);
+    expect(guardSkill.check(ctx(bot(['stone_axe'])) as any, guardSkill.args.parse({ player: 'OwnerPlayer' }))).toEqual({ ok: true });
+  });
+});
+
+describe('guard against a creeper', () => {
+  it('waits about 3.5 blocks out and hits as it walks into reach, never letting it inside its fuse range', async () => {
+    const { creeperMove, CREEPER_STRIKE_AT, CREEPER_HOLD_AT } = await import('../../src/skills/guard.js');
+    expect(CREEPER_HOLD_AT).toBeGreaterThan(3);
+    expect(CREEPER_STRIKE_AT).toBeGreaterThan(CREEPER_HOLD_AT);
+    expect(creeperMove(8, true)).toBe('approach');
+    expect(creeperMove(3.6, true)).toBe('strike');
+    expect(creeperMove(3.6, false)).toBe('hold');
+    // Inside 3 blocks with the sword not ready: back off before the fuse starts.
+    expect(creeperMove(2.7, false)).toBe('step_back');
+    expect(creeperMove(2.7, true)).toBe('strike');
+  });
+});
+
+describe('guard names where to get a weapon', () => {
+  it('points at the nearest container, or one remembered to hold a sword', async () => {
+    const { weaponSourceHint } = await import('../../src/skills/guard.js');
+    const { PlacesMemory, setActivePlaces } = await import('../../src/memory/places.js');
+    setActivePlaces(new PlacesMemory());
+    const bot: any = {
+      entity: { position: new Vec3(96.5, 121, 112.5) },
+      registry: { blocksByName: { chest: { id: 7, name: 'chest' }, stone: { id: 1, name: 'stone' } } },
+      findBlocks: () => [new Vec3(92, 121, 110)],
+    };
+    expect(weaponSourceHint(bot)).toBe('there is a container at 92 121 110, 5 blocks away: inspect_container it, then take a weapon and armor');
+    const places = new PlacesMemory();
+    places.noteContainer({ x: 80, y: 64, z: 80 }, 'barrel', { bread: 4, iron_sword: 1 });
+    setActivePlaces(places);
+    bot.entity.position = new Vec3(82, 64, 82);
+    expect(weaponSourceHint(bot)).toBe('the barrel at 80 64 80 held iron_sword (take {x, y, z, items})');
+    setActivePlaces(null);
+  });
+});

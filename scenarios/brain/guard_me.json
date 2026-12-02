@@ -42,9 +42,9 @@
     "fill 122 121 121 122 121 115 repeater[delay=4,facing=south]",
     "setblock 122 121 114 stone",
     "setblock 123 121 114 repeater[delay=4,facing=west]",
-    "summon zombie 125.5 121 114.5 {PersistenceRequired:1b}",
+    "summon zombie 125.5 121 115.5 {PersistenceRequired:1b}",
     "summon zombie 126.5 121 115.5 {PersistenceRequired:1b}",
-    "summon zombie 125.5 121 116.5 {PersistenceRequired:1b}",
+    "summon zombie 127.5 121 115.5 {PersistenceRequired:1b}",
     "setblock 100 121 122 redstone_block",
     "tp OwnerPlayer 97.5 121 115.5",
     "tp dragonai 96.5 121 114.5",
@@ -60,7 +60,15 @@
       "killed:zombie": ">=2"
     },
     "ownerDamageTakenMax": 4,
-    "maxDeaths": 0
+    "maxDeaths": 0,
+    "blocks": [
+      {
+        "x": 124,
+        "y": 121,
+        "z": 115,
+        "block": "iron_door[open=true]"
+      }
+    ]
   },
   "seed": "20261109"
 }

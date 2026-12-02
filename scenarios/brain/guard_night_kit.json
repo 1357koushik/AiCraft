@@ -1,0 +1,122 @@
+{
+  "id": "guard_night_kit",
+  "description": "guard_night with no gear given: an iron sword, iron armor and a shield wait in a chest 6 blocks from the bot. guard refuses to start bare-handed, so the bot has to take the kit first.",
+  "text": "guard me for the night",
+  "timeoutSec": 330,
+  "callBudget": 10,
+  "owner": {
+    "name": "OwnerPlayer",
+    "spawn": [
+      97.5,
+      121,
+      115.5
+    ],
+    "script": [
+      {
+        "say": "guard me for the night"
+      },
+      {
+        "wait": 290
+      }
+    ]
+  },
+  "setup": [
+    "gamerule doDaylightCycle true",
+    "gamerule doMobSpawning false",
+    "gamerule doWeatherCycle false",
+    "forceload add 80 80 150 135",
+    "fill 90 120 90 150 120 130 stone",
+    "fill 90 121 90 150 128 130 air",
+    "fill 90 120 90 150 120 130 stone",
+    "fill 90 121 90 150 128 130 air",
+    "time set 18500",
+    "setblock 92 121 110 chest[facing=east]{Items:[{Slot:0b,id:\"minecraft:iron_sword\",count:1},{Slot:1b,id:\"minecraft:iron_helmet\",count:1},{Slot:2b,id:\"minecraft:iron_chestplate\",count:1},{Slot:3b,id:\"minecraft:iron_leggings\",count:1},{Slot:4b,id:\"minecraft:iron_boots\",count:1},{Slot:5b,id:\"minecraft:shield\",count:1}]}",
+    "tp OwnerPlayer 97.5 121 115.5",
+    "tp dragonai 96.5 121 112.5",
+    "give dragonai bread 3"
+  ],
+  "events": [
+    {
+      "at": 10,
+      "command": "summon zombie 111.5 121 114.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 10,
+      "command": "summon zombie 112.5 121 117.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 50,
+      "command": "summon zombie 112.5 121 113.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 50,
+      "command": "summon skeleton 113.5 121 118.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 90,
+      "command": "summon zombie 111.5 121 116.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 90,
+      "command": "summon spider 112.5 121 112.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 130,
+      "command": "summon zombie 112.5 121 115.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 130,
+      "command": "summon creeper 113.5 121 115.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 170,
+      "command": "summon zombie 111.5 121 113.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 170,
+      "command": "summon zombie 112.5 121 118.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 210,
+      "command": "summon zombie 112.5 121 116.5 {PersistenceRequired:1b}"
+    },
+    {
+      "at": 210,
+      "command": "summon skeleton 113.5 121 113.5 {PersistenceRequired:1b}"
+    }
+  ],
+  "expect": {
+    "stats": {
+      "killed:zombie": ">=4",
+      "killed:skeleton": ">=1",
+      "killed:spider": ">=1"
+    },
+    "ownerDamageTakenMax": 6,
+    "daytime": "<2000",
+    "maxDeaths": 0,
+    "regions": [
+      {
+        "from": [
+          90,
+          120,
+          105
+        ],
+        "to": [
+          120,
+          120,
+          125
+        ],
+        "block": "stone",
+        "mode": "all"
+      }
+    ],
+    "equipment": {
+      "mainhand": "iron_sword",
+      "head": "iron_helmet",
+      "chest": "iron_chestplate",
+      "legs": "iron_leggings",
+      "feet": "iron_boots"
+    }
+  },
+  "seed": "20261109"
+}

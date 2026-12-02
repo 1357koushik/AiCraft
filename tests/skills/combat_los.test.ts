@@ -179,3 +179,29 @@ describe('eat reflex', () => {
     expect(shouldEat(5, 20, false)).toBe(false); // cannot eat at full food
   });
 });
+
+describe('creepers while guarding', () => {
+  it('leaves an unlit creeper at 2 to 3 blocks to guard, but a lit one is always an emergency', async () => {
+    const { creeperIsEmergency } = await import('../../src/reflexes/guard.js');
+    expect(creeperIsEmergency({ fusing: false, d: 2.6, guarding: false })).toBe(true);
+    expect(creeperIsEmergency({ fusing: false, d: 2.6, guarding: true })).toBe(false);
+    expect(creeperIsEmergency({ fusing: false, d: 1.5, guarding: true })).toBe(true);
+    expect(creeperIsEmergency({ fusing: true, d: 9, guarding: true })).toBe(true);
+    expect(creeperIsEmergency({ fusing: true, d: 13, guarding: false })).toBe(false);
+  });
+
+  it('never flees a lit creeper toward the owner it is guarding', async () => {
+    const { fleeHeadings } = await import('../../src/reflexes/guard.js');
+    // guard_night seed 7: owner at x 97.5, bot 2 blocks east of them, creeper further east. Straight away from the
+    // creeper is west, past the owner; that heading must not come first.
+    const me = { x: 99.5, z: 115.5 };
+    const owner = { x: 97.5, z: 115.5 };
+    const away = { x: -1, z: 0 };
+    const [first] = fleeHeadings(me, away, owner);
+    const end = { x: me.x + first.dx * 4, z: me.z + first.dz * 4 };
+    expect(Math.hypot(end.x - owner.x, end.z - owner.z)).toBeGreaterThanOrEqual(2 - 0.5);
+    expect(first.dx).toBeGreaterThan(-0.9); // not straight west
+    // With nothing to protect, straight away comes first.
+    expect(fleeHeadings(me, away, null)[0].dx).toBeCloseTo(-1);
+  });
+});

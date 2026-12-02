@@ -12,6 +12,8 @@ class BodyControl extends EventEmitter {
   private releasedAt = 0;
   /** The skill running now (set by runSkill), so a reflex can leave some work to it: guard handles creepers. */
   activeSkill: string | null = null;
+  /** What guard is protecting (the owner or a spot), so a flee never leads a mob there. Null when not guarding. */
+  guardSpot: { x: number; y: number; z: number } | null = null;
 
   get reflexActive(): boolean {
     return this.holder !== null;

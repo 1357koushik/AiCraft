@@ -5,6 +5,7 @@ import { body } from './body.js';
 import { inventoryLockBusy, settleInventory, withInventoryLock } from '../actions/reliable_craft.js';
 import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
+import { installVoidGuard } from './void_guard.js';
 import { hasLineOfSight, meleeStrike, threatRank } from './combat.js';
 
 /**
@@ -45,13 +46,27 @@ export function creeperFusing(e: Entity): boolean {
 }
 
 /** The creeper (or warden, ravager...) the bot must run from: a fuse is lit, or it is within the danger range. */
+/** While guard runs, an unlit creeper this close is still guard's to hit (it strikes at about 3 and backs off). */
+const GUARD_CREEPER_TOO_CLOSE = 2;
+
+/**
+ * Whether a creeper is an emergency to run from: always when its fuse is lit (within 12), and when it is within 3
+ * blocks. While the guard skill runs, an unlit creeper at 2 to 3 blocks is guard's: it hits at the edge of reach and
+ * steps back, which a flee would cut short every time.
+ */
+export function creeperIsEmergency(o: { fusing: boolean; d: number; guarding: boolean }): boolean {
+  if (o.fusing) return o.d < 12;
+  return o.d < (o.guarding ? GUARD_CREEPER_TOO_CLOSE : CREEPER_DANGER_RANGE);
+}
+
 function explosiveEmergency(bot: Bot): Entity | null {
   let best: Entity | null = null;
   let bestD = Infinity;
+  const guarding = body.activeSkill === 'guard';
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || e.name !== 'creeper' || (e as any).isValid === false) continue;
     const d = e.position.distanceTo(bot.entity.position);
-    if ((creeperFusing(e) && d < 12) || d < CREEPER_DANGER_RANGE) {
+    if (creeperIsEmergency({ fusing: creeperFusing(e), d, guarding })) {
       if (d < bestD) {
         bestD = d;
         best = e;
@@ -161,12 +176,29 @@ export function dropAhead(bot: Bot, dx: number, dz: number): boolean {
 }
 
 /** The direction to run, nearest to straight away from the threat, that has no drop ahead; null when every way is a ledge. */
-function safeAwayDir(bot: Bot, away: Vec3): Vec3 | null {
+const FLEE_OFFSETS = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4];
+
+/**
+ * The order to try flee headings in: straight away first, then turning further. With `protect` (what guard keeps
+ * safe), headings that would take the bot, and the mob following it, toward `protect` go last: a guard that ran from a
+ * lit creeper past its owner led the creeper to the owner (guard_night, seed 7).
+ */
+export function fleeHeadings(me: { x: number; z: number }, away: { x: number; z: number }, protect?: { x: number; z: number } | null): Array<{ dx: number; dz: number }> {
   const base = Math.atan2(away.z, away.x);
-  for (const off of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4]) {
-    const dx = Math.cos(base + off);
-    const dz = Math.sin(base + off);
-    if (!dropAhead(bot, dx, dz)) return new Vec3(dx, 0, dz);
+  const all = FLEE_OFFSETS.map((off) => ({ dx: Math.cos(base + off), dz: Math.sin(base + off) }));
+  if (!protect) return all;
+  const now = Math.hypot(me.x - protect.x, me.z - protect.z);
+  if (now < 0.5) return all;
+  const to = { x: (protect.x - me.x) / now, z: (protect.z - me.z) / now };
+  // Not pointing at the protected spot (no running through the owner) and not ending closer to it.
+  const keepsAway = (h: { dx: number; dz: number }) =>
+    h.dx * to.x + h.dz * to.z <= 0.2 && Math.hypot(me.x + h.dx * 4 - protect.x, me.z + h.dz * 4 - protect.z) >= now - 0.5;
+  return [...all.filter(keepsAway), ...all.filter((h) => !keepsAway(h))];
+}
+
+function safeAwayDir(bot: Bot, away: Vec3): Vec3 | null {
+  for (const h of fleeHeadings(bot.entity.position, away, body.guardSpot)) {
+    if (!dropAhead(bot, h.dx, h.dz)) return new Vec3(h.dx, 0, h.dz);
   }
   return null;
 }
@@ -224,6 +256,12 @@ async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => 
   }
   setShield(bot, false);
   bot.clearControlStates();
+}
+
+/** True when the bot holds any sword or axe (in the bag, the hotbar or the hand). */
+export function hasMeleeWeapon(bot: Bot): boolean {
+  const items: any[] = (bot.inventory as any)?.items?.() ?? [];
+  return items.some((i) => WEAPONS.includes(i?.name));
 }
 
 export async function bestWeaponInHand(bot: Bot): Promise<void> {
@@ -547,7 +585,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
   const timer = setInterval(tick, 250);
   const stopArmor = installArmorUpkeep(bot, onEvent);
+  // The void comes first of all: it runs on every physics tick, whatever else holds the body.
+  const stopVoid = installVoidGuard(bot, onEvent);
   return () => {
+    stopVoid();
     stopArmor();
     ProgressWatchdog.isPaused = () => false;
     clearInterval(timer);
