@@ -32,12 +32,26 @@ export interface NamedPlace extends Vec {
   t: number;
 }
 
+/** What a container held the last time the bot closed it. */
+export interface ContainerSeen extends Vec {
+  /** The container block (chest, barrel, shulker_box...). */
+  block: string;
+  /** Item name -> count, as of `t`. */
+  items: Record<string, number>;
+  t: number;
+}
+
 export interface PlacesData {
   version: 1;
   named: Record<string, NamedPlace>;
   resources: Record<string, Sighting[]>;
   structures: Record<string, Sighting[]>;
+  /** Keyed "x,y,z". Optional so files written before it existed still load. */
+  containers?: Record<string, ContainerSeen>;
 }
+
+/** Most containers remembered; the oldest look is dropped first. */
+const MAX_CONTAINERS = 32;
 
 export interface PlacesOptions {
   /** Most sightings kept per kind. */
@@ -97,6 +111,47 @@ export class PlacesMemory {
 
   listNamed(): Array<NamedPlace & { name: string }> {
     return Object.entries(this.data.named).map(([name, p]) => ({ name, ...p }));
+  }
+
+  // ----- containers ---------------------------------------------------------------------------------------
+
+  /** Records what a container holds now (an empty one is remembered as empty: that is worth knowing too). */
+  noteContainer(pos: Vec, block: string, items: Record<string, number>): void {
+    const p = floor(pos);
+    const all = (this.data.containers ??= {});
+    all[`${p.x},${p.y},${p.z}`] = { ...p, block, items: Object.fromEntries(Object.entries(items).filter(([, n]) => n > 0)), t: this.now() };
+    const keys = Object.keys(all);
+    if (keys.length > MAX_CONTAINERS) {
+      keys.sort((a, b) => all[a].t - all[b].t);
+      for (const k of keys.slice(0, keys.length - MAX_CONTAINERS)) delete all[k];
+    }
+    this.changed();
+  }
+
+  /** Remembered containers within `radius` of `from`, nearest first. */
+  containersNear(from: Vec, radius = 64): ContainerSeen[] {
+    return Object.values(this.data.containers ?? {})
+      .filter((c) => dist(c, from) <= radius)
+      .sort((a, b) => dist(a, from) - dist(b, from));
+  }
+
+  /**
+   * One line per remembered container near `from` for the decision brief: where, what it held and how long ago.
+   * Long contents are cut to the `maxItems` largest stacks.
+   */
+  containerSummary(from: Vec, maxLines = 4, radius = 64, maxItems = 8): string[] {
+    const ago = (t: number) => {
+      const m = Math.max(0, Math.round((this.now() - t) / 60000));
+      return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
+    };
+    return this.containersNear(from, radius)
+      .slice(0, maxLines)
+      .map((c) => {
+        const items = Object.entries(c.items).sort((a, b) => b[1] - a[1]);
+        const shown = items.slice(0, maxItems).map(([k, n]) => `${n} ${k}`).join(', ');
+        const more = items.length > maxItems ? ` and ${items.length - maxItems} more kinds` : '';
+        return `${c.block} at ${c.x} ${c.y} ${c.z} (${Math.round(dist(c, from))} blocks away, seen ${ago(c.t)}): ${shown ? shown + more : 'empty'}`;
+      });
   }
 
   // ----- resources and structures -------------------------------------------------------------------------
@@ -183,7 +238,7 @@ export class PlacesMemory {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file!, 'utf8'));
       if (raw && raw.version === 1) {
-        this.data = { version: 1, named: raw.named ?? {}, resources: raw.resources ?? {}, structures: raw.structures ?? {} };
+        this.data = { version: 1, named: raw.named ?? {}, resources: raw.resources ?? {}, structures: raw.structures ?? {}, containers: raw.containers ?? {} };
       }
     } catch {
       // No file yet, or it is damaged: start empty rather than refuse to run.

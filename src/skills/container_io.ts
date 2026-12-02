@@ -1,6 +1,7 @@
 import type { Bot } from 'mineflayer';
 import { resyncWindow, settleInventory } from '../actions/reliable_craft.js';
 import type { FailureCause } from './contract.js';
+import { getPlaces } from '../memory/places.js';
 
 /**
  * Shared by store and take: opening a chest, barrel or shulker box and moving exact item counts through it.
@@ -53,7 +54,20 @@ export async function openContainer(bot: Bot, block: any): Promise<any> {
   await bot.activateBlock(block).catch(() => undefined);
   const win = await opened;
   await settleInventory(bot);
+  // closeContainer records the contents against this block in the places memory.
+  if (win && block?.position) Object.defineProperty(win, '__containerAt', { value: { pos: block.position, block: block.name }, enumerable: false, configurable: true });
   return win;
+}
+
+/** Item counts in the container part of a window (slots before the player's inventory). */
+export function containerCounts(win: any): Record<string, number> {
+  const out: Record<string, number> = {};
+  const end = typeof win?.inventoryStart === 'number' ? win.inventoryStart : 0;
+  for (let i = 0; i < end; i++) {
+    const it = win.slots?.[i];
+    if (it?.name) out[it.name] = (out[it.name] ?? 0) + (it.count ?? 0);
+  }
+  return out;
 }
 
 /** Closes the window, first putting anything on the cursor back, then settles. */
@@ -62,6 +76,14 @@ export async function closeContainer(bot: Bot, win: any): Promise<void> {
     await stowCursor(bot, win);
   } catch {
     // Reported by the caller's own verification.
+  }
+  const at = win?.__containerAt;
+  if (at) {
+    try {
+      getPlaces().noteContainer(at.pos, at.block, containerCounts(win));
+    } catch {
+      // Memory is a convenience; never fail a close over it.
+    }
   }
   if (bot.currentWindow === win) bot.closeWindow(win);
   await settleInventory(bot);

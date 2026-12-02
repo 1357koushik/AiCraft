@@ -189,6 +189,8 @@ export function userBrief(bot: Bot, s: BriefState, req?: RequirementsSource): st
   // Named places and the nearest remembered spot of each resource not already in NEARBY (at most 6 lines + header).
   const known = getPlaces().summary(bot.entity.position, 6, 32, (k) => (/_(log|stem)$/.test(k) ? 'logs' : k));
   if (known.length) lines.push('KNOWN PLACES (remembered; go_to {place} or explore_for uses them):', ...known.map((l) => `- ${l}`));
+  const chests = getPlaces().containerSummary(bot.entity.position, 4, 64);
+  if (chests.length) lines.push('KNOWN CHESTS (contents when last opened; take {x, y, z, items} withdraws from one):', ...chests.map((l) => `- ${l}`));
   if (s.journal.length) lines.push('ALREADY TRIED FOR THIS TASK:', ...s.journal.slice(-10).map((l) => `- ${l}`));
   lines.push(`BUDGET: decision ${s.callsUsed + 1} of ${s.callBudget}.`);
   return lines.join('\n');

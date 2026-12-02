@@ -1,0 +1,105 @@
+import { describe, it, expect, vi } from 'vitest';
+import { z } from 'zod';
+import { Vec3 } from 'vec3';
+
+/**
+ * obtain is driven against a fake world: every sub-skill it calls (chop, craft, mine) changes the fake inventory the
+ * way the game would, using the real recipe data. What is checked is the route obtain plans, step by step.
+ */
+const world = vi.hoisted(() => ({ inv: new Map<string, number>(), calls: [] as string[], minedWith: [] as string[] }));
+
+const fakeSkill = (name: string, run: (a: any) => void) => ({
+  name,
+  summary: name,
+  args: z.any(),
+  check: () => ({ ok: true as const }),
+  run: async (_ctx: any, a: any) => {
+    world.calls.push(`${name} ${a.item ?? a.block ?? a.log ?? ''} ${a.count ?? ''}`.trim());
+    run(a);
+    return { status: 'done' as const, message: 'ok', evidence: [] };
+  },
+});
+const add = (k: string, n: number) => world.inv.set(k, (world.inv.get(k) ?? 0) + n);
+const take = (names: string[], n: number) => {
+  for (const k of names) {
+    const m = Math.min(n, world.inv.get(k) ?? 0);
+    if (m) world.inv.set(k, (world.inv.get(k) ?? 0) - m);
+    n -= m;
+  }
+  if (n > 0) throw new Error(`fake craft: short ${n} of ${names[0]}`);
+};
+
+vi.mock('../../src/skills/chop_tree.js', () => ({ chopTreeSkill: fakeSkill('chop_tree', (a) => add(a.log ?? 'oak_log', a.count)) }));
+vi.mock('../../src/skills/mine.js', () => ({
+  mineSkill: fakeSkill('mine', (a) => {
+    world.minedWith.push([...world.inv.keys()].filter((k) => k.endsWith('_pickaxe') && world.inv.get(k)! > 0).join(','));
+    add(a.block === 'stone' ? 'cobblestone' : a.block, a.count);
+  }),
+}));
+vi.mock('../../src/skills/craft.js', async () => {
+  const { waysToGet } = await import('../../src/brain/requirements.js');
+  return {
+    craftSkill: fakeSkill('craft', (a) => {
+      const way: any = waysToGet(a.item).find((w) => w.kind === 'craft');
+      const times = Math.ceil(a.count / way.makes);
+      for (const i of way.inputs) take(i.options ?? [i.item], i.count * times);
+      add(a.item, way.makes * times);
+    }),
+  };
+});
+
+const { obtainSkill } = await import('../../src/skills/obtain.js');
+const { runSkill } = await import('../../src/skills/contract.js');
+
+function fakeBot(): any {
+  const items = () => [...world.inv.entries()].filter(([, n]) => n > 0).map(([name, count], i) => ({ name, count, slot: 9 + i, type: i }));
+  return {
+    registry: { itemsByName: new Proxy({}, { get: (_t, k) => ({ name: k }) }) },
+    inventory: {
+      items,
+      get slots() {
+        const s: any[] = [];
+        for (const it of items()) s[it.slot] = it;
+        return s;
+      },
+    },
+    entity: { position: new Vec3(0, 64, 0) },
+    entities: {},
+    // A forest and bare stone nearby; no crafting table placed.
+    findBlock: ({ matching }: any) => {
+      for (const name of ['oak_log', 'stone']) {
+        const b = { name, position: new Vec3(5, 64, 5) };
+        if (typeof matching === 'function' ? matching(b) : false) return b;
+      }
+      return null;
+    },
+  };
+}
+
+describe('obtain routes', () => {
+  it('stone_sword route from empty inventory', async () => {
+    world.inv.clear();
+    world.calls.length = 0;
+    world.minedWith.length = 0;
+    const ctx = { bot: fakeBot(), signal: new AbortController().signal, log: () => undefined };
+    const r = await runSkill(obtainSkill, ctx as any, { item: 'stone_sword', count: 1 });
+    if (process.env.SHOW_ROUTE) console.log(world.calls.join(' | '));
+    expect(r.status).toBe('done');
+    expect(world.inv.get('stone_sword')).toBe(1);
+
+    const first = (prefix: string) => world.calls.findIndex((c) => c.startsWith(prefix));
+    // Logs first, then planks, the table, sticks and a wooden pickaxe, then cobblestone, and the sword last.
+    expect(first('chop_tree')).toBe(0);
+    expect(first('craft oak_planks')).toBeGreaterThan(first('chop_tree'));
+    expect(first('craft crafting_table')).toBeGreaterThan(first('craft oak_planks'));
+    expect(first('craft stick')).toBeGreaterThan(first('craft oak_planks'));
+    expect(first('craft wooden_pickaxe')).toBeGreaterThan(first('craft crafting_table'));
+    expect(first('mine stone')).toBeGreaterThan(first('craft wooden_pickaxe'));
+    expect(world.calls.at(-1)).toBe('craft stone_sword 1');
+    // Stone is only ever mined with the pickaxe in hand.
+    expect(world.minedWith.every((p) => p.includes('wooden_pickaxe'))).toBe(true);
+    // Nothing done twice over: one table, one pickaxe.
+    expect(world.calls.filter((c) => c.startsWith('craft crafting_table'))).toHaveLength(1);
+    expect(world.calls.filter((c) => c.startsWith('craft wooden_pickaxe'))).toHaveLength(1);
+  });
+});
