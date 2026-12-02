@@ -221,6 +221,10 @@ export async function techniquePillarUp(
         return { status: 'interrupted', reason: 'Pillar up cancelled before placing block.' };
       }
 
+      // One more tick at the top: the server's copy of the bot's position trails the client's, and while the server
+      // still sees the bot inside the cell it refuses the block (shelter_adjacent failed three times on one spot this way).
+      await new Promise((res) => setTimeout(res, 50));
+
       try {
         await bot.placeBlock(groundBlock, new Vec3(0, 1, 0));
       } catch {
@@ -237,8 +241,13 @@ export async function techniquePillarUp(
         } catch {}
       }
 
-      // Post-placement verification: verify the block appeared at exact targetPlacedPos
-      const placedBlock = bot.blockAt(targetPlacedPos);
+      // Post-placement verification: verify the block appeared at exact targetPlacedPos (the server's block update can
+      // trail the placement by a tick or two).
+      let placedBlock = bot.blockAt(targetPlacedPos);
+      for (let w = 0; w < 6 && (!placedBlock || placedBlock.boundingBox !== 'block'); w++) {
+        await new Promise((res) => setTimeout(res, 50));
+        placedBlock = bot.blockAt(targetPlacedPos);
+      }
       if (!placedBlock || placedBlock.boundingBox !== 'block' || placedBlock.name === 'air') {
         return {
           status: placed > 0 ? 'success' : 'failed',
