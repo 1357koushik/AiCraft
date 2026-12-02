@@ -102,3 +102,19 @@ describe('crossing the End: walk, bridge or drop', () => {
     expect(dropSurvivable(3, 7)).toBe(true); // a 3-block drop does no damage
   });
 });
+
+describe('looking a few cells ahead for a gap', () => {
+  it('finds a gap beyond walkable ground that a one-cell look misses', async () => {
+    const { crossingAhead, endStep } = await import('../../src/skills/void_bridge.js');
+    // Ground at y 58 runs out to x 75; then the void; the platform far out at x 98 to 102 (floor 48).
+    const world: BlockAt = (x, y, z) =>
+      (x <= 75 && y <= 58 && y >= 40) || (x >= 98 && x <= 102 && y === 48 && z >= -2 && z <= 2) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+    const from = { x: 72.5, y: 59, z: 0.5 };
+    const platform = { x: 100, y: 49, z: 0 };
+    expect(endStep(world, from, platform, 20)).toEqual({ kind: 'walk' });
+    expect(crossingAhead(world, from, platform, 20)).toEqual({ kind: 'bridge', cell: { x: 76, z: 0 } });
+    // A 2-high wall in the way is the pathfinder's to go around.
+    const wall: BlockAt = (x, y) => (x <= 80 && y <= 58) || (x === 74 && y <= 61) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+    expect(crossingAhead(wall, from, platform, 20)).toEqual({ kind: 'blocked' });
+  });
+});

@@ -6,7 +6,7 @@ import { getPlaces, normalizeName } from '../memory/places.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, FailureCause } from './contract.js';
 import { crossWaterByBoat } from './boat.js';
 import { Vec3 } from 'vec3';
-import { bridgeToward, endStep, voidBetween } from './void_bridge.js';
+import { bridgeToward, crossingAhead, voidBetween } from './void_bridge.js';
 import { sleep } from './world.js';
 
 /**
@@ -141,11 +141,14 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
 
 const inEnd = (bot: Bot) => String((bot as any).game?.dimension ?? '').includes('the_end');
 
-/** The next End crossing step toward `target` from where the bot stands: 'walk', 'bridge' or 'drop'. */
+/** True when a bridge or a drop lies within a few cells toward `target`: the pathfinder will not plan across it. */
+const needsCrossing = (bot: Bot, target: { x: number; y: number; z: number }) => ['bridge', 'drop'].includes(endStepOf(bot, target));
+
+/** The next End crossing step toward `target` from where the bot stands: 'walk', 'bridge', 'drop' or 'blocked'. */
 function endStepOf(bot: Bot, target: { x: number; y: number; z: number }): string {
   const p = bot.entity?.position;
   if (!p) return 'walk';
-  return endStep((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, p, target, bot.health).kind;
+  return crossingAhead((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, p, target, bot.health).kind;
 }
 
 function voidAheadOf(bot: Bot, target: { x: number; z: number }): boolean {
@@ -156,7 +159,7 @@ function voidAheadOf(bot: Bot, target: { x: number; z: number }): boolean {
 
 /** In the End, bridges first when the way ahead crosses the void, then walks. Notes what it bridged in `bridged`. */
 async function walkOrBridge(ctx: SkillContext, target: { x: number; y: number; z: number }, range: number, bridged: string[]): Promise<TravelResult> {
-  if (inEnd(ctx.bot) && (voidAheadOf(ctx.bot, target) || endStepOf(ctx.bot, target) !== 'walk')) {
+  if (inEnd(ctx.bot) && (voidAheadOf(ctx.bot, target) || needsCrossing(ctx.bot, target))) {
     const b = await bridgeToward(ctx, target);
     bridged.push(`bridged ${b.placed} block(s) over the void${b.drops ? ` and dropped ${b.drops} time(s)` : ''} (${b.stop === 'clear' ? 'reached ground' : b.stop === 'no_blocks' ? 'no blocks left' : b.stop})`);
   }
@@ -184,7 +187,7 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
     let t = await walkOrBridge(ctx, target, args.range, bridged);
     // A walk can end at the next gap (the platform, then a dip between islands): bridge and walk again, a few times.
     // A walk can end at the next gap or ledge (the platform, a cliff above it): cross it and walk on, a few times.
-    for (let round = 1; !t.ok && round < 4 && inEnd(ctx.bot) && endStepOf(ctx.bot, target) !== 'walk' && !ctx.signal.aborted; round++) {
+    for (let round = 1; !t.ok && round < 4 && inEnd(ctx.bot) && needsCrossing(ctx.bot, target) && !ctx.signal.aborted; round++) {
       t = await walkOrBridge(ctx, target, args.range, bridged);
     }
     const evidence = [`start ${t.start}`, `end ${t.end}`, `distance left ${t.left}`, ...bridged];

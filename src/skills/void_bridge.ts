@@ -61,7 +61,24 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
     while (!ctx.signal.aborted) {
       const pos = bot.entity.position;
       const step = endStep(blockAt, pos, target, bot.health);
-      if (step.kind === 'walk') return { placed, drops, stop: 'clear' };
+      if (step.kind === 'walk') {
+        // A gap a few cells on: the pathfinder will not plan across it, so walk the cells up to it here.
+        const ahead = crossingAhead(blockAt, pos, target, bot.health);
+        if (ahead.kind === 'walk' || ahead.kind === 'blocked') return { placed, drops, stop: 'clear' };
+        const cell = nextBridgeCell(pos, target);
+        const up = solid(blockAt(cell.x, Math.floor(pos.y), cell.z));
+        const dest = new Vec3(cell.x + 0.5, pos.y, cell.z + 0.5);
+        await bot.lookAt(dest.offset(0, 1.6, 0), true);
+        bot.setControlState('sneak', !up);
+        bot.setControlState('jump', up);
+        bot.setControlState('forward', true);
+        const until = Date.now() + 1500;
+        while (Date.now() < until && !ctx.signal.aborted && Math.hypot(bot.entity.position.x - dest.x, bot.entity.position.z - dest.z) > 0.4) await sleep(50);
+        bot.clearControlStates();
+        await sleep(50);
+        if (Math.floor(bot.entity.position.x) !== cell.x || Math.floor(bot.entity.position.z) !== cell.z) return { placed, drops, stop: 'blocked' };
+        continue;
+      }
       if (step.kind === 'drop') {
         // Step off toward the landing and wait to come down.
         const startY = pos.y;
@@ -147,3 +164,33 @@ export function endStep(blockAt: BlockAt, from: { x: number; y: number; z: numbe
 
 /** How far down a column is searched for a floor. */
 const VOID_SCAN = 64;
+
+/** Cells looked along the line toward the target for a gap the pathfinder will not plan across. */
+const CROSSING_LOOK = 8;
+
+/**
+ * The first crossing step that is not a walk within CROSSING_LOOK cells toward `to`, walking the line as the bot would
+ * (down up to 3, up 1 with a jump). 'blocked' when a wall of 2 or more stands in the way (the pathfinder's to go
+ * around), 'walk' when the line is plain walking. phase8_end_walk seed 42 stalled one cell short of such a gap: the
+ * next cell was walkable, so a one-cell look said "walk" while the pathfinder could not plan across the gap beyond.
+ */
+export function crossingAhead(blockAt: BlockAt, from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, health: number, look = CROSSING_LOOK): EndStep | { kind: 'blocked' } {
+  let at = { x: from.x, y: Math.floor(from.y), z: from.z };
+  for (let i = 0; i < look; i++) {
+    const step = endStep(blockAt, at, to, health);
+    if (step.kind !== 'walk') return step;
+    const next = nextBridgeCell(at, to);
+    if (next.x === Math.floor(at.x) && next.z === Math.floor(at.z)) return { kind: 'walk' };
+    let y = at.y;
+    if (solid(blockAt(next.x, y, next.z))) {
+      if (solid(blockAt(next.x, y + 1, next.z)) || solid(blockAt(next.x, y + 2, next.z))) return { kind: 'blocked' };
+      y += 1;
+    } else {
+      let d = 0;
+      while (d < 3 && !solid(blockAt(next.x, y - 1 - d, next.z))) d++;
+      y -= d;
+    }
+    at = { x: next.x + 0.5, y, z: next.z + 0.5 };
+  }
+  return { kind: 'walk' };
+}
