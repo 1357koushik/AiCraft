@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
 import { buildRegistry } from '../../src/skills/registry.js';
 import { classifyBedMessage, findBedSpot, isMorning, isNightTime, isRespawnSetMessage, sleepSkill, yawFor, Cell as BedCell } from '../../src/skills/sleep.js';
-import { chooseMethod, enclosureCells, openCells, pickShelterBlocks, planDigDown, planEnclosure, shelterRank, shelterSkill, DigView } from '../../src/skills/shelter.js';
+import { chooseAdjacentResponse, chooseMethod, enclosureCells, openCells, pickShelterBlocks, planDigDown, planEnclosure, planPillarShelter, shelterRank, shelterSkill, DigView } from '../../src/skills/shelter.js';
 
 describe('sleep: time and refusals', () => {
   it('knows night, thunder and morning', () => {
@@ -271,5 +271,23 @@ describe('skill arguments and preconditions', () => {
   it('shelter: refuses off solid ground', async () => {
     const air = bot({ blockAt: (p: Vec3) => ({ name: 'air', boundingBox: 'empty', position: p }) }, [{ name: 'dirt', count: 16 }]);
     expect(await shelterSkill.check(ctx(air), {})).toMatchObject({ ok: false, cause: 'blocked' });
+  });
+});
+
+describe('shelter with a mob next to the bot', () => {
+  it('fights only when armed and healthy, otherwise pillars up', () => {
+    expect(chooseAdjacentResponse({ armed: true, health: 18 })).toBe('fight');
+    expect(chooseAdjacentResponse({ armed: true, health: 9 })).toBe('pillar');
+    expect(chooseAdjacentResponse({ armed: false, health: 20 })).toBe('pillar');
+  });
+
+  it('an adjacent mob picks the pillar method with the right block count', () => {
+    // 3 pillar blocks, then on top: 8 walls, the roof, a scaffold under each of the 4 side columns and one for the roof.
+    const p = planPillarShelter(worldOf([]), feet);
+    expect(p).toEqual({ ok: true, needed: 3 + 8 + 1 + 5, top: { x: 0, y: 4, z: 0 } });
+    // The walls up there are placeable only with the extra scaffolds; the ground limit of 2 is not enough.
+    expect(planEnclosure({ ...worldOf([]), solid: (c) => c.y <= 0 || (c.x === 0 && c.z === 0 && c.y <= 3) }, { x: 0, y: 4, z: 0 }).ok).toBe(false);
+    // A roof over the spot leaves no room to climb.
+    expect(planPillarShelter(worldOf([[0, 5, 0]]), feet).ok).toBe(false);
   });
 });

@@ -1,0 +1,43 @@
+{
+  "id": "shelter_adjacent",
+  "seed": "20261109",
+  "timeoutSec": 600,
+  "setup": [
+    "gamerule doMobSpawning true",
+    "gamerule doDaylightCycle true",
+    "forceload add 60 60 140 140",
+    "tp dragonai 100.5 121 100.5",
+    "fill 70 117 70 130 120 130 dirt",
+    "fill 70 121 70 130 128 130 air",
+    "fill 70 121 70 130 124 70 dirt",
+    "fill 70 121 130 130 124 130 dirt",
+    "fill 70 121 70 70 124 130 dirt",
+    "fill 130 121 70 130 124 130 dirt",
+    "fill 70 117 70 130 120 130 dirt",
+    "fill 70 121 70 130 128 130 air",
+    "fill 70 121 70 130 124 70 dirt",
+    "fill 70 121 130 130 124 130 dirt",
+    "fill 70 121 70 70 124 130 dirt",
+    "fill 130 121 70 130 124 130 dirt",
+    "tp dragonai 100.5 121 100.5",
+    "time set 22500",
+    "give dragonai cobblestone 24",
+    "summon zombie 102.0 121 100.5 {PersistenceRequired:1b}"
+  ],
+  "plan": {
+    "notes": "Night, no sword, and a zombie already 1.5 blocks away: pillar up out of its reach, wall in up there, wait for morning, open again.",
+    "steps": [
+      {
+        "skill": "shelter",
+        "args": {}
+      }
+    ]
+  },
+  "expect": {
+    "stats": {
+      "custom:damage_taken": "<=40"
+    },
+    "daytime": "<2000",
+    "maxDeaths": 0
+  }
+}

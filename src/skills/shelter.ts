@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { body } from '../reflexes/body.js';
-import { HOSTILE } from '../reflexes/guard.js';
+import { HOSTILE, hasMeleeWeapon } from '../reflexes/guard.js';
 import { withInventoryLock, settleInventory } from '../actions/reliable_craft.js';
 import { techniquePillarUp } from '../actions/techniques.js';
 import { FailureCause, Precondition, SkillDefinition, SkillOutcome } from './contract.js';
@@ -55,6 +55,16 @@ const RECHECK_MS = 2000;
 /** Hostile mobs this close are dealt with before building starts. */
 const NEAR_MOBS = 8;
 const NEAR_MOBS_WAIT_MS = 25000;
+/** A hostile this close after the wait is next to the bot: fight it out (armed and healthy) or pillar away from it. */
+const ADJACENT_MOB = 2;
+/** Unarmed or hurt, a mob this close already calls for pillaring up. */
+const WEAK_PILLAR_RANGE = 4;
+/** Tries at pillaring up before giving up. */
+const PILLAR_ATTEMPTS = 3;
+/** How long the fight reflex gets to finish an adjacent mob before the bot pillars up instead. */
+const ADJACENT_FIGHT_MS = 15000;
+/** Pillar height when a mob stands next to the bot: out of a zombie's reach. */
+const PILLAR_HEIGHT = 3;
 
 // ---------------------------------------------------------------------------------------------
 // Pure planning (unit tested)
@@ -101,7 +111,7 @@ const neighbours = (c: Cell): Cell[] => [
  * resting on a wall block) is added when needed. Returns why not when a cell holds something that cannot be placed
  * over (a fence, a torch, a door) or lava is adjacent.
  */
-export function planEnclosure(view: ShelterView, feet: Cell): EnclosurePlan {
+export function planEnclosure(view: ShelterView, feet: Cell, maxScaffolds = 2): EnclosurePlan {
   const head: Cell = { x: feet.x, y: feet.y + 1, z: feet.z };
   const { sides, top } = enclosureCells(feet);
   const targets: PlanStep[] = [...sides.slice(0, 4), ...sides.slice(4), top].map((cell, i) => ({ cell, kind: i === sides.length ? 'top' : 'wall' }));
@@ -117,7 +127,7 @@ export function planEnclosure(view: ShelterView, feet: Cell): EnclosurePlan {
   const have = (c: Cell) => !isBotCell(c) && (view.solid(c) || placed.has(key(c)));
   const ordered: PlanStep[] = [];
   let remaining = [...toFill];
-  for (let scaffolds = 0; scaffolds <= 2; scaffolds++) {
+  for (let scaffolds = 0; scaffolds <= maxScaffolds; scaffolds++) {
     let progress = true;
     while (progress && remaining.length) {
       progress = false;
@@ -148,6 +158,32 @@ export function planEnclosure(view: ShelterView, feet: Cell): EnclosurePlan {
   }
   const c = remaining[0]?.cell ?? top;
   return { ok: false, reason: 'no_support', cell: c, message: `Nothing solid to place a block against next to ${key(c)}.` };
+}
+
+/** What to do about a hostile mob still next to the bot once the wait is over. */
+export function chooseAdjacentResponse(o: { armed: boolean; health: number }): 'fight' | 'pillar' {
+  return o.armed && o.health > 10 ? 'fight' : 'pillar';
+}
+
+/** On top of a pillar, each of the four side cells needs its own scaffold below it, and the roof one beside it. */
+const PILLAR_SCAFFOLDS = 5;
+
+/**
+ * The plan for pillaring `height` blocks up from `feet` and walling in at the top: the pillar blocks plus the walls,
+ * cap and scaffolds the enclosure up there needs. Not ok when the column above is not clear or the walls cannot be
+ * supported.
+ */
+export function planPillarShelter(view: ShelterView, feet: Cell, height = PILLAR_HEIGHT): { ok: true; needed: number; top: Cell } | { ok: false; message: string } {
+  for (let dy = height; dy <= height + 2; dy++) {
+    const c = { x: feet.x, y: feet.y + dy, z: feet.z };
+    if (!view.replaceable(c)) return { ok: false, message: `No room to pillar up: ${key(c)} holds ${view.describe(c)}.` };
+  }
+  const pillar = new Set(Array.from({ length: height }, (_, i) => key({ x: feet.x, y: feet.y + i, z: feet.z })));
+  const raised: ShelterView = { ...view, solid: (c) => pillar.has(key(c)) || view.solid(c), replaceable: (c) => !pillar.has(key(c)) && view.replaceable(c) };
+  const top = { x: feet.x, y: feet.y + height, z: feet.z };
+  const walls = planEnclosure(raised, top, PILLAR_SCAFFOLDS);
+  if (!walls.ok) return { ok: false, message: `Cannot wall in on top of a pillar: ${walls.message}` };
+  return { ok: true, needed: height + walls.needed, top };
 }
 
 export interface DigView extends ShelterView {
@@ -425,7 +461,7 @@ interface BuildResult {
  * Fills the enclosure around `home` until every side cell and the top is solid. Re-plans from the live world after
  * every block, so a reflex fight, a knock-back or a mob in the way only costs time.
  */
-async function buildEnclosure(ctx: Ctx, home: Cell, evidence: string[], budgetMs = 90000): Promise<BuildResult> {
+async function buildEnclosure(ctx: Ctx, home: Cell, evidence: string[], budgetMs = 90000, maxScaffolds = 2): Promise<BuildResult> {
   const bot = ctx.bot;
   const placedCells: Cell[] = [];
   let feet = home;
@@ -451,10 +487,12 @@ async function buildEnclosure(ctx: Ctx, home: Cell, evidence: string[], budgetMs
     } else if (Math.hypot(bot.entity.position.x - (feet.x + 0.5), bot.entity.position.z - (feet.z + 0.5)) > 0.3) {
       await centre(ctx, feet);
     }
-    const plan = planEnclosure(viewOf(bot), feet);
+    const plan = planEnclosure(viewOf(bot), feet, maxScaffolds);
     if (!plan.ok) return { ok: false, placed: placedCells, message: plan.message, feet, cause: plan.reason === 'lava' ? 'too_dangerous' : 'blocked' };
     if (!plan.steps.length) return { ok: true, placed: placedCells, message: `Sealed after ${placedCells.length} block(s).`, feet };
-    const step = plan.steps.find((s) => (failures.get(key(s.cell)) ?? 0) < 6) ?? plan.steps[0];
+    // A cell a mob stands in cannot take a block: place the others first and come back to it.
+    const free = plan.steps.filter((s) => !entityIn(bot, s.cell));
+    const step = [...free, ...plan.steps].find((s) => (failures.get(key(s.cell)) ?? 0) < 6) ?? plan.steps[0];
     const r = await placeAt(ctx, step.cell, evidence);
     if (r === 'placed') {
       placedCells.push(step.cell);
@@ -564,7 +602,7 @@ async function breakCell(ctx: Ctx, c: Cell, evidence: string[]): Promise<boolean
 }
 
 /** Opens the shelter again so the bot is not left trapped. Returns a sentence for the result. */
-async function openUp(ctx: Ctx, method: 'walls' | 'hole', feet: Cell, surface: Cell, built: Cell[], evidence: string[]): Promise<string> {
+async function openUp(ctx: Ctx, method: 'walls' | 'hole' | 'pillar', feet: Cell, surface: Cell, built: Cell[], evidence: string[]): Promise<string> {
   const bot = ctx.bot;
   if (ctx.died?.()) return 'The bot died; nothing to open.';
   if (method === 'hole' && cellOf(bot).y < surface.y) {
@@ -682,20 +720,59 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
   const pre = evaluate(bot, args);
   if (!pre.ok) return out('failed', pre.message, pre.cause, pre.fix);
 
-  // Mobs already next to the bot would hit it while it is half-built (worst in a hole): let the reflexes deal with them first.
-  const waited = await waitOutNearbyMobs(ctx, evidence);
-  if (ctx.signal.aborted) return out('interrupted', 'Cancelled while waiting for nearby mobs to be dealt with.', 'interrupted');
-  if (waited) {
-    const pre2 = evaluate(bot, args);
-    if (!pre2.ok) return out('failed', pre2.message, pre2.cause, pre2.fix);
+  // A mob right next to the bot hits it all through the building. Unarmed or hurt, waiting for the reflexes is a
+  // beating: pillar out of reach at once. Otherwise let the reflexes deal with nearby mobs first (worst in a hole).
+  // Unarmed (or hurt), even a mob a few blocks off means a beating during the wait: 31 s of punching four mobs in
+  // shelter_adjacent (seed 7) ended with the pillar started too late. Armed and healthy, only a mob right next to it.
+  const weak = chooseAdjacentResponse({ armed: hasMeleeWeapon(bot), health: bot.health }) === 'pillar';
+  let adjacent = hostilesNear(bot, weak ? WEAK_PILLAR_RANGE : ADJACENT_MOB);
+  const pillarNow = adjacent.length > 0 && weak;
+  if (!pillarNow) {
+    const waited = await waitOutNearbyMobs(ctx, evidence);
+    if (ctx.signal.aborted) return out('interrupted', 'Cancelled while waiting for nearby mobs to be dealt with.', 'interrupted');
+    if (waited) {
+      const pre2 = evaluate(bot, args);
+      if (!pre2.ok) return out('failed', pre2.message, pre2.cause, pre2.fix);
+    }
+    adjacent = hostilesNear(bot, ADJACENT_MOB);
   }
+
+  // A mob still right next to the bot: fight it out (armed and healthy), or pillar out of reach.
+  let pillarUp = false;
+  if (adjacent.length) {
+    const response = chooseAdjacentResponse({ armed: hasMeleeWeapon(bot), health: bot.health });
+    evidence.push(`${adjacent[0].name} next to the bot; ${response === 'fight' ? 'letting the fight reflex finish it' : 'pillaring up out of reach'}`);
+    if (response === 'fight') {
+      const until = Date.now() + ADJACENT_FIGHT_MS;
+      while (hostilesNear(bot, ADJACENT_MOB).length && Date.now() < until && !ctx.signal.aborted) {
+        if (body.reflexActive) await body.waitForRelease(ctx.signal);
+        await sleep(250);
+      }
+      adjacent = hostilesNear(bot, ADJACENT_MOB);
+      if (adjacent.length) evidence.push(`${adjacent[0].name} still next to the bot after ${ADJACENT_FIGHT_MS / 1000} s; pillaring up`);
+    }
+    pillarUp = adjacent.length > 0;
+  }
+  if (ctx.signal.aborted) return out('interrupted', 'Cancelled while dealing with a mob next to the bot.', 'interrupted');
 
   const home = cellOf(bot);
   const view = viewOf(bot);
   const walls = planEnclosure(view, home);
   const hole = planDigDown(view, home);
-  const choice = chooseMethod(walls, hole, totalHeld(heldBlocks(bot)));
+  const choice: { method: 'walls' | 'hole' | 'pillar' | 'none'; needed: number; why?: string; other?: { method: string; needed: number } } = pillarUp
+    ? (() => {
+        const p = planPillarShelter(view, home);
+        return p.ok ? { method: 'pillar' as const, needed: p.needed } : { method: 'none' as const, needed: 0, why: p.message };
+      })()
+    : (() => {
+        const c = chooseMethod(walls, hole, totalHeld(heldBlocks(bot)));
+        return c.method === 'none' ? { method: 'none' as const, needed: 0, why: c.why } : c;
+      })();
   if (choice.method === 'none') return out('failed', `Cannot enclose the bot here. ${choice.why}`, 'blocked');
+  if (choice.method === 'pillar' && totalHeld(heldBlocks(bot)) < choice.needed) {
+    const have = totalHeld(heldBlocks(bot));
+    return out('failed', `A mob is next to the bot and pillaring up to wall in needs ${choice.needed} blocks; the bot holds ${have}.`, 'missing_item', `get ${choice.needed - have} more dirt, cobblestone or planks, or a weapon`);
+  }
   evidence.push(`method ${choice.method}: needs ${choice.needed} block(s), holds ${totalHeld(heldBlocks(bot))}${choice.other ? `; the other way needs ${choice.other.needed}` : ''}`);
   const startedAt = Date.now();
   const surface = home;
@@ -703,6 +780,20 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
   let feet = home;
 
   // Build.
+  if (choice.method === 'pillar') {
+    // A mob bumping the bot (or a reflex swing) can spoil a placement: carry on from the height reached, a few times.
+    for (let attempt = 1; attempt <= PILLAR_ATTEMPTS && cellOf(bot).y < home.y + PILLAR_HEIGHT && !ctx.signal.aborted; attempt++) {
+      if (body.reflexActive) await body.waitForRelease(ctx.signal);
+      const left = home.y + PILLAR_HEIGHT - cellOf(bot).y;
+      const r = await techniquePillarUp(bot, left, ctx.signal);
+      evidence.push(`pillar up ${left} (attempt ${attempt}): ${r.status}${r.reason ? ` ${r.reason}` : ''}; feet now ${key(cellOf(bot))}`);
+      if (cellOf(bot).y < home.y + PILLAR_HEIGHT) await sleep(400);
+    }
+    feet = cellOf(bot);
+    if (feet.y < home.y + PILLAR_HEIGHT) {
+      return out(ctx.signal.aborted ? 'interrupted' : 'failed', `Could not pillar up out of reach (feet at ${key(feet)}).`, ctx.signal.aborted ? 'interrupted' : 'blocked', 'move to open ground with blocks and try again');
+    }
+  }
   if (choice.method === 'hole') {
     const d = await digHole(ctx, home, hole as Extract<DigPlan, { ok: true }>, evidence, built);
     feet = d.feet;
@@ -713,7 +804,7 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
       return out(ctx.signal.aborted ? 'interrupted' : 'failed', d.message, ctx.signal.aborted ? 'interrupted' : 'blocked', 'try on flat solid ground');
     }
   }
-  const b = await buildEnclosure(ctx, feet, evidence);
+  const b = await buildEnclosure(ctx, feet, evidence, 90000, choice.method === 'pillar' ? PILLAR_SCAFFOLDS : 2);
   built.push(...b.placed);
   feet = b.feet;
   const open = openCells(viewOf(bot), feet);
@@ -755,7 +846,7 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
             waitFailure = `The enclosure kept being broken (open: ${gaps.map(key).join(', ')}).`;
             break;
           }
-          const r = await buildEnclosure(ctx, now, evidence, 40000);
+          const r = await buildEnclosure(ctx, now, evidence, 40000, choice.method === 'pillar' ? PILLAR_SCAFFOLDS : 2);
           built.push(...r.placed);
           feet = r.feet;
           if (!r.ok) {
