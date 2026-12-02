@@ -20,20 +20,30 @@ export interface ChatClient {
 
 /**
  * Retries a call on failures that are usually brief: network errors, timeouts, rate limits (429) and server
- * errors (5xx). Client errors such as a bad key (4xx) fail at once. Backoff: 1 s, 3 s, 9 s.
+ * errors (5xx). Client errors such as a bad key (4xx) fail at once. Backoff: 1, 3, 9, 20 and 30 s, about a minute in
+ * all: a hosted model "experiencing high demand" (503) was seen to stay down for longer than 13 s.
  */
-async function withRetry(call: () => Promise<ChatResult>, attempts = 4): Promise<ChatResult> {
+export const RETRY_WAITS_MS = [1000, 3000, 9000, 20000, 30000];
+
+export function isTransientLlmError(msg: string): boolean {
+  const status = Number(msg.match(/(\d{3}):/)?.[1] ?? 0);
+  return status === 429 || status >= 500 || status === 0 || /fetch failed|timeout|aborted|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket/i.test(msg);
+}
+
+export async function withRetry(
+  call: () => Promise<ChatResult>,
+  waits: number[] = RETRY_WAITS_MS,
+  sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<ChatResult> {
+  const attempts = waits.length + 1;
   let last: Error | null = null;
   for (let i = 0; i < attempts; i++) {
     try {
       return await call();
     } catch (err) {
       last = err as Error;
-      const msg = last.message ?? '';
-      const status = Number(msg.match(/(\d{3}):/)?.[1] ?? 0);
-      const transient = status === 429 || status >= 500 || status === 0 || /fetch failed|timeout|aborted|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket/i.test(msg);
-      if (!transient || i === attempts - 1) break;
-      await new Promise((r) => setTimeout(r, 1000 * 3 ** i));
+      if (!isTransientLlmError(last.message ?? '') || i === attempts - 1) break;
+      await sleep(waits[i]);
     }
   }
   throw last ?? new Error('LLM call failed');
