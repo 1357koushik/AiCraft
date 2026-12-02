@@ -139,6 +139,32 @@ export interface GoResult {
  * Runs the pathfinder to a goal. `remaining` returns a number that shrinks as the bot gets closer; the walk
  * is abandoned only when that number stops improving for `stuckMs`, not after a fixed time.
  */
+/** How long the bot may sit motionless while being driven before goTo nudges it, and how many times per walk. */
+const FROZEN_MS = 1500;
+const MAX_NUDGES = 3;
+
+/**
+ * Gets the bot off a block corner it has caught on: a short hop toward the centre of the cell it stands in. A bot whose
+ * 0.6-wide hitbox ends exactly on a block face (z 2.3 against a block at z 1) can sit a hair inside it, and then neither
+ * the pathfinder nor a plain walk moves it (phase8_end_walk seed 42 froze at 72.81, 59, 2.3 for the whole step).
+ */
+export async function nudgeFree(bot: Bot): Promise<void> {
+  const p = bot.entity.position;
+  const centre = new Vec3(Math.floor(p.x) + 0.5, p.y, Math.floor(p.z) + 0.5);
+  const away = Math.hypot(centre.x - p.x, centre.z - p.z) < 0.05 ? p.offset(-Math.sin(bot.entity.yaw), 0, -Math.cos(bot.entity.yaw)) : centre;
+  try {
+    await bot.lookAt(away.offset(0, 1.6, 0), true);
+  } catch {
+    // keep the current look
+  }
+  bot.setControlState('jump', true);
+  bot.setControlState('forward', true);
+  await sleep(300);
+  bot.setControlState('forward', false);
+  bot.setControlState('jump', false);
+  await sleep(100);
+}
+
 export async function goTo(ctx: SkillContext, goal: any, remaining: () => number, stuckMs = 8000, canDig = true, thinkMs?: number, swim = false): Promise<GoResult> {
   const bot: any = ctx.bot;
   if (!bot.pathfinder) return { ok: false, reason: 'error', detail: 'pathfinder plugin not loaded' };
@@ -156,13 +182,18 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   bot.pathfinder.thinkTimeout = thinkMs ?? 5000;
   const watchdog = new ProgressWatchdog(stuckMs, remaining());
   let failure: string | null = null;
-  const done: Promise<boolean> = bot.pathfinder.goto(goal).then(
-    () => true,
-    (err: Error) => {
-      failure = err?.message ?? String(err);
-      return false;
-    }
-  );
+  const start = () =>
+    bot.pathfinder.goto(goal).then(
+      () => true,
+      (err: Error) => {
+        failure = err?.message ?? String(err);
+        return false;
+      }
+    );
+  let done: Promise<boolean> = start();
+  let lastPos = bot.entity.position.clone();
+  let still = Date.now();
+  let nudges = 0;
   for (;;) {
     const finished = await Promise.race([done, sleep(250).then(() => null)]);
     // While a reflex holds the body the walk is paused inside pathfinder.goto (see src/reflexes/guard.ts);
@@ -186,6 +217,20 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     if (watchdog.stuck) {
       await cancelGoto(bot, done);
       return { ok: false, reason: 'stuck', detail: `no closer for ${Math.round(watchdog.stalledForMs / 1000)} s` };
+    }
+    // Driven but not moving at all: caught on a block corner. Stop, hop off it, and set off again.
+    const now = bot.entity.position;
+    if (now.distanceTo(lastPos) > 0.05) {
+      lastPos = now.clone();
+      still = Date.now();
+    } else if (Date.now() - still > FROZEN_MS && nudges < MAX_NUDGES && bot.pathfinder.isMoving?.() && !bot.pathfinder.isMining?.() && !bot.pathfinder.isBuilding?.()) {
+      nudges++;
+      await cancelGoto(bot, done);
+      failure = null;
+      await nudgeFree(ctx.bot);
+      lastPos = bot.entity.position.clone();
+      still = Date.now();
+      done = start();
     }
   }
 }

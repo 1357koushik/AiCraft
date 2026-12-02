@@ -4,7 +4,7 @@ import { noFloorColumn, BlockAt } from '../reflexes/void_guard.js';
 import { runSkill, SkillContext } from './contract.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
-import { sleep } from './world.js';
+import { nudgeFree, sleep } from './world.js';
 
 /**
  * Bridging across the End void toward any target (the arrival platform floats apart from the main island, so a walk
@@ -56,6 +56,7 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   let placed = 0;
   let drops = 0;
+  let nudged = 0;
   body.bridging = true;
   try {
     while (!ctx.signal.aborted) {
@@ -80,7 +81,12 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
         while (Date.now() < until && !ctx.signal.aborted && Math.hypot(bot.entity.position.x - dest.x, bot.entity.position.z - dest.z) > 0.4) await sleep(50);
         bot.clearControlStates();
         await sleep(50);
-        if (Math.floor(bot.entity.position.x) !== cell.x || Math.floor(bot.entity.position.z) !== cell.z) return { placed, drops, stop: 'blocked' };
+        if (Math.floor(bot.entity.position.x) !== cell.x || Math.floor(bot.entity.position.z) !== cell.z) {
+          // Caught on a block corner (the step itself is clear): hop off it once and try the cell again.
+          if (nudged >= 2) return { placed, drops, stop: 'blocked' };
+          nudged++;
+          await nudgeFree(bot);
+        } else nudged = 0;
         continue;
       }
       if (step.kind === 'drop') {
