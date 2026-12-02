@@ -1,0 +1,34 @@
+{
+  "id": "checkpoint_smoke",
+  "description": "Starts from the end_arrival checkpoint (the world phase8_end_portal ended in, saved with --save-checkpoint end_arrival) and checks the bot is still there: in the End, on the obsidian platform, alive. Make the checkpoint first: npm run plan -- scenarios/plans/phase8_end_portal.json --seeds 20261109,7,42 --save-checkpoint end_arrival",
+  "seed": "20261109",
+  "checkpoint": "end_arrival/{seed}",
+  "timeoutSec": 120,
+  "setup": [
+    "gamerule doMobSpawning false"
+  ],
+  "plan": {
+    "notes": "Step onto the platform centre; the point is the world the run started in.",
+    "steps": [
+      {
+        "skill": "go_to",
+        "args": {
+          "x": 100,
+          "y": 49,
+          "z": 0,
+          "range": 3
+        }
+      }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_end",
+    "near": {
+      "x": 100.5,
+      "y": 49,
+      "z": 0.5,
+      "range": 4
+    },
+    "maxDeaths": 0
+  }
+}

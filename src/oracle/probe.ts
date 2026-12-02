@@ -44,6 +44,22 @@ export function parseEquipment(equipment: SnbtValue | null): Record<string, stri
   return out;
 }
 
+/**
+ * A player's main hand: the `Inventory` entry in the selected hotbar slot. Players keep it there, not in the
+ * `equipment` compound (which holds armor and the off hand), so an equipment check on "mainhand" read it as empty.
+ */
+export function mainHandFrom(inventory: SnbtValue | null, selectedSlot: SnbtValue | null): string | undefined {
+  const sel = Number(typeof selectedSlot === 'string' ? selectedSlot.replace(/[bsl]$/i, '') : selectedSlot);
+  if (!Array.isArray(inventory) || !Number.isInteger(sel)) return undefined;
+  for (const entry of inventory) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const raw = (entry as any).Slot;
+    const slot = Number(typeof raw === 'string' ? raw.replace(/[bsl]$/i, '') : raw);
+    if (slot === sel && typeof (entry as any).id === 'string') return shortId((entry as any).id);
+  }
+  return undefined;
+}
+
 async function dataGet(rcon: RconClient, name: string, path: string): Promise<SnbtValue | null> {
   const reply = await rcon.command(`data get entity ${name} ${path}`);
   if (/No entity was found/i.test(reply)) throw new OfflineError(name);
@@ -65,11 +81,14 @@ export async function snapshotPlayer(rcon: RconClient, name: string): Promise<Pl
     const dimension = await dataGet(rcon, name, 'Dimension');
     const health = await dataGet(rcon, name, 'Health');
     const food = await dataGet(rcon, name, 'foodLevel');
+    const selected = await dataGet(rcon, name, 'SelectedItemSlot');
+    const worn = parseEquipment(equipment);
+    const hand = worn.mainhand ?? mainHandFrom(inventory, selected);
     return {
       name,
       online: true,
       items: countItems(inventory, equipment),
-      equipment: parseEquipment(equipment),
+      equipment: hand ? { ...worn, mainhand: hand } : worn,
       pos: Array.isArray(pos) ? (pos.map(Number) as [number, number, number]) : undefined,
       dimension: typeof dimension === 'string' ? dimension : undefined,
       health: typeof health === 'number' ? health : undefined,

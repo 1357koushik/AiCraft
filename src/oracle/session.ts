@@ -17,6 +17,8 @@ export type VerdictStatus = 'PASS' | 'FAIL' | 'ASSISTED' | 'UNVERIFIED' | 'ERROR
 export interface Verdict {
   status: VerdictStatus;
   reason: string;
+  /** The world seed the run used ("random" when none was set); filled in by the judged-run harness. */
+  seed?: string;
   checks: CheckResult[];
   /** Commands that changed the game during the measured window. */
   assists: string[];

@@ -44,10 +44,12 @@ async function main(): Promise<void> {
   const spec = loadBrainTask(file);
   let seeds: Array<string | undefined> = [spec.seed];
   let repeat = 1;
+  let saveCheckpoint: string | undefined;
   while (args.length) {
     const flag = args.shift();
     if (flag === '--seeds') seeds = (args.shift() ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (flag === '--repeat') repeat = Math.max(1, parseInt(args.shift() ?? '1', 10));
+    else if (flag === '--save-checkpoint') saveCheckpoint = args.shift();
     else throw new Error(`Unknown option ${flag}`);
   }
   const requirements = await loadRequirements();
@@ -61,7 +63,7 @@ async function main(): Promise<void> {
       n++;
       if (total > 1) console.log(`[batch] run ${n}/${total} (seed ${seed ?? 'random'})`);
       try {
-        const out = await runBrainTask({ ...spec, seed }, { requirements });
+        const out = await runBrainTask({ ...spec, seed }, { requirements, saveCheckpoint });
         results.push({ runId: out.runId, seed, verdict: out.verdict, calls: out.brain?.calls });
       } catch (err) {
         console.error(`[batch] run ${n} threw: ${(err as Error).message}`);

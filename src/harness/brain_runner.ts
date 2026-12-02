@@ -67,7 +67,7 @@ export interface BrainRunOutput {
 
 export async function runBrainTask(
   spec: BrainTaskSpec,
-  opts: { registry?: SkillRegistry; llm?: ChatClient; requirements?: RequirementsSource; log?: (l: string) => void } = {}
+  opts: { registry?: SkillRegistry; llm?: ChatClient; requirements?: RequirementsSource; log?: (l: string) => void; saveCheckpoint?: string } = {}
 ): Promise<BrainRunOutput> {
   const registry = opts.registry ?? buildRegistry();
   const llm = opts.llm ?? createChatClient();
@@ -109,7 +109,7 @@ export async function runBrainTask(
         ].join('\n'),
       };
     },
-    { log: opts.log, extraFiles: { 'task.json': spec } }
+    { log: opts.log, extraFiles: { 'task.json': spec }, saveCheckpoint: opts.saveCheckpoint }
   );
   // Decision-level checks (the server cannot see a question being answered or a request being declined).
   const b = brain as BrainResult | null;

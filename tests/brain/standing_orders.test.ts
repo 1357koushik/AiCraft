@@ -232,7 +232,7 @@ describe('repairing a standing order that keeps failing', () => {
   const plan = (n?: number) => ({ steps: [{ skill: 'tick', args: n === undefined ? {} : { n } }], notes: '' });
   const standing = (n?: number) => result('standing', { standing: { plan: plan(n), everyMinutes: 1, untilStopped: false } });
 
-  async function oneFailure(replies: BrainResult[]) {
+  async function oneFailure(replies: BrainResult[], skill: SkillDefinition = failing) {
     const bot = fakeBot();
     const triggers: string[] = [];
     let i = 0;
@@ -240,7 +240,7 @@ describe('repairing a standing order that keeps failing', () => {
       if (o.trigger) triggers.push(o.trigger);
       return replies[Math.min(i++, replies.length - 1)];
     };
-    const c = new Companion({ bot, owners: ['Owner'], registry: buildRegistry([failing]), llm: {} as any, log: () => undefined, brain });
+    const c = new Companion({ bot, owners: ['Owner'], registry: buildRegistry([skill]), llm: {} as any, log: () => undefined, brain });
     c.start();
     bot.emit('chat', 'Owner', 'keep the furnace fuelled');
     await until(() => (c.orders[0]?.failedPlans?.length ?? 0) === 1 && triggers.length > 0 && (c as any).current === null, 4000);
@@ -261,6 +261,15 @@ describe('repairing a standing order that keeps failing', () => {
     const r = await oneFailure([standing(), standing(), standing()]);
     expect(r.calls).toBe(3);
     expect(r.order.failuresInRow).toBe(2);
+  });
+
+  it('adopts the same plan again when the failure only means there was nothing to do', async () => {
+    // A "nothing to ..." failure is not the plan's fault (the regex for it once held a stray backspace and never matched).
+    const idle: SkillDefinition = { ...failing, run: async () => ({ status: 'failed', cause: 'not_found_nearby', message: 'nothing to smelt right now', evidence: [] }) };
+    const r = await oneFailure([standing(), standing()], idle);
+    expect(r.calls).toBe(2);
+    expect(r.order.failuresInRow).toBe(1);
+    expect(r.order.plan.steps[0].args).toEqual({});
   });
 
   it('lists the failed plans and why in the repair request', async () => {
@@ -423,5 +432,50 @@ describe('standing orders share the bot', () => {
     await until(() => runs.stand === 3, 4000);
     expect(runs.tick).toBe(1);
     await c.shutdown();
+  });
+});
+
+describe('the companion keeps its queue and orders on disk', () => {
+  it('a new companion on the same state file carries on with the queue, the orders and the task cut off', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-state-'));
+    const stateFile = path.join(dir, 'companion.json');
+    const { registry } = makeRegistry();
+    const bot = fakeBot();
+    let started = 0;
+    const brain = async (o: BrainOptions): Promise<BrainResult> => {
+      started++;
+      if (o.task === 'keep the furnace fuelled') return result('standing', { standing: { plan: { steps: [{ skill: 'tick', args: {} }], notes: '' }, everyMinutes: 5, untilStopped: false } });
+      // A long task: runs until the companion shuts down.
+      while (!o.signal.aborted) await sleep(10);
+      return result('cancelled');
+    };
+    const a = new Companion({ bot, owners: ['Owner'], registry, llm: {} as any, log: () => undefined, brain, stateFile });
+    a.start();
+    bot.emit('chat', 'Owner', 'keep the furnace fuelled');
+    await until(() => a.orders.length === 1);
+    bot.emit('chat', 'Owner', 'build a tower');
+    bot.emit('chat', 'Owner', 'mine some iron');
+    await until(() => started >= 2);
+    await a.shutdown();
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    expect(saved.orders.map((o: any) => o.text)).toEqual(['keep the furnace fuelled']);
+    expect(saved.queue.map((t: any) => t.text)).toEqual(['build a tower', 'mine some iron']);
+
+    // A fresh process: nothing in memory, everything from the file. The tower, cut off by the shutdown, runs again.
+    const b = new Companion({ bot: fakeBot(), owners: ['Owner'], registry, llm: {} as any, log: () => undefined, brain, stateFile });
+    expect(b.restored).toEqual({ queue: 2, orders: 1 });
+    expect(b.orders[0].text).toBe('keep the furnace fuelled');
+    expect(b.snapshotState().queue.map((t) => `${t.text}:${t.status}`)).toEqual(['build a tower:queued', 'mine some iron:queued']);
+    // New tasks get new ids after the restored ones.
+    expect(b.submit('come here', 'Owner').id).toBeGreaterThan(Math.max(...b.snapshotState().queue.map((t) => t.id)) - 1);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('starts empty from a missing or broken state file', async () => {
+    const { readCompanionState } = await import('../../src/companion/companion.js');
+    expect(readCompanionState('/no/such/file.json')).toBeNull();
   });
 });

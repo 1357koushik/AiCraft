@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import type { Bot } from 'mineflayer';
 import type { Verdict } from '../oracle/session.js';
 import { TaskExpectations, validateExpectations } from '../oracle/expect.js';
 import { SkillRegistry } from '../skills/contract.js';
@@ -146,18 +147,30 @@ export async function runCompanionSpec(
     async ({ bot, signal, log, runDir, onBotChange }) => {
       startedAt = Date.now();
       const decisions = fs.createWriteStream(path.join(runDir, 'decisions.ndjson'));
-      const companion = new Companion({
-        bot,
-        owners: [ownerName],
-        registry,
-        llm,
-        requirements: opts.requirements,
-        callBudget: spec.callBudget,
-        log,
-        record: (e) => decisions.write(`${JSON.stringify({ t: new Date().toISOString(), ...e })}\n`),
-      });
+      // The queue, standing orders and history live in this file, so a restart carries on from disk.
+      const stateFile = path.join(runDir, 'companion_state.json');
+      const make = (b: Bot) =>
+        new Companion({
+          bot: b,
+          owners: [ownerName],
+          registry,
+          llm,
+          requirements: opts.requirements,
+          callBudget: spec.callBudget,
+          log,
+          record: (e) => decisions.write(`${JSON.stringify({ t: new Date().toISOString(), ...e })}\n`),
+          stateFile,
+        });
+      let companion = make(bot);
       companion.start();
-      onBotChange?.((nb) => (nb ? companion.rebind(nb) : companion.detach()));
+      onBotChange?.(async (nb, info) => {
+        if (!info.restart) return nb ? companion.rebind(nb) : companion.detach();
+        // A restart: the old companion saves and goes; a new one is built from the file alone.
+        if (!nb) return companion.shutdown();
+        companion = make(nb);
+        log(`[restart] companion loaded queue ${companion.restored.queue} / ${companion.restored.orders} standing order(s) from disk`);
+        companion.start();
+      });
       const until = Date.now() + spec.runSeconds * 1000;
       while (Date.now() < until && !signal.aborted) await new Promise((r) => setTimeout(r, 500));
       await companion.shutdown();

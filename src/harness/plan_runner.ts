@@ -24,6 +24,8 @@ export interface PlanSpec {
   properties?: Record<string, string>;
   /** Timed things the world does during the run (see JudgedSpec.events). */
   events?: WorldEvent[];
+  /** Restart the bot (as a new process would, memory from disk) after this many steps, then run the rest. */
+  restartAfterStep?: number;
 }
 
 export interface PlanRunOutput {
@@ -45,12 +47,13 @@ export function loadPlanFile(filePath: string): PlanSpec {
     checkpoint: raw.checkpoint,
     properties: raw.properties,
     events: validateEvents(raw.events),
+    restartAfterStep: typeof raw.restartAfterStep === 'number' ? raw.restartAfterStep : undefined,
   };
   validateExpectations(spec.expect);
   return spec;
 }
 
-export async function runPlanSpec(spec: PlanSpec, opts: { registry?: SkillRegistry; botName?: string; log?: (l: string) => void } = {}): Promise<PlanRunOutput> {
+export async function runPlanSpec(spec: PlanSpec, opts: { registry?: SkillRegistry; botName?: string; log?: (l: string) => void; saveCheckpoint?: string } = {}): Promise<PlanRunOutput> {
   const registry = opts.registry ?? buildRegistry();
   const check = validatePlan(spec.plan, registry);
   if (!check.ok) throw new Error(`Plan ${spec.id} is invalid: ${check.errors.join('; ')}`);
@@ -58,8 +61,21 @@ export async function runPlanSpec(spec: PlanSpec, opts: { registry?: SkillRegist
   let planResult: PlanRunResult | null = null;
   const out = await runJudged(
     { kind: 'plan', id: spec.id, seed: spec.seed, timeoutSec: spec.timeoutSec, setup: spec.setup, expect: spec.expect, checkpoint: spec.checkpoint, properties: spec.properties, events: spec.events },
-    async ({ bot, signal, log, runDir }) => {
-      planResult = await runPlan(spec.plan, registry, { bot, signal, log });
+    async ({ bot, signal, log, runDir, restartBot }) => {
+      const n = spec.restartAfterStep;
+      const whole: any = spec.plan;
+      if (n !== undefined && restartBot && n > 0 && n < whole.steps.length) {
+        // Run the first n steps, restart the bot as a new process would, then run the rest with the new bot.
+        const first = await runPlan({ ...whole, steps: whole.steps.slice(0, n) }, registry, { bot, signal, log });
+        if (first.outcome !== 'completed') planResult = first;
+        else {
+          const nb = await restartBot(`after step ${n}`);
+          const rest = await runPlan({ ...whole, steps: whole.steps.slice(n) }, registry, { bot: nb, signal, log });
+          planResult = { ...rest, steps: [...first.steps, ...rest.steps.map((s) => ({ ...s, index: s.index + n }))], ...(rest.stoppedAt !== undefined ? { stoppedAt: rest.stoppedAt + n } : {}) };
+        }
+      } else {
+        planResult = await runPlan(spec.plan, registry, { bot, signal, log });
+      }
       fs.writeFileSync(path.join(runDir, 'steps.json'), JSON.stringify(planResult, null, 2));
       const p: PlanRunResult = planResult;
       return {
@@ -75,7 +91,7 @@ export async function runPlanSpec(spec: PlanSpec, opts: { registry?: SkillRegist
         ].join('\n'),
       };
     },
-    { botName: opts.botName, log: opts.log, extraFiles: { 'plan.json': spec } }
+    { botName: opts.botName, log: opts.log, extraFiles: { 'plan.json': spec }, saveCheckpoint: opts.saveCheckpoint }
   );
   return { ...out, plan: planResult };
 }

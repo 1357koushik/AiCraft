@@ -33,6 +33,7 @@
     "stats": {
       "picked_up:diamond": ">=24"
     },
+    "equipment": { "head": "diamond_helmet", "chest": "diamond_chestplate", "legs": "diamond_leggings", "feet": "diamond_boots" },
     "maxDeaths": 0
   }
 }

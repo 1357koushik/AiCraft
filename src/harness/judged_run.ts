@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { manifestFromRun, refuseToSave, resolveCheckpoint, writeCheckpoint } from './checkpoint.js';
 import path from 'path';
 import mineflayer, { Bot } from 'mineflayer';
 import { pathfinder } from 'mineflayer-pathfinder';
@@ -41,19 +42,24 @@ export interface JudgedSpec {
   reconnect?: boolean;
 }
 
-export interface WorldEvent {
-  at: number;
-  command: string;
-}
+/**
+ * A timed thing during the measured window: a server command, or `restart: true`, which restarts the bot the way a
+ * process restart would (its memory and the companion's queue come back from disk, nothing from the old objects).
+ */
+export type WorldEvent = { at: number; command: string; restart?: undefined } | { at: number; restart: true; command?: undefined };
 
 /** Throws on a malformed events list, so a bad task file fails before the server starts. */
 export function validateEvents(events: unknown): WorldEvent[] {
   if (events === undefined) return [];
   if (!Array.isArray(events)) throw new Error('"events" must be a list of {at, command}');
-  return events.map((e, i) => {
+  return events.map((e, i): WorldEvent => {
     const at = (e as any)?.at;
     const command = (e as any)?.command;
     if (typeof at !== 'number' || !Number.isFinite(at) || at < 0 || at > 86400) throw new Error(`events[${i}].at must be seconds between 0 and 86400`);
+    if ((e as any)?.restart !== undefined) {
+      if ((e as any).restart !== true || Object.keys(e as object).length !== 2) throw new Error(`events[${i}] must be exactly {at, restart: true}`);
+      return { at, restart: true };
+    }
     if (typeof command !== 'string' || !command.trim() || command.startsWith('/')) throw new Error(`events[${i}].command must be a server command without the leading slash`);
     if (Object.keys(e as object).length !== 2) throw new Error(`events[${i}] must have exactly "at" and "command"`);
     return { at, command: command.trim() };
@@ -65,8 +71,20 @@ export interface BodyContext {
   signal: AbortSignal;
   log: (line: string) => void;
   runDir: string;
-  /** With `reconnect`: called with the new bot after each reconnect (and with null when the old one drops). */
-  onBotChange?: (fn: (bot: Bot | null) => void) => void;
+  /**
+   * Called with the new bot after each reconnect or restart (and with null when the old one goes). `restart` is true
+   * for a restart: the body must drop what it holds in memory and rebuild it from disk, as a new process would.
+   */
+  onBotChange?: (fn: (bot: Bot | null, info: { restart: boolean }) => void | Promise<void>) => void;
+  /** Restarts the bot now (see WorldEvent restart) and resolves with the new one. */
+  restartBot?: (reason: string) => Promise<Bot>;
+}
+
+/** Remembered entries in a places memory: named places plus every sighting. */
+export function placesCount(p: PlacesMemory): number {
+  const d = p.data;
+  const sum = (m: Record<string, unknown[]>) => Object.values(m).reduce((n, l) => n + l.length, 0);
+  return Object.keys(d.named).length + sum(d.resources) + sum(d.structures) + Object.keys(d.containers ?? {}).length;
 }
 
 export interface BodyOutput {
@@ -129,7 +147,7 @@ async function connectBot(port: number, username: string): Promise<Bot> {
 export async function runJudged(
   spec: JudgedSpec,
   body: (ctx: BodyContext) => Promise<BodyOutput>,
-  opts: { botName?: string; log?: (l: string) => void; extraFiles?: Record<string, unknown> } = {}
+  opts: { botName?: string; log?: (l: string) => void; extraFiles?: Record<string, unknown>; saveCheckpoint?: string } = {}
 ): Promise<JudgedOutput> {
   const log = opts.log ?? ((l: string) => console.log(l));
   const botName = opts.botName ?? 'dragonai';
@@ -152,7 +170,14 @@ export async function runJudged(
   // The slot decides the instance folder and ports, so it is claimed before the world is made.
   await server.claim(log);
   server.ensureInstance();
-  const world = { name: runId, seed: spec.seed, checkpointDir: spec.checkpoint, properties: spec.properties };
+  // A checkpoint is looked up by name ("end_arrival/{seed}") and must have a valid manifest; its places memory comes too.
+  const checkpoint = spec.checkpoint ? resolveCheckpoint(spec.checkpoint, spec.seed) : null;
+  if (checkpoint) {
+    log(`[${spec.kind}] starting from checkpoint ${checkpoint.dir} (${checkpoint.manifest.kind}${checkpoint.manifest.sourceRunId ? ` from ${checkpoint.manifest.sourceRunId}` : ''})`);
+    const placesFrom = path.join(checkpoint.dir, 'places.json');
+    if (fs.existsSync(placesFrom)) fs.copyFileSync(placesFrom, path.join(runDir, 'places.json'));
+  }
+  const world = { name: runId, seed: spec.seed, checkpointDir: checkpoint?.worldDir, properties: spec.properties };
   server.prepareWorld(world);
   log(`[${spec.kind}] run ${runId}: starting server (seed ${spec.seed ?? 'random'})`);
 
@@ -211,7 +236,8 @@ export async function runJudged(
     await session.begin();
 
     // Places memory: fresh per run (in the run folder), fed from the loaded chunks every few seconds.
-    const places = new PlacesMemory(path.join(runDir, 'places.json'));
+    const placesFile = path.join(runDir, 'places.json');
+    let places = new PlacesMemory(placesFile);
     setActivePlaces(places);
     stopPlaces = startPlacesScan(reflexBot, places, { log: runLog });
 
@@ -219,17 +245,18 @@ export async function runJudged(
     const deadline = setTimeout(() => abort.abort(new Error('time limit')), spec.timeoutSec * 1000);
 
     // Reconnect: a dropped bot is connected again with everything that watches it, and the body is told.
-    const botListeners: Array<(b: Bot | null) => void> = [];
+    const botListeners: Array<(b: Bot | null, info: { restart: boolean }) => void | Promise<void>> = [];
     let reconnects = 0;
+    let restarting = false;
     const onEnd = (old: Bot) =>
       old.once('end', (reason: string) => {
-        // polling is false once the body has finished: the run is ending, not dropping.
-        if (!spec.reconnect || abort.signal.aborted || !polling || bot !== old) return;
+        // polling is false once the body has finished: the run is ending, not dropping. A restart reconnects itself.
+        if (restarting || !spec.reconnect || abort.signal.aborted || !polling || bot !== old) return;
         runLog(`[connection] the bot was disconnected (${reason}); reconnecting`);
         stopReflexes?.();
         stopPlaces?.();
         stopWatchingDeaths(old);
-        for (const fn of botListeners) fn(null);
+        for (const fn of botListeners) void fn(null, { restart: false });
         void (async () => {
           for (let attempt = 1; attempt <= 6 && !abort.signal.aborted; attempt++) {
             await new Promise((r) => setTimeout(r, 5000));
@@ -242,7 +269,7 @@ export async function runJudged(
               stopPlaces = startPlacesScan(nb, places, { log: runLog });
               runLog(`[connection] reconnected (attempt ${attempt})`);
               onEnd(nb);
-              for (const fn of botListeners) fn(nb);
+              for (const fn of botListeners) void fn(nb, { restart: false });
               return;
             } catch (err) {
               runLog(`[connection] reconnect attempt ${attempt} failed: ${(err as Error).message}`);
@@ -251,8 +278,47 @@ export async function runJudged(
         })();
       });
     onEnd(bot);
+
+    // Restart: what a process restart does to the bot. Everything it remembers is saved, the bot quits, and a new one
+    // joins with new objects built from the files (places, and through the body the companion's queue), never the old ones.
+    const restartBot = async (why: string): Promise<Bot> => {
+      restarting = true;
+      try {
+        const old = bot!;
+        runLog(`[restart] ${why}: saving memory and quitting`);
+        stopPlaces?.();
+        places.save();
+        stopReflexes?.();
+        stopWatchingDeaths(old);
+        for (const fn of botListeners) await fn(null, { restart: true });
+        await new Promise<void>((r) => {
+          old.once('end', () => r());
+          old.quit();
+          setTimeout(r, 5000);
+        });
+        places = new PlacesMemory(placesFile);
+        setActivePlaces(places);
+        const nb = await connectBot(server.port, botName);
+        bot = nb;
+        reconnects++;
+        installPacketTrace(nb, path.join(runDir, `packets-${reconnects}.ndjson`));
+        watchBody(nb);
+        stopPlaces = startPlacesScan(nb, places, { log: runLog });
+        onEnd(nb);
+        runLog(`[restart] joined again; loaded ${placesCount(places)} places from disk`);
+        for (const fn of botListeners) await fn(nb, { restart: true });
+        return nb;
+      } finally {
+        restarting = false;
+      }
+    };
+
     const eventTimers = validateEvents(spec.events).map((ev) =>
       setTimeout(() => {
+        if (ev.restart) {
+          restartBot(`event at t=${ev.at}s`).catch((err) => runLog(`[restart] failed: ${(err as Error).message}`));
+          return;
+        }
         session.declareEvent(ev.command);
         running!.rcon
           .command(ev.command)
@@ -274,12 +340,12 @@ export async function runJudged(
 
     const b = bot;
     let out: BodyOutput;
-    const onBotChange = (fn: (nb: Bot | null) => void) => botListeners.push(fn);
+    const onBotChange = (fn: (nb: Bot | null, info: { restart: boolean }) => void | Promise<void>) => botListeners.push(fn);
     // The owner's script runs alongside the body. It is waited for afterwards, so a bot that stops early (for
     // example one that quits following) is still judged over the whole script.
     const ownerRun = owner && spec.owner?.script?.length ? owner.run(spec.owner.script, abort.signal, runLog) : Promise.resolve();
     try {
-      out = await body({ bot: b, signal: abort.signal, log: runLog, runDir, onBotChange });
+      out = await body({ bot: b, signal: abort.signal, log: runLog, runDir, onBotChange, restartBot });
       await ownerRun;
     } finally {
       clearTimeout(deadline);
@@ -310,6 +376,20 @@ export async function runJudged(
     fileLog.end();
   }
 
+  // Every verdict says which world it judged, so a run folder alone tells the seed (plan runs had no record of it).
+  verdict.seed = spec.seed ?? 'random';
+  if (opts.saveCheckpoint) {
+    const why = refuseToSave(verdict) ?? (spec.seed ? null : 'the run has no seed');
+    if (why) log(`[${spec.kind}] not saving checkpoint ${opts.saveCheckpoint}: ${why}`);
+    else {
+      try {
+        const dir = writeCheckpoint({ worldDir: server.worldDir(runId), placesFile: path.join(runDir, 'places.json'), manifest: manifestFromRun(opts.saveCheckpoint, spec.seed!, runId, verdict) });
+        log(`[${spec.kind}] saved checkpoint ${dir}`);
+      } catch (err) {
+        log(`[${spec.kind}] could not save checkpoint ${opts.saveCheckpoint}: ${(err as Error).message}`);
+      }
+    }
+  }
   fs.writeFileSync(path.join(runDir, 'verdict.json'), JSON.stringify(verdict, null, 2));
   fs.writeFileSync(path.join(runDir, 'verdict.md'), formatVerdictMarkdown(`${spec.kind} ${spec.id}`, runId, verdict) + summary + '\n');
   log(`[${spec.kind}] ${verdict.status}: ${verdict.reason}`);

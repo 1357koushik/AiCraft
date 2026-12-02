@@ -23,7 +23,8 @@
     "coverage": "tsx scripts/check_coverage.ts",
     "matrix": "tsx scripts/run_matrix.ts",
     "analyze:guard": "tsx scripts/owner_damage_timeline.ts",
-    "harness:lock": "tsx scripts/harness_lock.ts"
+    "harness:lock": "tsx scripts/harness_lock.ts",
+    "checkpoint": "tsx scripts/make_checkpoint.ts"
   },
   "keywords": [
     "minecraft",

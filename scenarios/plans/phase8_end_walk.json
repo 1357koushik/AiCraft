@@ -1,0 +1,60 @@
+{
+  "id": "phase8_end_walk",
+  "description": "From the end_arrival checkpoint: walk from the obsidian platform to the exit fountain at 0, 0 and back, with 64 cobblestone for bridging and three endermen summoned near the path at 20 s for knock-back pressure (a carved pumpkin keeps them from turning on the bot by eye contact). Proves the void guard and the bridging live.",
+  "seed": "20261109",
+  "checkpoint": "end_arrival/{seed}",
+  "timeoutSec": 420,
+  "setup": [
+    "gamerule doMobSpawning false",
+    "give dragonai cobblestone 64",
+    "give dragonai iron_sword 1",
+    "item replace entity dragonai armor.head with carved_pumpkin"
+  ],
+  "events": [
+    {
+      "at": 20,
+      "command": "summon enderman 60 70 2"
+    },
+    {
+      "at": 20,
+      "command": "summon enderman 50 70 -3"
+    },
+    {
+      "at": 20,
+      "command": "summon enderman 40 70 4"
+    }
+  ],
+  "plan": {
+    "notes": "There and back across the main island: the fountain, then the platform again.",
+    "steps": [
+      {
+        "skill": "go_to",
+        "args": {
+          "x": 0,
+          "y": 64,
+          "z": 0,
+          "range": 6
+        }
+      },
+      {
+        "skill": "go_to",
+        "args": {
+          "x": 100,
+          "y": 49,
+          "z": 0,
+          "range": 3
+        }
+      }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_end",
+    "near": {
+      "x": 100.5,
+      "y": 49,
+      "z": 0.5,
+      "range": 4
+    },
+    "maxDeaths": 0
+  }
+}

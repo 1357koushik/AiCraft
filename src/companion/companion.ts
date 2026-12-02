@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import type { Bot } from 'mineflayer';
 import { runPlan, runSkill, SkillRegistry, StepPlan } from '../skills/contract.js';
 import { runBrain, BrainResult, BrainOptions } from '../brain/loop.js';
@@ -81,6 +83,36 @@ export interface CompanionOptions {
   record?: (entry: Record<string, unknown>) => void;
   /** The decision loop; replaced in tests. */
   brain?: (o: BrainOptions) => Promise<BrainResult>;
+  /**
+   * Where the queue, standing orders and recent history are kept on disk, so a restarted process carries on where
+   * the last one stopped. Without it they live in memory only.
+   */
+  stateFile?: string;
+}
+
+/** What a companion keeps on disk (see CompanionOptions.stateFile). */
+export interface CompanionState {
+  version: 1;
+  savedAt: string;
+  nextId: number;
+  nextOrderId: number;
+  queue: TaskItem[];
+  orders: StandingOrder[];
+  history: TaskItem[];
+}
+
+/** How much finished history is kept on disk. */
+const HISTORY_KEPT = 50;
+
+/** Reads a companion state file; null when it is missing or unreadable (a fresh start). */
+export function readCompanionState(file: string): CompanionState | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (raw?.version !== 1 || !Array.isArray(raw.queue) || !Array.isArray(raw.orders)) return null;
+    return { ...raw, history: Array.isArray(raw.history) ? raw.history : [] };
+  } catch {
+    return null;
+  }
 }
 
 type Control = 'stop' | 'stop_all' | 'pause' | 'resume' | 'status' | 'queue' | 'orders' | 'cancel_orders';
@@ -186,15 +218,66 @@ export class Companion {
   private offline = false;
   private readonly onRespawn = (rec: DeathRecord) => this.reportDeath(rec);
   private worker: Promise<void> | null = null;
+  private saver: NodeJS.Timeout | null = null;
+  private lastSaved = '';
+  /** What came back from the state file at start: tasks queued and standing orders. */
+  readonly restored = { queue: 0, orders: 0 };
 
   constructor(private readonly o: CompanionOptions) {
     this.deaths = watchDeaths(o.bot);
+    const state = o.stateFile ? readCompanionState(o.stateFile) : null;
+    if (state) {
+      for (const t of state.queue) {
+        // A task cut off by the restart runs again from the start.
+        this.queue.push(t.status === 'running' ? { ...t, status: 'queued', requeue: false } : t);
+      }
+      this.orders.push(...state.orders.filter((x) => x.status !== 'cancelled'));
+      this.history.push(...state.history);
+      this.nextId = Math.max(state.nextId, ...this.queue.map((t) => t.id + 1), ...this.history.map((t) => t.id + 1), 1);
+      this.nextOrderId = Math.max(state.nextOrderId, ...this.orders.map((x) => x.id + 1), 1);
+      this.restored.queue = this.queue.filter((t) => t.status === 'queued' || t.status === 'paused').length;
+      this.restored.orders = this.orders.filter((x) => x.status === 'active').length;
+    }
+  }
+
+  /** The queue, standing orders and recent history as kept on disk. */
+  snapshotState(): CompanionState {
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      nextId: this.nextId,
+      nextOrderId: this.nextOrderId,
+      queue: this.queue.filter((t) => t.status === 'queued' || t.status === 'paused' || t.status === 'running'),
+      orders: this.orders.filter((x) => x.status !== 'cancelled'),
+      history: this.history.slice(-HISTORY_KEPT),
+    };
+  }
+
+  /** Writes the state file if anything changed (atomically: a crash mid-write leaves the old file). */
+  saveState(): void {
+    if (!this.o.stateFile) return;
+    const { savedAt: _ignored, ...rest } = this.snapshotState();
+    const body = JSON.stringify(rest);
+    if (body === this.lastSaved) return;
+    try {
+      fs.mkdirSync(path.dirname(this.o.stateFile), { recursive: true });
+      const tmp = `${this.o.stateFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.snapshotState(), null, 2));
+      fs.renameSync(tmp, this.o.stateFile);
+      this.lastSaved = body;
+    } catch (err) {
+      this.o.log(`[companion] could not save state: ${(err as Error).message}`);
+    }
   }
 
   start(): void {
     this.o.bot.on('chat', this.onChat);
     this.deaths.on('respawn', this.onRespawn);
     this.worker = this.loop();
+    if (this.o.stateFile) {
+      this.saver = setInterval(() => this.saveState(), 1000);
+      this.saver.unref?.();
+    }
   }
 
   /**
@@ -230,9 +313,16 @@ export class Companion {
     this.stopped = true;
     this.o.bot.off('chat', this.onChat);
     this.deaths.off('respawn', this.onRespawn);
+    // What was running when told to shut down is still to do: the next process runs it again.
+    const cur = this.current;
+    if (cur?.kind === 'task') cur.item.requeue = true;
     this.current?.abort.abort(new Error('shutting down'));
     this.wake?.();
     await this.worker;
+    if (this.saver) clearInterval(this.saver);
+    this.saver = null;
+    if (cur?.kind === 'task' && cur.item.status !== 'done') cur.item.status = 'queued';
+    this.saveState();
   }
 
   get idle(): boolean {
@@ -608,7 +698,7 @@ export class Companion {
     this.current = { kind: 'standing', order, abort };
     const history = (order.failedPlans ?? []).map((f) => `${JSON.stringify(f.steps)} failed: ${f.failure}`).join(' | ');
     // "Nothing to do this time" is not the plan's fault, so sending the same plan again is right then.
-    const nothingToDo = /nothing to/i.test(failure);
+    const nothingToDo = /nothing to\b/i.test(failure);
     let note = '';
     try {
       for (let ask = 0; ask < 2; ask++) {
