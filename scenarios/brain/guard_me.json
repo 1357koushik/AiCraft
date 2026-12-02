@@ -34,7 +34,7 @@
     "fill 95 121 113 99 123 117 air",
     "fill 100 121 115 100 122 115 air",
     "fill 124 121 113 128 123 117 stone",
-    "fill 125 121 114 127 122 116 air",
+    "fill 125 121 115 127 122 115 air",
     "setblock 124 121 115 iron_door[facing=west,half=lower,hinge=left,open=false,powered=false]",
     "setblock 124 122 115 iron_door[facing=west,half=upper,hinge=left,open=false,powered=false]",
     "fill 101 121 122 121 121 122 repeater[delay=4,facing=west]",
