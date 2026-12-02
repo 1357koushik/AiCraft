@@ -131,6 +131,8 @@ export async function runBrainTask(
       out.verdict.reason = 'Decision checks passed and no world change was expected.';
     }
     fs.writeFileSync(path.join(out.runDir, 'verdict.json'), JSON.stringify(out.verdict, null, 2));
+    // The harness logged its status before these checks; say the final one, so a run log never ends on a stale word.
+    (opts.log ?? ((l: string) => console.log(l)))(`[brain] ${out.verdict.status} after the decision checks: ${out.verdict.reason}`);
   }
   return { ...out, brain };
 }

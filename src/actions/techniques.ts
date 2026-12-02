@@ -133,6 +133,18 @@ export function getScaffoldingItem(bot: Bot): any {
  * Jumps and places blocks directly beneath feet to gain height.
  * Accurately verifies placement and restores pitch/yaw and controls.
  */
+/**
+ * Places a block on top of `ground` without turning to look first. mineflayer's placeBlock turns toward the face over
+ * a tick or two before sending; a jump keeps the feet above the block for only about 5 ticks, so the packet often
+ * reached the server after the bot had dropped back into the cell, and the server refused it. The pillar already
+ * looks straight down before jumping, so the look is not needed.
+ */
+async function placeUnderNow(bot: Bot, ground: any): Promise<void> {
+  const withOptions = (bot as any)._placeBlockWithOptions;
+  if (typeof withOptions === 'function') await withOptions(ground, new Vec3(0, 1, 0), { swingArm: 'right', forceLook: 'ignore' });
+  else await bot.placeBlock(ground, new Vec3(0, 1, 0));
+}
+
 export async function techniquePillarUp(
   bot: Bot,
   height: number = 3,
@@ -226,7 +238,7 @@ export async function techniquePillarUp(
       await new Promise((res) => setTimeout(res, 50));
 
       try {
-        await bot.placeBlock(groundBlock, new Vec3(0, 1, 0));
+        await placeUnderNow(bot, groundBlock);
       } catch {
         // Retry once if elevation is maintained and scaffolding item is active
         try {
@@ -235,7 +247,7 @@ export async function techniquePillarUp(
             const retryItem = getScaffoldingItem(bot);
             if (retryItem) {
               await bot.equip(retryItem, 'hand');
-              await bot.placeBlock(groundBlock, new Vec3(0, 1, 0));
+              await placeUnderNow(bot, groundBlock);
             }
           }
         } catch {}
