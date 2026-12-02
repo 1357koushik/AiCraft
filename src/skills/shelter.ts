@@ -799,10 +799,11 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
 
   // A mob right next to the bot hits it all through the building. Unarmed or hurt, waiting for the reflexes is a
   // beating: pillar out of reach at once. Otherwise let the reflexes deal with nearby mobs first (worst in a hole).
-  // Unarmed (or hurt), even a mob a few blocks off means a beating during the wait: 31 s of punching four mobs in
-  // shelter_adjacent (seed 7) ended with the pillar started too late. Armed and healthy, only a mob right next to it.
+  // Unarmed (or hurt), any mob within 8 means pillaring: nothing will deal with it during a wait, and walls or a hole
+  // get built with it arriving (two deaths in shelter_adjacent once the bot had stepped back from the zombie first).
+  // Armed and healthy, only a mob right next to it.
   const weak = chooseAdjacentResponse({ armed: hasMeleeWeapon(bot), health: bot.health }) === 'pillar';
-  let adjacent = hostilesNear(bot, weak ? WEAK_PILLAR_RANGE : ADJACENT_MOB);
+  let adjacent = hostilesNear(bot, weak ? NEAR_MOBS : ADJACENT_MOB);
   const pillarNow = adjacent.length > 0 && weak;
   if (!pillarNow) {
     const waited = await waitOutNearbyMobs(ctx, evidence);
