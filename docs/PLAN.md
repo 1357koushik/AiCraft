@@ -29,6 +29,29 @@ Read from HEAD 2ceb904. No files edited, no live runs. HARNESS LOCK (src/harness
 - The test server runs one test at a time, so every code change is proven by unit tests first and live runs are batched. The live estimates add up to roughly 45 to 50 hours of server time, most of it in Wave 4 and later.
 - No expectation in an existing test is loosened. A step is done only with passing runs on seeds 20261109, 7 and 42, recorded with run IDs.
 
+## Independent audit 1 (2026-12-03) and the plan from it
+
+A fresh agent with no knowledge of the work so far judged the repository against the final goal, from code, tests and `logs/runs/*/verdict.json` only. Its verdict: **not met.**
+
+- No run has killed the Ender Dragon, and nothing has been attempted from a fresh spawn.
+- Ender pearls and blaze rods cannot be obtained at all: `obtain` stops at items that only hostile mobs drop, and `hunt` targets only passive animals.
+- Every endgame result comes from an arena built with `/give` and `/setblock`.
+- The full-matrix gate has run on one seed only (55 of 61).
+- It also found documentation that quotes the last batch instead of the record, stale dates, verdicts that do not record the commit they ran on, and a done-condition the brain set easier than the task.
+
+The plan from it, in order. A step is done only with server-judged runs on seeds 20261109, 7 and 42.
+
+| Step | What | How it is proven |
+| --- | --- | --- |
+| `audit1-a` Integrity | Every `verdict.json` records the git commit (and whether the tree had uncommitted changes). The brain's done-condition is checked against numbers in the task ("smelt 3" cannot be done at 1). `npm run records` prints lifetime pass rates per scenario and seed from the run folders, and STATUS quotes those, not the last batch. STATUS and README corrected where the audit found overclaims. | Unit tests; the smelt_from_chest false success cannot recur. |
+| `audit1-b` The five matrix failures and the descend freeze | `stations`, `obtain_iron`, `cook_food`, `explore_far_block`, `smelt_from_chest` re-run on HEAD, fixed where they fail. The seed 42 diamond-armor freeze caught by the new stall watcher and fixed. | Each scenario 3 of 3; `obtain_diamond_armor` 3 of 3. |
+| `audit1-c` Mob drops for the End | `hunt` takes hostile targets when the item only drops from them (ender pearls from endermen, blaze rods from blazes), with the bow and melee tactics already proven; `obtain` routes those items to `hunt` instead of stopping. Scenarios in prepared arenas first (`obtain_pearls`, `obtain_blaze_rods`), then without help. | 3 of 3 each. |
+| `audit1-d` Eyes and the stronghold | `obtain ender_eye` end to end (pearls + blaze powder), then `locate_stronghold` live from a seeded world to a seen portal frame. | 3 of 3 each. |
+| `audit1-e` The dragon | The damage probe (does `dragonMeleeTarget` hurt it?) from the `end_arrival` checkpoint, then the full fight with crystals and perches, then the exit portal. | `beat_game_from_end` 3 of 3. |
+| `audit1-f` Stages and the gate | The bot's own checkpoint ladder from a fresh spawn (stone tools, iron, Nether, eyes, End arrival, dragon), then `npm run matrix -- --suite full --seeds 20261109,7,42 --include-long`. | Every stage 3 of 3; the full gate on three seeds. |
+
+After each of these rounds a new fresh audit runs; the work stops only when one says the goal is met.
+
 ## Steps by wave
 
 Live time is the estimated server time for the step's own runs. `Needs` lists steps that must land first.
