@@ -558,7 +558,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // 4. Fight a hostile mob that is close, or whatever just hit us.
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
-    if (fightTarget) {
+    if (fightTarget && !body.holdFight) {
       void act('fight', async () => {
         // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.
         const outcome = await fight(bot, fightTarget, onEvent);

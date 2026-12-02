@@ -14,6 +14,13 @@ class BodyControl extends EventEmitter {
   activeSkill: string | null = null;
   /** What guard is protecting (the owner or a spot), so a flee never leads a mob there. Null when not guarding. */
   guardSpot: { x: number; y: number; z: number } | null = null;
+  /**
+   * Set by a skill that is getting the bot out of a mob's reach (shelter pillaring up): the fight reflex starts no
+   * fight meanwhile, since a bare-handed brawl drags the bot off and spoils every block placement. Fleeing still runs.
+   */
+  holdFight = false;
+  /** Set while a skill deliberately bridges over the void: the void guard does not stop its steps (its rescue placing still runs). */
+  bridging = false;
 
   get reflexActive(): boolean {
     return this.holder !== null;

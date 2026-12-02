@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { body } from '../reflexes/body.js';
-import { HOSTILE, hasMeleeWeapon } from '../reflexes/guard.js';
+import { HOSTILE, dropAhead, hasMeleeWeapon } from '../reflexes/guard.js';
 import { withInventoryLock, settleInventory } from '../actions/reliable_craft.js';
 import { techniquePillarUp } from '../actions/techniques.js';
 import { FailureCause, Precondition, SkillDefinition, SkillOutcome } from './contract.js';
@@ -639,6 +639,48 @@ function hostilesNear(bot: Bot, range: number): any[] {
   return Object.values(bot.entities).filter((e: any) => e?.position && e !== bot.entity && e.isValid !== false && HOSTILE.has(e.name) && e.position.distanceTo(bot.entity.position) <= range);
 }
 
+/** How far the bot runs from a mob before pillaring, and for how long at most. */
+const CLEAR_DISTANCE = 5;
+const CLEAR_MS = 1500;
+
+/**
+ * Sprints straight away from the nearest of `mobs` (turning aside from a drop) until it is CLEAR_DISTANCE away or
+ * CLEAR_MS has passed. A zombie walks at under half a sprint, so this buys the second or two a 3-block pillar takes.
+ * Returns how far the bot moved.
+ */
+async function stepClear(ctx: Ctx, mobs: any[]): Promise<number> {
+  const bot = ctx.bot;
+  const start = bot.entity.position.clone();
+  const until = Date.now() + CLEAR_MS;
+  try {
+    while (Date.now() < until && !ctx.signal.aborted) {
+      const me = bot.entity.position;
+      const near = mobs.filter((m) => m.isValid !== false && m.position).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me))[0];
+      if (!near || near.position.distanceTo(me) >= CLEAR_DISTANCE) break;
+      const away = me.minus(near.position);
+      let dir: Vec3 | null = null;
+      for (const turn of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+        const a = Math.atan2(away.z, away.x) + turn;
+        if (!dropAhead(bot, Math.cos(a), Math.sin(a))) {
+          dir = new Vec3(Math.cos(a), 0, Math.sin(a));
+          break;
+        }
+      }
+      if (!dir) break;
+      await bot.lookAt(me.plus(dir.scaled(4)).offset(0, 1.6, 0), true);
+      bot.setControlState('forward', true);
+      bot.setControlState('sprint', true);
+      bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
+      await sleep(100);
+    }
+  } finally {
+    bot.setControlState('forward', false);
+    bot.setControlState('sprint', false);
+    bot.setControlState('jump', false);
+  }
+  return Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z);
+}
+
 /** Waits (bounded) until no hostile mob is within NEAR_MOBS blocks; the reflexes fight what comes close. True if it waited at all. */
 async function waitOutNearbyMobs(ctx: Ctx, evidence: string[]): Promise<boolean> {
   const started = Date.now();
@@ -707,6 +749,7 @@ export const shelterSkill: SkillDefinition<ShelterArgs> = {
       if (died) return { ...r, status: 'failed', cause: 'too_dangerous', message: `The bot died while sheltering and respawned elsewhere. ${r.message}`, fix: 'start again from the respawn point with more blocks, a weapon, and before the mobs arrive' };
       return r;
     } finally {
+      body.holdFight = false;
       outer.signal.removeEventListener('abort', onAbort);
       outer.bot.off('death', onDeath);
     }
@@ -754,6 +797,12 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
     pillarUp = adjacent.length > 0;
   }
   if (ctx.signal.aborted) return out('interrupted', 'Cancelled while dealing with a mob next to the bot.', 'interrupted');
+  if (pillarUp) {
+    // No bare-handed brawl from here on, and a few blocks of room first: every hit knocks the bot off its jump.
+    body.holdFight = true;
+    const gained = await stepClear(ctx, hostilesNear(bot, WEAK_PILLAR_RANGE));
+    evidence.push(`stepped ${gained.toFixed(1)} blocks clear of the mob before climbing`);
+  }
 
   const home = cellOf(bot);
   const view = viewOf(bot);

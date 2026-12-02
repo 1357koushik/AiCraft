@@ -8,7 +8,8 @@ import { withInventoryLock } from '../actions/reliable_craft.js';
 import { HOSTILE, bestWeaponInHand, creeperFusing, dropAhead, hasMeleeWeapon } from '../reflexes/guard.js';
 import { canJumpCrit, hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, meleeStrike, shootBowAt, threatRank } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
-import { SkillDefinition, SkillOutcome } from './contract.js';
+import { runSkill, SkillDefinition, SkillOutcome } from './contract.js';
+import { takeSkill } from './take.js';
 import { playerEntity } from './come_to.js';
 import { CONTAINER_RE } from './container_io.js';
 import { getPlaces } from '../memory/places.js';
@@ -272,13 +273,69 @@ export function weaponSourceHint(bot: Bot): string | null {
   const ids = Object.values(reg.blocksByName as Record<string, any>).filter((b) => CONTAINER_RE.test(b.name)).map((b) => b.id);
   if (!ids.length) return null;
   const near = (bot.findBlocks({ matching: ids, maxDistance: 24, count: 8 }) as Vec3[]).sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
-  return near ? `there is a container at ${near.x} ${near.y} ${near.z}, ${Math.round(near.distanceTo(me))} blocks away: inspect_container it, then take a weapon and armor` : null;
+  return near ? `there is a container at ${near.x} ${near.y} ${near.z}, ${Math.round(near.distanceTo(me))} blocks away: inspect_container it, then guard again (guard takes the weapon and armor itself from a chest it has seen inside)` : null;
+}
+
+const TIER = ['netherite', 'diamond', 'iron', 'golden', 'chainmail', 'stone', 'wooden', 'leather'];
+const tierOf = (name: string) => {
+  const i = TIER.findIndex((t) => name.startsWith(`${t}_`));
+  return i < 0 ? TIER.length : i;
+};
+const KIT_ARMOR: Array<{ slot: 'head' | 'chest' | 'legs' | 'feet'; index: number; re: RegExp }> = [
+  { slot: 'head', index: 5, re: /_helmet$/ },
+  { slot: 'chest', index: 6, re: /_chestplate$/ },
+  { slot: 'legs', index: 7, re: /_leggings$/ },
+  { slot: 'feet', index: 8, re: /_boots$/ },
+];
+/** How far guard walks to a known chest for its kit. */
+const KIT_RADIUS = 24;
+
+/**
+ * What to take from a container's `items` to be fit to guard: the best weapon when none is held, the best piece for
+ * each empty armor slot, and a shield for an empty off hand. A guard that took only the sword fought the night
+ * unarmored and died (guard_night_kit, seed 20261109), so guard fetches the whole kit itself.
+ */
+export function pickKit(have: { weapon: boolean; head: boolean; chest: boolean; legs: boolean; feet: boolean; offhand: boolean }, items: Record<string, number>): Record<string, number> {
+  const names = Object.keys(items).filter((n) => items[n] > 0);
+  const best = (re: RegExp) => names.filter((n) => re.test(n)).sort((a, b) => tierOf(a) - tierOf(b) || (a.endsWith('_sword') ? -1 : 1))[0];
+  const out: Record<string, number> = {};
+  if (!have.weapon) {
+    const w = best(WEAPON_RE);
+    if (w) out[w] = 1;
+  }
+  for (const s of KIT_ARMOR) {
+    if (have[s.slot]) continue;
+    const a = best(s.re);
+    if (a) out[a] = 1;
+  }
+  if (!have.offhand && names.includes('shield')) out.shield = 1;
+  return out;
+}
+
+/** What the bot wears and holds now, for pickKit. */
+function kitHeld(bot: Bot): Parameters<typeof pickKit>[0] {
+  const slots: any[] = (bot.inventory as any)?.slots ?? [];
+  return { weapon: hasMeleeWeapon(bot), head: Boolean(slots[5]), chest: Boolean(slots[6]), legs: Boolean(slots[7]), feet: Boolean(slots[8]), offhand: Boolean(slots[45]) };
+}
+
+/** A remembered container within KIT_RADIUS with something guard lacks (a weapon first), and what to take from it. */
+export function kitSource(bot: Bot): { x: number; y: number; z: number; block: string; items: Record<string, number> } | null {
+  const me = bot.entity?.position;
+  if (!me) return null;
+  const held = kitHeld(bot);
+  const options = getPlaces()
+    .containersNear(me, KIT_RADIUS)
+    .map((c) => ({ c, take: pickKit(held, c.items) }))
+    .filter((o) => Object.keys(o.take).length > 0);
+  // A container with a weapon comes first when there is no weapon in hand.
+  const pick = (held.weapon ? options : options.filter((o) => Object.keys(o.take).some((n) => WEAPON_RE.test(n))))[0];
+  return pick ? { x: pick.c.x, y: pick.c.y, z: pick.c.z, block: pick.c.block, items: pick.take } : null;
 }
 
 function check(ctx: { bot: Bot }, args: GuardArgs) {
   if (!(ctx.bot as any).pathfinder) return { ok: false as const, cause: 'unknown' as const, message: 'The pathfinder is not available.' };
-  // Guarding bare-handed loses to the first zombie: get a weapon first (a known chest, else make one).
-  if (!hasMeleeWeapon(ctx.bot)) {
+  // Guarding bare-handed loses to the first zombie: a weapon in hand, or one in a chest guard knows of and fetches.
+  if (!hasMeleeWeapon(ctx.bot) && !kitSource(ctx.bot)) {
     const hint = weaponSourceHint(ctx.bot);
     return {
       ok: false as const,
@@ -394,6 +451,15 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
     };
 
     try {
+      // The kit first: a weapon and any armor or shield it lacks, from a chest it knows of nearby.
+      const kit = kitSource(ctx.bot);
+      if (kit) {
+        const what = Object.keys(kit.items).join(', ');
+        ctx.log(`[guard] fetching ${what} from the ${kit.block} at ${kit.x} ${kit.y} ${kit.z}`);
+        const r = await runSkill(takeSkill, ctx, { x: kit.x, y: kit.y, z: kit.z, items: kit.items });
+        evidence.push(`took ${what} from the ${kit.block} at ${kit.x} ${kit.y} ${kit.z}: ${r.status}${r.status === 'done' ? '' : ` (${r.message})`}`);
+        if (!hasMeleeWeapon(ctx.bot)) return finish({ status: 'failed', cause: 'missing_tool', message: `Could not fetch a weapon from the ${kit.block} at ${kit.x} ${kit.y} ${kit.z}: ${r.message}`, fix: 'obtain stone_sword' });
+      }
       await wearBestArmor(ctx.bot, evidence);
       for (;;) {
         if (ctx.signal.aborted) {

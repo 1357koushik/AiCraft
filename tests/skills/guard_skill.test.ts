@@ -94,12 +94,41 @@ describe('guard names where to get a weapon', () => {
       registry: { blocksByName: { chest: { id: 7, name: 'chest' }, stone: { id: 1, name: 'stone' } } },
       findBlocks: () => [new Vec3(92, 121, 110)],
     };
-    expect(weaponSourceHint(bot)).toBe('there is a container at 92 121 110, 5 blocks away: inspect_container it, then take a weapon and armor');
+    expect(weaponSourceHint(bot)).toBe('there is a container at 92 121 110, 5 blocks away: inspect_container it, then guard again (guard takes the weapon and armor itself from a chest it has seen inside)');
     const places = new PlacesMemory();
     places.noteContainer({ x: 80, y: 64, z: 80 }, 'barrel', { bread: 4, iron_sword: 1 });
     setActivePlaces(places);
     bot.entity.position = new Vec3(82, 64, 82);
     expect(weaponSourceHint(bot)).toBe('the barrel at 80 64 80 held iron_sword (take {x, y, z, items})');
+    setActivePlaces(null);
+  });
+});
+
+describe('guard fetches its own kit', () => {
+  const none = { weapon: false, head: false, chest: false, legs: false, feet: false, offhand: false };
+  it('takes the best weapon, a piece for each empty armor slot and a shield', async () => {
+    const { pickKit } = await import('../../src/skills/guard.js');
+    const chest = { iron_sword: 1, stone_axe: 1, iron_helmet: 1, leather_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1, shield: 1, bread: 5 };
+    expect(pickKit(none, chest)).toEqual({ iron_sword: 1, iron_helmet: 1, iron_chestplate: 1, iron_leggings: 1, iron_boots: 1, shield: 1 });
+    // What is already worn or held is left in the chest.
+    expect(pickKit({ ...none, weapon: true, head: true, offhand: true }, chest)).toEqual({ iron_chestplate: 1, iron_leggings: 1, iron_boots: 1 });
+    expect(pickKit({ ...none, weapon: true }, { bread: 3 })).toEqual({});
+  });
+
+  it('starts without a weapon when a known chest holds one, and finds it', async () => {
+    const { guardSkill, kitSource } = await import('../../src/skills/guard.js');
+    const { PlacesMemory, setActivePlaces } = await import('../../src/memory/places.js');
+    const places = new PlacesMemory();
+    places.noteContainer({ x: 92, y: 121, z: 110 }, 'chest', { iron_sword: 1, iron_boots: 1 });
+    setActivePlaces(places);
+    const bot: any = {
+      pathfinder: {},
+      inventory: { items: () => [], slots: [] },
+      players: { OwnerPlayer: { entity: { position: new Vec3(97.5, 121, 115.5) } } },
+      entity: { position: new Vec3(96.5, 121, 112.5) },
+    };
+    expect(kitSource(bot)).toEqual({ x: 92, y: 121, z: 110, block: 'chest', items: { iron_sword: 1, iron_boots: 1 } });
+    expect(guardSkill.check({ bot, signal: new AbortController().signal, log: () => undefined } as any, guardSkill.args.parse({ player: 'OwnerPlayer' }))).toEqual({ ok: true });
     setActivePlaces(null);
   });
 });
