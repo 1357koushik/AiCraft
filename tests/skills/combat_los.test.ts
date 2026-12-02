@@ -205,3 +205,15 @@ describe('creepers while guarding', () => {
     expect(fleeHeadings(me, away, null)[0].dx).toBeCloseTo(-1);
   });
 });
+
+describe('eating under pressure', () => {
+  it('eats at low health when the nearest mob is at least 5 blocks off, instead of fleeing hungry forever', async () => {
+    const { shouldEatUnderPressure } = await import('../../src/reflexes/guard.js');
+    // The guard_night_kit death: health 6, food 13, a zombie trailing a few blocks behind.
+    expect(shouldEatUnderPressure(6, 13, 6)).toBe(true);
+    expect(shouldEatUnderPressure(6, 13, 3)).toBe(false); // too close: 1.6 s of eating is a free hit
+    expect(shouldEatUnderPressure(14, 13, 6)).toBe(false); // not low enough to stop and eat with a mob about
+    expect(shouldEatUnderPressure(6, 20, 6)).toBe(false); // cannot eat at full food
+    expect(shouldEatUnderPressure(6, 13, null)).toBe(true);
+  });
+});

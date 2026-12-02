@@ -99,6 +99,20 @@ export function shouldEat(health: number, food: number, threatNear: boolean): bo
   return food <= 14 || (health < 20 && food < REGEN_FOOD);
 }
 
+/** Low health for eating under pressure, and the gap a mob must keep for the 1.6 s it takes (a zombie covers ~3.7). */
+const EMERGENCY_EAT_HEALTH = 10;
+const EMERGENCY_EAT_GAP = 5;
+
+/**
+ * Eat now even with a mob about: low on health, not full, and the nearest threat at least 5 blocks off. A bot at 6
+ * health and food 13 fled a zombie for 45 s without ever eating (the zombie never fell 8 blocks behind), never
+ * healed, and died (guard_night_kit, seed 20261109). Eating at the first gap is what turns that around.
+ */
+export function shouldEatUnderPressure(health: number, food: number, nearestThreat: number | null): boolean {
+  if (food >= 20 || health > EMERGENCY_EAT_HEALTH) return false;
+  return nearestThreat === null || nearestThreat >= EMERGENCY_EAT_GAP;
+}
+
 /** True when `a` sorts before `b`, comparing element by element. */
 function lexLess(a: number[], b: number[]): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
@@ -548,6 +562,20 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (threat && threat.name !== 'creeper' && FLEE_FROM.has(threat.name!) && threat.position.distanceTo(pos) < 7) {
       void act('flee', async () => moveAwayFrom(bot, threat.position, 4000, () => threat.isValid === false || threat.position.distanceTo(bot.entity.position) > 12));
       return;
+    }
+    // Low on health with the nearest mob still a few blocks off: eat first, then deal with it (fleeing never heals).
+    const nearestD = threat ? threat.position.distanceTo(pos) : recentAttacker ? recentAttacker.position.distanceTo(pos) : null;
+    if (shouldEatUnderPressure(bot.health, bot.food, nearestD)) {
+      const food = bestFood(bot);
+      if (food) {
+        void act('eat', async () => {
+          await withInventoryLock(async () => {
+            await bot.equip(food, 'hand');
+            await bot.consume();
+          });
+        });
+        return;
+      }
     }
     if (bot.health <= 6 && (threat || recentAttacker)) {
       const from = (threat ?? recentAttacker)!;
