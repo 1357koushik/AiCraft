@@ -129,6 +129,20 @@ Next, for Wave 3 and the End work:
 - guard_me: find why only some zombies leave the pen (possibly whether they can see the owner through the door) before calling the release deterministic.
 - End traversal: get down a cliff onto a lower platform, with a staircase or a counted, survivable drop.
 
+### Wave 2 follow-up (2026-12-03): the four short scenarios fixed, and the baselines
+
+Commits 0ee01a6 to 841766d. `npm test` passes 918 tests in 78 files. Every result below was read from the run's `verdict.json`.
+
+| Scenario | Result | What fixed it |
+| --- | --- | --- |
+| `fight-7` guard_me | **6 of 6** (3 seeds, twice: brain_20261202_203113, 203443, 203732, 204050, 204315, 204553) | A diagnostic copy that logged zombie positions showed the failing runs' zombies motionless at the door: an open door's panel takes 3/16 of the doorway, and a zombie pressed against the corridor wall jams on it. The pen now opens with a declared event at 10 s that clears the doorway. |
+| `fight-8` guard_night_kit | **3 of 3, twice** (brain_20261202_201052, 201428, 201903; 210157, 210356, 210828) | guard takes the weapon, armor and shield itself from a chest it has seen inside; the bot eats at low health once the nearest mob is 5 blocks off instead of fleeing hungry; the weapon goes back in hand after eating. |
+| `fight-9` shelter_adjacent | **6 of 6, with 0 hp lost** (plan_20261202_211426, 211427, 211629 at a 10 hp limit; 212356, 212356-2, 212602 at the plan's 4 hp limit) | The pillar placed its block a tick or two late (mineflayer turns to look first) and the server refused it; it now places without the turn. The bot sprints clear and settles on its cell before climbing, does not brawl bare-handed, pillars whenever unarmed with a mob within 8, and breaks out by hand in the morning. |
+| `end-V` phase8_end_walk | **3 of 3** (plan_20261202_204828, 204828-2, 205051) | Seed 42's real terrain, read from the region file: a gentle slope down to the arrival platform's level and a 3-block gap. go_to now bridges level, drops onto a landing at the target's height, and walks the line to a gap the pathfinder will not plan across. The last stall was the bot caught on a block corner (its hitbox a hair inside a block); any walk now hops off a corner after 1.5 s frozen. Walking regressions after that change all passed: go_to_point, kill_zombie_far, obtain_logs, stone_pickaxe. |
+| `hard-2` resume, live | **PASS**: the quick suite killed after 5 cells, its slot freed, and `--resume` ran only the 9 missing cells (logs/runs/matrix_resume_check_quick). 13 of 14 passed; cannot_command_block declined with an answer instead of give_up, and after a prompt fix it passed 3 of 3 (brain_20261202_203446, 203623, 203746). | |
+| `obtain-1` | seed 7 **PASS** with the new equipment check (plan_20261202_194511_obtain_diamond_armor); seed 42 was still running when this was written. | |
+| `hard-3` | **55 of 61** on seed 20261109 at commit 43e36d7 (logs/runs/matrix_20261202_194448_full, 107 server-minutes). See STATUS.md for the failures and their owners. | |
+
 ### Wave 3: obtain chains and live proof of unit-only skills
 
 | Step | What | How it is proven | Live time | Needs |
