@@ -287,3 +287,94 @@ describe('summarizeMatrix and formatMatrixMarkdown', () => {
     expect(md).toContain('_No runs recorded._');
   });
 });
+
+describe('matrix cost, filters, resume and per-seed columns (hard-2)', () => {
+  const entry = (specId: string, seed: string, status: VerdictStatus, extra: Partial<MatrixEntry> = {}): MatrixEntry => ({
+    specId,
+    kind: 'brain',
+    family: 'fight',
+    seed,
+    repeatIndex: 1,
+    runId: `${specId}_${seed}`,
+    verdict: makeVerdict(status),
+    ...extra,
+  });
+
+  it('cost per cell from tokens and price table', async () => {
+    const { costUsd, priceFor, MODEL_PRICES } = await import('../../src/config/index.js');
+    expect(priceFor('some-model', null)).toBeNull();
+    expect(costUsd(null, 1000, 1000)).toBeNull();
+    const price = priceFor('some-model', { input: 0.5, output: 2 })!;
+    expect(costUsd(price, 2_000_000, 500_000)).toBeCloseTo(2);
+    MODEL_PRICES['table-model'] = { input: 1, output: 4 };
+    expect(costUsd(priceFor('table-model'), 1_000_000, 1_000_000)).toBeCloseTo(5);
+    delete MODEL_PRICES['table-model'];
+    const s = summarizeMatrix([
+      entry('a', '7', 'PASS', { wallSec: 120, costUsd: 0.25 }),
+      entry('b', '7', 'PASS', { wallSec: 60, costUsd: null }),
+    ]);
+    expect(s.overall).toMatchObject({ totalWallSec: 180, serverMinutes: 3, costUsd: 0.25 });
+    expect(summarizeMatrix([entry('b', '7', 'PASS', { wallSec: 60 })]).overall.costUsd).toBeNull();
+    const md = formatMatrixMarkdown([entry('a', '7', 'PASS', { wallSec: 120, costUsd: 0.25 })]);
+    expect(md).toMatch(/## Cost/);
+    expect(md).toMatch(/\| 120s \| 2 \| 0 \| 0 \| \$0\.2500 \|/);
+  });
+
+  it('only/skip filter', async () => {
+    const { filterSpecs, globMatch } = await import('../../src/harness/matrix.js');
+    const ref = (id: string) => ({ kind: 'brain' as const, id, family: 'fight', path: id, relPath: `scenarios/brain/${id}.json`, timeoutSec: 60 });
+    const specs = ['guard_night', 'guard_me', 'kill_zombie'].map(ref);
+    expect(filterSpecs(specs, ['guard_*'], ['guard_me']).map((s) => s.id)).toEqual(['guard_night']);
+    expect(filterSpecs(specs, [], ['kill_*']).map((s) => s.id)).toEqual(['guard_night', 'guard_me']);
+    expect(filterSpecs(specs, ['scenarios/brain/kill_*'], []).map((s) => s.id)).toEqual(['kill_zombie']);
+    expect(globMatch('guard_?e', 'guard_me')).toBe(true);
+    expect(globMatch('guard', 'guard_me')).toBe(false);
+  });
+
+  it('resume skips completed cells', async () => {
+    const { cellKey, loadCompletedEntries } = await import('../../src/harness/matrix.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix-resume-'));
+    tempDirs.push(dir);
+    const finished = [entry('guard_night', '7', 'PASS'), entry('guard_night', '42', 'FAIL'), entry('guard_me', '7', 'ERROR')];
+    fs.writeFileSync(path.join(dir, 'entries.json'), JSON.stringify(finished));
+    const kept = loadCompletedEntries(dir);
+    // A harness ERROR is run again; PASS and FAIL are kept.
+    expect(kept.map(cellKey)).toEqual(['brain:guard_night|7|1', 'brain:guard_night|42|1']);
+    const done = new Set(kept.map(cellKey));
+    const todo = ['7', '42', '20261109'].filter((seed) => !done.has(cellKey({ kind: 'brain', specId: 'guard_night', seed, repeatIndex: 1 })));
+    expect(todo).toEqual(['20261109']);
+    expect(loadCompletedEntries(path.join(dir, 'nope'))).toEqual([]);
+  });
+
+  it('per-seed column renders x/3', async () => {
+    const { perSeedCells } = await import('../../src/harness/matrix.js');
+    const runs = [
+      entry('guard_night', '7', 'PASS', { repeatIndex: 1 }),
+      entry('guard_night', '7', 'FAIL', { repeatIndex: 2 }),
+      entry('guard_night', '7', 'PASS', { repeatIndex: 3 }),
+      entry('guard_night', '42', 'PASS'),
+    ];
+    expect(perSeedCells(runs, ['7', '42', '20261109'])).toEqual(['2/3', '1/1', '-']);
+    const md = formatMatrixMarkdown(runs);
+    expect(md).toMatch(/## By Seed/);
+    expect(md).toMatch(/\| brain:guard_night \| 2\/3 \| 1\/1 \|/);
+  });
+
+  it('harnessFault labels Harness', () => {
+    const v = { ...makeVerdict('FAIL', { discrepancies: ['owner damage taken'] }), harnessFault: 'locate failed' } as any;
+    expect(classifyRunFailure(v, { stepFailures: ['guard: no_progress'] })).toBe('Harness');
+    expect(classifyRunFailure(makeVerdict('FAIL', { discrepancies: ['owner damage taken'] }), { stepFailures: ['guard: no_progress'] })).toBe('Body');
+    // The LLM provider being down is not the brain's mistake.
+    const outage = makeVerdict('FAIL', { reason: 'brain llm_error: The LLM could not be reached: openai 503: high demand' });
+    expect(classifyRunFailure(outage, { decisionNotes: ['llm_error: openai 503'] })).toBe('Harness');
+  });
+
+  it('resolves the fight suite and keeps the endgame suite for the long lane', () => {
+    const fight = resolveMatrixSuite('fight');
+    expect(fight.specs.map((s) => s.id)).toEqual(['guard_night', 'guard_me', 'guard_creeper', 'kill_zombie', 'kill_zombie_far', 'reflex_fight']);
+    const endgame = resolveMatrixSuite('endgame');
+    expect(endgame.specs).toEqual([]);
+    expect(endgame.skippedLong).toContain('scenarios/plans/phase8_end_walk.json');
+    expect(resolveMatrixSuite('endgame', { includeLong: true }).specs.map((s) => s.id)).toContain('phase8_end_walk');
+  });
+});

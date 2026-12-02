@@ -6,9 +6,9 @@ export type FailureLabel = 'Body' | 'Brief' | 'Brain' | 'Harness';
 
 export type MatrixSpecKind = 'plan' | 'brain';
 
-export type MatrixSuiteName = 'quick' | 'phase6-8' | 'full' | 'plans' | 'brain';
+export type MatrixSuiteName = 'quick' | 'phase6-8' | 'full' | 'plans' | 'brain' | 'fight' | 'endgame';
 
-export const MATRIX_SUITES: readonly MatrixSuiteName[] = ['quick', 'phase6-8', 'full', 'plans', 'brain'];
+export const MATRIX_SUITES: readonly MatrixSuiteName[] = ['quick', 'phase6-8', 'full', 'plans', 'brain', 'fight', 'endgame'];
 
 export const DEFAULT_MATRIX_SEEDS = ['20261109', '7', '42'];
 
@@ -39,6 +39,10 @@ export interface MatrixEntry {
   brain?: MatrixBrainSummary;
   failureLabel?: FailureLabel | null;
   falseSuccess?: boolean;
+  /** Wall-clock seconds from starting the run to its verdict, server start included. */
+  wallSec?: number;
+  /** Cost of the run's LLM tokens in US dollars; null when the model's price is unknown. */
+  costUsd?: number | null;
 }
 
 export interface FailureBreakdown {
@@ -70,6 +74,12 @@ export interface MatrixGroupSummary {
   totalTokens: number;
   falseSuccessCount: number;
   failures: FailureBreakdown;
+  /** Wall-clock seconds summed over the runs. */
+  totalWallSec: number;
+  /** Test-server minutes used: one server per run, so wall time in minutes. */
+  serverMinutes: number;
+  /** Summed token cost; null when no run had a known price. */
+  costUsd: number | null;
 }
 
 export interface MatrixEntrySummary {
@@ -83,6 +93,10 @@ export interface MatrixEntrySummary {
   deaths: number;
   calls: number | null;
   tokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  wallSec: number | null;
+  costUsd: number | null;
   falseSuccess: boolean;
   failureLabel: FailureLabel | null;
 }
@@ -101,6 +115,8 @@ export interface MatrixSpecRef {
   path: string;
   relPath: string;
   timeoutSec: number;
+  /** The checkpoint the scenario starts from, if any ("end_arrival/{seed}"). */
+  checkpoint?: string;
 }
 
 export interface ResolvedMatrixSuite {
@@ -113,7 +129,7 @@ export interface ResolvedMatrixSuite {
 const RANDOM_SEED = 'random';
 
 const HARNESS_ERROR_RE =
-  /\b(harness|lock|rcon|datapack|bot_oracle|econnrefused|econnreset|etimedout|timed out waiting|did not spawn|kicked|server (?:crashed|failed|timeout|stopped)|final rcon read failed)\b/i;
+  /\b(harness|lock|rcon|datapack|bot_oracle|econnrefused|econnreset|etimedout|timed out waiting|did not spawn|kicked|server (?:crashed|failed|timeout|stopped)|final rcon read failed|could not be reached|high demand|overloaded)\b/i;
 
 const BRIEF_HINT_RE =
   /\b(brief|misleading|ambiguous|unclear (?:brief|prompt|task)|missing (?:entity|place|coord|coordinates|location|target|hint|info|information|context|expectation)|no (?:entity|place|location|server-checkable) (?:hint|expectations))\b/i;
@@ -139,6 +155,8 @@ export function detectFalseSuccess(verdict: Verdict, brainOutcome?: string): boo
  */
 export function classifyRunFailure(verdict: Verdict, brainSummary?: BrainFailureContext): FailureLabel | null {
   if (verdict.status === 'PASS') return null;
+  // The judge itself said the harness failed (a check it could not make), whatever else went wrong.
+  if ((verdict as any).harnessFault) return 'Harness';
 
   const notesText = (brainSummary?.decisionNotes ?? []).join('\n');
   const stepFailures = brainSummary?.stepFailures ?? [];
@@ -234,6 +252,9 @@ function summarizeGroup(group: string, entries: MatrixEntry[]): MatrixGroupSumma
     totalTokens: 0,
     falseSuccessCount: 0,
     failures,
+    totalWallSec: 0,
+    serverMinutes: 0,
+    costUsd: null,
   };
 
   const durations: number[] = [];
@@ -256,6 +277,8 @@ function summarizeGroup(group: string, entries: MatrixEntry[]): MatrixGroupSumma
     if (resolveFalseSuccess(entry)) {
       summary.falseSuccessCount += 1;
     }
+    summary.totalWallSec += entry.wallSec ?? 0;
+    if (typeof entry.costUsd === 'number') summary.costUsd = (summary.costUsd ?? 0) + entry.costUsd;
 
     const label = resolveFailureLabel(entry);
     if (label) {
@@ -268,6 +291,7 @@ function summarizeGroup(group: string, entries: MatrixEntry[]): MatrixGroupSumma
   summary.medianPassDurationSec = median(passDurations);
   summary.medianLlmCalls = median(llmCalls);
   summary.totalTokens = summary.totalInputTokens + summary.totalOutputTokens;
+  summary.serverMinutes = Number((summary.totalWallSec / 60).toFixed(1));
   return summary;
 }
 
@@ -307,6 +331,10 @@ export function summarizeMatrix(entries: MatrixEntry[]): MatrixSummary {
         deaths: entry.verdict.deaths,
         calls: entry.brain?.calls ?? null,
         tokens: input + output,
+        inputTokens: input,
+        outputTokens: output,
+        wallSec: entry.wallSec ?? null,
+        costUsd: entry.costUsd ?? null,
         falseSuccess: resolveFalseSuccess(entry),
         failureLabel: resolveFailureLabel(entry),
       };
@@ -325,6 +353,18 @@ function formatDuration(sec: number | null): string {
 function formatCalls(calls: number | null): string {
   if (calls === null) return '-';
   return Number.isInteger(calls) ? String(calls) : calls.toFixed(1);
+}
+
+function formatCost(usd: number | null): string {
+  return usd === null ? 'unknown' : `$${usd.toFixed(usd < 1 ? 4 : 2)}`;
+}
+
+/** "x/n" per seed for one spec's runs: how many of the runs on that seed passed. */
+export function perSeedCells(entries: MatrixEntry[], seeds: string[]): string[] {
+  return seeds.map((seed) => {
+    const mine = entries.filter((e) => (e.seed ?? RANDOM_SEED) === seed);
+    return mine.length ? `${mine.filter((e) => e.verdict.status === 'PASS').length}/${mine.length}` : '-';
+  });
 }
 
 function formatRow(label: string, s: MatrixGroupSummary): string {
@@ -361,7 +401,30 @@ export function formatMatrixMarkdown(entries: MatrixEntry[], title = 'Regression
       formatRow('**Total**', summary.overall),
       '',
     );
+    const seeds = [...new Set(entries.map((e) => e.seed ?? RANDOM_SEED))];
+    const bySpec = new Map<string, MatrixEntry[]>();
+    for (const e of entries) {
+      const k = `${e.kind}:${e.specId}`;
+      bySpec.set(k, [...(bySpec.get(k) ?? []), e]);
+    }
+    lines.push(
+      '## By Seed',
+      '',
+      `| Spec | ${seeds.map((s) => `seed ${s}`).join(' | ')} |`,
+      `| --- | ${seeds.map(() => '---').join(' | ')} |`,
+      ...[...bySpec.entries()].map(([k, es]) => `| ${k} | ${perSeedCells(es, seeds).join(' | ')} |`),
+      '',
+    );
   }
+  const o = summary.overall;
+  lines.push(
+    '## Cost',
+    '',
+    '| Wall time | Server minutes | Input tokens | Output tokens | Cost (USD) |',
+    '| --- | --- | --- | --- | --- |',
+    `| ${formatDuration(o.totalWallSec)} | ${o.serverMinutes} | ${o.totalInputTokens} | ${o.totalOutputTokens} | ${formatCost(o.costUsd)} |`,
+    '',
+  );
 
   lines.push('## Runs', '');
   if (summary.entries.length === 0) {
@@ -370,6 +433,8 @@ export function formatMatrixMarkdown(entries: MatrixEntry[], title = 'Regression
     for (const r of summary.entries) {
       const extras = [
         `${r.durationSec}s`,
+        r.wallSec !== null ? `wall ${Math.round(r.wallSec)}s` : null,
+        r.costUsd !== null ? formatCost(r.costUsd) : null,
         `deaths=${r.deaths}`,
         r.calls !== null ? `calls=${r.calls}` : null,
         r.tokens > 0 ? `tokens=${r.tokens}` : null,
@@ -450,6 +515,22 @@ const QUICK_REL_PATHS = [
   'scenarios/brain/cannot_command_block.json',
 ];
 
+/** The fight family: one command proves the guard and kill scenarios together (step fight-6). */
+const FIGHT_REL_PATHS = [
+  'scenarios/brain/guard_night.json',
+  'scenarios/brain/guard_me.json',
+  'scenarios/brain/guard_creeper.json',
+  'scenarios/brain/kill_zombie.json',
+  'scenarios/brain/kill_zombie_far.json',
+  'scenarios/plans/reflex_fight.json',
+];
+
+/**
+ * The endgame chain (stronghold, End, dragon). Every entry is long, so the suite runs only with --include-long: the
+ * nightly lane. Endgame steps append their scenarios here.
+ */
+export const ENDGAME_REL_PATHS: string[] = ['scenarios/plans/checkpoint_smoke.json', 'scenarios/plans/phase8_end_walk.json'];
+
 const PHASE6_8_CORE_REL_PATHS = [
   'scenarios/plans/fuel_furnace.json',
   'scenarios/plans/phase6_golems.json',
@@ -473,7 +554,7 @@ function readSpecRef(rootDir: string, relPath: string, kind: MatrixSpecKind): Ma
   const normalizedRel = relPath.replace(/\\/g, '/');
   const fullPath = path.join(rootDir, normalizedRel);
   if (!fs.existsSync(fullPath)) return null;
-  const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as { id?: string; timeoutSec?: number };
+  const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as { id?: string; timeoutSec?: number; checkpoint?: string };
   const id = raw.id ?? path.basename(normalizedRel, '.json');
   const timeoutSec = typeof raw.timeoutSec === 'number' ? raw.timeoutSec : 600;
   return {
@@ -483,6 +564,7 @@ function readSpecRef(rootDir: string, relPath: string, kind: MatrixSpecKind): Ma
     path: fullPath,
     relPath: normalizedRel,
     timeoutSec,
+    ...(raw.checkpoint ? { checkpoint: raw.checkpoint } : {}),
   };
 }
 
@@ -566,9 +648,22 @@ export function resolveMatrixSuite(
     specs.push(...listJsonSpecs(rootDir, 'plan'));
   } else if (suite === 'brain') {
     specs.push(...listJsonSpecs(rootDir, 'brain'));
+  } else if (suite === 'fight') {
+    for (const rel of FIGHT_REL_PATHS) {
+      const remapped = rel.startsWith('scenarios/plans/')
+        ? `${plansDir}/${rel.slice('scenarios/plans/'.length)}`
+        : `${brainDir}/${rel.slice('scenarios/brain/'.length)}`;
+      pushRel(remapped, true);
+    }
+  } else if (suite === 'endgame') {
+    for (const rel of ENDGAME_REL_PATHS) {
+      if (includeLong) pushRel(rel, true);
+      else skippedLong.push(rel);
+    }
   } else if (suite === 'full') {
     for (const ref of [...listJsonSpecs(rootDir, 'plan'), ...listJsonSpecs(rootDir, 'brain')]) {
-      if (!includeLong && ref.timeoutSec > ultraLongThresholdSec) {
+      // Long specs, and those that start from a checkpoint (made by an earlier stage), run in the nightly lane only.
+      if (!includeLong && (ref.timeoutSec > ultraLongThresholdSec || ref.checkpoint)) {
         skippedLong.push(ref.relPath);
         continue;
       }
@@ -577,4 +672,38 @@ export function resolveMatrixSuite(
   }
 
   return { suite, specs, skippedMissing, skippedLong };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Filters and resume
+// ---------------------------------------------------------------------------------------------
+
+/** A shell-style glob (* and ?) as a whole-string, case-insensitive match. */
+export function globMatch(glob: string, text: string): boolean {
+  const re = new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
+  return re.test(text);
+}
+
+/** Keeps the specs whose id or path matches one of `only` (all when empty) and none of `skip`. */
+export function filterSpecs(specs: MatrixSpecRef[], only: string[], skip: string[]): MatrixSpecRef[] {
+  const hit = (s: MatrixSpecRef, globs: string[]) => globs.some((g) => globMatch(g, s.id) || globMatch(g, s.relPath));
+  return specs.filter((s) => (only.length === 0 || hit(s, only)) && !hit(s, skip));
+}
+
+/** The key of one matrix cell: spec, seed and repeat. */
+export function cellKey(e: { kind: MatrixSpecKind; specId: string; seed?: string; repeatIndex?: number }): string {
+  return `${e.kind}:${e.specId}|${e.seed ?? RANDOM_SEED}|${e.repeatIndex ?? 1}`;
+}
+
+/**
+ * The cells of an earlier matrix run that finished (any verdict but a harness ERROR, which is worth running again),
+ * read from its entries.json. Missing or unreadable file: none.
+ */
+export function loadCompletedEntries(dir: string): MatrixEntry[] {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'entries.json'), 'utf8'));
+    return Array.isArray(raw) ? (raw as MatrixEntry[]).filter((e) => e?.verdict && e.verdict.status !== 'ERROR') : [];
+  } catch {
+    return [];
+  }
 }

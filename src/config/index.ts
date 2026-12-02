@@ -30,6 +30,8 @@ export const ConfigSchema = z.object({
     jsonMode: z.boolean().default(true),
     allowCloudFallback: z.boolean().default(false),
     fallbackProvider: z.string().nullable().default(null),
+    /** US dollars per million tokens, for the matrix cost columns. Unset: cost shows as unknown. */
+    priceUsdPerMTok: z.object({ input: z.number().min(0), output: z.number().min(0) }).nullable().default(null),
   }),
   agent: z.object({
     maxActionsPerStep: z.number().int().min(1).max(5).default(1),
@@ -121,4 +123,30 @@ export function loadConfig(configPath?: string): AppConfig {
   }
 
   return result.data;
+}
+
+export interface TokenPrice {
+  /** US dollars per million input tokens. */
+  input: number;
+  /** US dollars per million output tokens. */
+  output: number;
+}
+
+/**
+ * Prices by model name, for models whose price is known here. Empty on purpose: a price that is guessed would make
+ * every cost column wrong. Set llm.priceUsdPerMTok in config/config.yaml for the model in use, or add it here.
+ */
+export const MODEL_PRICES: Record<string, TokenPrice> = {};
+
+/** The price for `model`: the configured one first, then MODEL_PRICES; null when unknown. */
+export function priceFor(model: string | undefined, configured?: TokenPrice | null): TokenPrice | null {
+  if (configured) return configured;
+  if (!model) return null;
+  return MODEL_PRICES[model] ?? null;
+}
+
+/** Cost in US dollars of a run's tokens, or null when the price is unknown. */
+export function costUsd(price: TokenPrice | null, inputTokens: number, outputTokens: number): number | null {
+  if (!price) return null;
+  return (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
 }

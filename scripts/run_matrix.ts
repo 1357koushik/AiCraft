@@ -4,6 +4,12 @@
  *   npm run matrix -- --suite quick --dry-run
  *   npm run matrix -- --suite phase6-8 --seeds 20261109,7,42
  *   npm run matrix -- --suite full --repeat 1 --out logs/runs/my_matrix
+ *   npm run matrix -- --suite fight --only 'guard_*' --skip guard_me
+ *   npm run matrix -- --resume logs/runs/matrix_20261202_150000_full
+ *
+ * The nightly lane is `--suite full --include-long` (and `--suite endgame --include-long`): the long specs (over 20
+ * minutes each) run only there. summary.json, summary.md and entries.json are written after every cell, so a
+ * stopped matrix keeps what it finished, and --resume <dir> runs only the cells that dir does not have yet.
  *
  * Exit code: 0 if every run is PASS (or --dry-run), 1 otherwise, 2 on invalid arguments.
  */
@@ -24,6 +30,8 @@ import {
   summarizeMatrix,
 } from '../src/harness/matrix.js';
 import { loadPlanFile, runPlanSpec } from '../src/harness/plan_runner.js';
+import { cellKey, filterSpecs, loadCompletedEntries } from '../src/harness/matrix.js';
+import { costUsd, loadConfig, priceFor } from '../src/config/index.js';
 import { logDir } from '../src/utils/paths.js';
 
 interface CliOptions {
@@ -33,6 +41,9 @@ interface CliOptions {
   dryRun: boolean;
   includeLong: boolean;
   outDir?: string;
+  only: string[];
+  skip: string[];
+  resume?: string;
 }
 
 function usage(): never {
@@ -40,10 +51,13 @@ function usage(): never {
   npm run matrix -- [options]
 
 Options:
-  --suite <quick|phase6-8|full|plans|brain>  Suite to run (default: quick)
+  --suite <quick|phase6-8|full|plans|brain|fight|endgame>  Suite to run (default: quick)
   --seeds <a,b,c>                            Comma-separated seeds (default: ${DEFAULT_MATRIX_SEEDS.join(',')})
   --repeat <n>                               Repeat count per spec+seed (default: 1)
-  --include-long                             Include ultra-long specs (>1200s timeout) in full suite
+  --include-long                             Include ultra-long specs (>1200s timeout): the nightly lane
+  --only <glob>                              Run only specs whose id or path matches (repeatable)
+  --skip <glob>                              Leave out specs whose id or path matches (repeatable)
+  --resume <dir>                             Continue the matrix in <dir>, running only cells it lacks
   --dry-run                                  List resolved suite specs and exit 0 without starting a server
   --out <dir>                                Output directory for summary.json and summary.md
   --help                                     Show this help`);
@@ -57,6 +71,9 @@ function parseArgs(argv: string[]): CliOptions {
   let dryRun = false;
   let includeLong = false;
   let outDir: string | undefined;
+  const only: string[] = [];
+  const skip: string[] = [];
+  let resume: string | undefined;
 
   const args = [...argv];
   while (args.length > 0) {
@@ -110,6 +127,15 @@ function parseArgs(argv: string[]): CliOptions {
       case '--out':
         outDir = takeValue();
         break;
+      case '--only':
+        only.push(takeValue());
+        break;
+      case '--skip':
+        skip.push(takeValue());
+        break;
+      case '--resume':
+        resume = takeValue();
+        break;
       case '--help':
       case '-h':
         usage();
@@ -119,7 +145,7 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { suite, seeds, repeat, dryRun, includeLong, outDir };
+  return { suite, seeds, repeat, dryRun, includeLong, outDir, only, skip, resume };
 }
 
 async function loadRequirements(): Promise<RequirementsSource | undefined> {
@@ -167,11 +193,37 @@ function stampNow(): string {
 
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
-  const resolved = resolveMatrixSuite(opts.suite, { includeLong: opts.includeLong });
+  // Resuming takes the earlier run's settings, so the same cells are meant.
+  if (opts.resume) {
+    try {
+      const prior = JSON.parse(fs.readFileSync(path.join(opts.resume, 'summary.json'), 'utf8'));
+      if (prior.suite) opts.suite = prior.suite;
+      if (Array.isArray(prior.seeds)) opts.seeds = prior.seeds;
+      if (prior.repeat) opts.repeat = prior.repeat;
+      if (Array.isArray(prior.only) && !opts.only.length) opts.only.push(...prior.only);
+      if (Array.isArray(prior.skip) && !opts.skip.length) opts.skip.push(...prior.skip);
+      if (prior.includeLong) opts.includeLong = true;
+    } catch {
+      console.error(`[matrix] --resume: no summary.json in ${opts.resume}`);
+      process.exit(2);
+    }
+  }
+  const resolvedAll = resolveMatrixSuite(opts.suite, { includeLong: opts.includeLong });
+  const resolved = { ...resolvedAll, specs: filterSpecs(resolvedAll.specs, opts.only, opts.skip) };
   const totalRuns = resolved.specs.length * opts.seeds.length * opts.repeat;
-  const targetDir = opts.outDir
+  const targetDir = opts.resume
+    ? path.resolve(opts.resume)
+    : opts.outDir
     ? path.resolve(opts.outDir)
     : path.resolve(logDir('runs', `matrix_${stampNow()}_${opts.suite}`));
+  const llm = (() => {
+    try {
+      return loadConfig().llm;
+    } catch {
+      return undefined;
+    }
+  })();
+  const price = priceFor(llm?.model, (llm as any)?.priceUsdPerMTok ?? null);
 
   if (opts.dryRun) {
     console.log(`[matrix] dry-run suite="${opts.suite}" specs=${resolved.specs.length} seeds=[${opts.seeds.join(',')}] repeat=${opts.repeat} totalRuns=${totalRuns}`);
@@ -196,13 +248,48 @@ async function main(): Promise<void> {
   const hasBrain = resolved.specs.some((s) => s.kind === 'brain');
   const requirements = hasBrain ? await loadRequirements() : undefined;
 
-  const entries: MatrixEntry[] = [];
+  const entries: MatrixEntry[] = opts.resume ? loadCompletedEntries(targetDir) : [];
+  const done = new Set(entries.map(cellKey));
+  if (opts.resume) console.log(`[matrix] resuming ${targetDir}: ${done.size} cell(s) already finished`);
   let runNum = 0;
+  const writeSummary = () => {
+    const summary = summarizeMatrix(entries);
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(targetDir, 'summary.json'),
+      JSON.stringify(
+        {
+          suite: opts.suite,
+          seeds: opts.seeds,
+          repeat: opts.repeat,
+          only: opts.only,
+          skip: opts.skip,
+          includeLong: opts.includeLong,
+          model: llm?.model ?? null,
+          skippedMissing: resolved.skippedMissing,
+          skippedLong: resolved.skippedLong,
+          ...summary,
+        },
+        null,
+        2,
+      ),
+    );
+    fs.writeFileSync(path.join(targetDir, 'entries.json'), JSON.stringify(entries, null, 2));
+    const md = formatMatrixMarkdown(entries, `Matrix: ${opts.suite}`);
+    fs.writeFileSync(path.join(targetDir, 'summary.md'), md);
+    return { summary, md };
+  };
 
   for (const spec of resolved.specs) {
     for (const seed of opts.seeds) {
       for (let repeatIndex = 1; repeatIndex <= opts.repeat; repeatIndex++) {
         runNum += 1;
+        if (done.has(cellKey({ kind: spec.kind, specId: spec.id, seed, repeatIndex }))) {
+          console.log(`[matrix] run ${runNum}/${totalRuns}: ${spec.id} seed=${seed} already done, skipped`);
+          continue;
+        }
+        const startedAt = Date.now();
+        const before = entries.length;
         console.log(`[matrix] run ${runNum}/${totalRuns}: ${spec.kind} ${spec.id} (family=${spec.family}, seed=${seed}, repeat=${repeatIndex}/${opts.repeat})`);
 
         try {
@@ -280,29 +367,16 @@ async function main(): Promise<void> {
             falseSuccess: false,
           });
         }
+        for (const e of entries.slice(before)) {
+          e.wallSec = Math.round((Date.now() - startedAt) / 1000);
+          e.costUsd = costUsd(price, e.brain?.inputTokens ?? 0, e.brain?.outputTokens ?? 0);
+        }
+        writeSummary();
       }
     }
   }
 
-  const summary = summarizeMatrix(entries);
-  const md = formatMatrixMarkdown(entries, `Matrix: ${opts.suite}`);
-  fs.mkdirSync(targetDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(targetDir, 'summary.json'),
-    JSON.stringify(
-      {
-        suite: opts.suite,
-        seeds: opts.seeds,
-        repeat: opts.repeat,
-        skippedMissing: resolved.skippedMissing,
-        skippedLong: resolved.skippedLong,
-        ...summary,
-      },
-      null,
-      2,
-    ),
-  );
-  fs.writeFileSync(path.join(targetDir, 'summary.md'), md);
+  const { summary, md } = writeSummary();
 
   console.log(`\n${md}\n[matrix] summary written to ${targetDir}`);
   process.exit(summary.overall.runs > 0 && summary.overall.PASS === summary.overall.runs ? 0 : 1);
