@@ -35,17 +35,9 @@
     "fill 100 121 115 100 122 115 air",
     "fill 124 121 113 128 123 117 stone",
     "fill 125 121 115 127 122 115 air",
-    "setblock 124 121 115 iron_door[facing=west,half=lower,hinge=left,open=false,powered=false]",
-    "setblock 124 122 115 iron_door[facing=west,half=upper,hinge=left,open=false,powered=false]",
-    "fill 101 121 122 121 121 122 repeater[delay=4,facing=west]",
-    "setblock 122 121 122 stone",
-    "fill 122 121 121 122 121 115 repeater[delay=4,facing=south]",
-    "setblock 122 121 114 stone",
-    "setblock 123 121 114 repeater[delay=4,facing=west]",
     "summon zombie 125.5 121 115.5 {PersistenceRequired:1b}",
     "summon zombie 126.5 121 115.5 {PersistenceRequired:1b}",
     "summon zombie 127.5 121 115.5 {PersistenceRequired:1b}",
-    "setblock 100 121 122 redstone_block",
     "tp OwnerPlayer 97.5 121 115.5",
     "tp dragonai 96.5 121 114.5",
     "give dragonai iron_sword 1",
@@ -66,9 +58,25 @@
         "x": 124,
         "y": 121,
         "z": 115,
-        "block": "iron_door[open=true]"
+        "block": "air"
+      },
+      {
+        "x": 124,
+        "y": 122,
+        "z": 115,
+        "block": "air"
       }
     ]
   },
-  "seed": "20261109"
+  "seed": "20261109",
+  "events": [
+    {
+      "at": 10,
+      "command": "setblock 124 122 115 air"
+    },
+    {
+      "at": 10,
+      "command": "setblock 124 121 115 air"
+    }
+  ]
 }
