@@ -1,6 +1,6 @@
 # Project Status
 
-What has actually been shown to work, and how we know. Last reviewed **2026-11-29** against the code, tests and server-side evidence, not against earlier reports or commit titles.
+What has actually been shown to work, and how we know. Last reviewed **2026-12-03** against the code, tests and server-side evidence, not against earlier reports or commit titles. Lifetime records per scenario and seed come from `npm run records`, which counts every judged run folder; where a line gives a recent batch, the lifetime record is given next to it.
 
 ## Labels
 | Label | Meaning |
@@ -10,7 +10,7 @@ What has actually been shown to work, and how we know. Last reviewed **2026-11-2
 | **Unit only** | Exercised only in tests, with no server |
 | **Not connected** | Code exists, but nothing in the bot calls it |
 
-Nothing is called working below 5 judged runs; pass rates are always given.
+Nothing is called working below 5 judged runs; pass rates are always given. Many rows below still rest on one batch of 3; read them with the lifetime record from `npm run records`. Every endgame result so far comes from a prepared arena (items and blocks set up with `/give` and `/setblock`), not from the bot's own progress: see the independent audit in [PLAN.md](PLAN.md#independent-audit-1-2026-12-03-and-the-plan-from-it).
 
 ## The new design (ROADMAP.md): an LLM brain driving skills
 
@@ -18,7 +18,7 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 
 `npm run brain -- scenarios/brain/<task>.json`. The LLM (Gemini, from `config/config.yaml`) answers each decision point with a short list of skill steps, an answer, a question for the owner, or giving up; code validates and runs the steps and asks again only when the plan finishes or a step does not.
 
-**Three-seed suite (seeds 20261109, 7, 42), on the current loop: 28 of 30 (93%).** 25 of the 30 runs needed one LLM call.
+**Three-seed suite (seeds 20261109, 7, 42), on the November 2026 loop: 28 of 30 (93%).** 25 of the 30 runs needed one LLM call.
 
 | Task (family) | Passed | Notes |
 | --- | --- | --- |
@@ -36,12 +36,12 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 
 **With an owner (scripted second player), three seeds each:** "come here" 3 of 3, "give me 5 oak logs" 3 of 3 (checked in the owner's inventory; re-run after the give fix below), "follow me for the next minute" 3 of 3 (93% of polls within 5 blocks), "protect me from the zombies for the next minute" 3 of 3 (3 zombies killed each time, owner took no damage), "guard me against the creeper for the next minute" 3 of 3 (creeper killed, owner unhurt, the yard's walls still intact), "get me 4 sand" 3 of 3.
 
-**Staying alive (Phase 5), three seeds each:** "it's getting dark, get through the night safely" with a bed held 3 of 3 (the LLM chose `sleep`; the server's `sleep_in_bed` stat and its clock confirm the night was skipped), "make me 2 cooked beef" with cows in a pen 3 of 3, "kill that zombie" 3 of 3 (and 3 of 3 with the zombie standing off so `hunt` walks to it; one LLM call each, ended by the new `killed` done-condition), "guard me for the night" (`guard_night`, 12 mobs over 4 minutes) **2 of 3** after Phase 9 owner-protection hardening (`seed 20261109` PASS with `0` hp owner damage, `seed 42` PASS with `3` hp owner damage, `seed 7` 0 deaths / 0 craters / all mobs killed with `12` hp owner damage against the `<= 6` cap), "how many oak logs are in the chest at ...?" 3 of 3 (look first, then answer; 2 LLM calls), and "build a pillar of 3 cobblestone at ..." with the bot killed 3 seconds in (`death_recovery`) 3 of 3: code waited for the respawn, walked back 44 blocks, picked up everything it had dropped, and the LLM then finished the pillar with the recovered blocks.
+**Staying alive (Phase 5), three seeds each:** "it's getting dark, get through the night safely" with a bed held 3 of 3 (the LLM chose `sleep`; the server's `sleep_in_bed` stat and its clock confirm the night was skipped), "make me 2 cooked beef" with cows in a pen 3 of 3, "kill that zombie" 3 of 3 (and 3 of 3 with the zombie standing off so `hunt` walks to it; one LLM call each, ended by the new `killed` done-condition), "guard me for the night" (`guard_night`, 12 mobs over 4 minutes) **6 of 6 since the Wave 2 creeper fix** (lifetime record 20 of 42, with a long run of failures before that fix), "how many oak logs are in the chest at ...?" 3 of 3 (look first, then answer; 2 LLM calls), and "build a pillar of 3 cobblestone at ..." with the bot killed 3 seconds in (`death_recovery`) 3 of 3: code waited for the respawn, walked back 44 blocks, picked up everything it had dropped, and the LLM then finished the pillar with the recovered blocks.
 
 **Phase 6–9 brain, plan & matrix runs (reviewed 2026-11-29):**
 - `scenarios/brain/build_golems.json`: **3 of 3 seeds** (median 9s, 1 LLM call each; verified by `entity_count` `snow_golem`).
 - `scenarios/plans/fuel_furnace.json` (fuel-only furnace upkeep): **3 of 3 seeds** (median 3s).
-- `scenarios/plans/obtain_diamond_armor.json` (`descend` branch-mining + `obtain`): **1 of 1 seed tested live** (`seed 20261109`: mined 26 diamonds, crafted & equipped full diamond armor, 0 deaths; seeds `7` and `42` not run live).
+- `scenarios/plans/obtain_diamond_armor.json` (`descend` branch-mining + `obtain`): **2 of 3 seeds** (`20261109` plan_20261128_235150 and `7` plan_20261202_194511, full diamond armor worn; seed `42` froze in `descend` once and died on the way down once, still open).
 - `scenarios/plans/phase6_golems.json` (1 snow golem + 3 iron golems): **3 of 3 seeds** (median 16s).
 - `scenarios/plans/phase6_clear_build.json` (`clear` protecting a chest + `build` 30-block hollow hut): **3 of 3 seeds** (median 29s).
 - `scenarios/plans/phase6_farm_sort.json` (`farm` wheat + breed cows 2->3 + `sort_storage` across 2 chests): **3 of 3 seeds** (median 13s).
@@ -51,9 +51,9 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 - `scenarios/plans/phase7_animals_trade.json` (`interact_entity` `milk` cow + `tame` wolf -> `husbandry/tame_an_animal`): **3 of 3 seeds** (median 10s).
 - `scenarios/plans/phase8_nether_portal.json` (build & light 4x5 portal from 10 obsidian + `cobblestone` corners, `enter_nether`): **3 of 3 seeds** (median 22s, verified in `minecraft:the_nether` + `story/enter_the_nether`).
 - `scenarios/plans/phase8_barter.json` (`barter` 1 `gold_ingot` with neutral piglin while wearing `golden_helmet`): **3 of 3 seeds** (median 12s; collected `obsidian`, `ender_pearl`, `leather`).
-- `scenarios/plans/phase8_end_portal.json` (`activate_end` + `enter_end`): **3 of 3 seeds** (median 6s, verified in `minecraft:the_end` + `story/enter_the_end`).
-- `scenarios/plans/phase8_dragon_crystals.json` (diamond gear + `fight_dragon` `crystalsOnly` clearing melee & 8-block pillar `end_crystal`s): **3 of 3 seeds** (median 5s, 0 deaths).
-- **Phase 9 regression matrix (`npm run matrix -- --suite quick --seeds 20261109`):** **14 of 14 PASS (100%)** across all 12 families (`progression`, `process`, `build`, `interact`, `dimensions`, `obtain`, `storage`, `dig`, `go`, `fight`, `question`, `cannot_do`), median 10s, 0 deaths, median 1 LLM call, 37,857 total tokens, 0 false successes.
+- `scenarios/plans/phase8_end_portal.json` (`activate_end` + `enter_end`): **3 of 3 seeds** (lifetime 7 of 7; verified in `minecraft:the_end` + `story/enter_the_end`). A prepared arena: the frame and 10 of its 12 eyes are placed by `/setblock`, the bot adds 2.
+- `scenarios/plans/phase8_dragon_crystals.json` (`fight_dragon` `crystalsOnly`, bow only since Wave 1): **3 of 3 seeds** (lifetime 8 of 11). An overworld mock-up: two summoned crystals and an 8-block pillar, no End and no dragon.
+- **Phase 9 regression matrix (`npm run matrix -- --suite quick --seeds 20261109`, 2026-11-29):** **14 of 14 PASS (100%)** then; the latest quick run (2026-12-02) was 13 of 14, the miss fixed since across all 12 families (`progression`, `process`, `build`, `interact`, `dimensions`, `obtain`, `storage`, `dig`, `go`, `fight`, `question`, `cannot_do`), median 10s, 0 deaths, median 1 LLM call, 37,857 total tokens, 0 false successes.
 
 ### The companion (Phase 4): tasks given in chat
 
@@ -72,7 +72,7 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 | "from now on, always guard me", then "give me 2 bread", then zombies arrive | 3 of 3 | the guard order was set aside for the bread and resumed by itself; 3 zombies killed each time, owner took no damage, bread in the owner's inventory |
 | "every minute, put all the cobblestone you have into the chest at ...", with cobblestone arriving twice | 3 of 3 | 24 cobblestone in the chest (three rounds) from one LLM call to set it up and one to repair the first round's plan |
 | "every night, sleep in your bed" said by day, night falls 30 s later | 3 of 3 after the bed-spot fix (3 of 6 before) | `sleep_in_bed` stat and the server clock; one LLM call to set it up on two seeds |
-| **2-hour soak**: standing guard, nightly sleep and 5-minute store orders, 11 requests spread over 2 hours, two forced disconnects and two LLM outages | 1 run (seed 20261109) | every world check passed: pillar built, 101 cobblestone stored, 8 logs handed over, owner unhurt, no deaths; all 11 nights slept through; both reconnects on the first try with queue and orders kept; tasks during the outages retried and finished; 19 LLM calls in all. 10 of 11 requests done ("craft a wooden pickaxe" stalled: the LLM guessed a chest's position, which the brief now gives). The verdict file says FAIL because the run crossed midnight and the judge then saw only the last 9 of 34 chat lines; re-read from the judge's own timeline with the fixed runner, all chat checks pass |
+| **2-hour soak**: standing guard, nightly sleep and 5-minute store orders, 11 requests spread over 2 hours, two forced disconnects and two LLM outages | 1 run (seed 20261109); its only `verdict.json` says **FAIL** | the evidence was re-read by hand afterwards and every world check was found to pass, but the judged verdict stands as FAIL and the soak must be re-run to count: pillar built, 101 cobblestone stored, 8 logs handed over, owner unhurt, no deaths; all 11 nights slept through; both reconnects on the first try with queue and orders kept; tasks during the outages retried and finished; 19 LLM calls in all. 10 of 11 requests done ("craft a wooden pickaxe" stalled: the LLM guessed a chest's position, which the brief now gives). The verdict file says FAIL because the run crossed midnight and the judge then saw only the last 9 of 34 chat lines; re-read from the judge's own timeline with the fixed runner, all chat checks pass |
 | killed while idle, 44 blocks from the respawn point | 3 of 3 | inventory on the server matches what was carried; no LLM call |
 | food drained to 6 with no food held, cows and a furnace nearby | 3 of 3 | food bar 20 on the server at the end; cows killed per the stats file |
 
@@ -83,10 +83,10 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 | Skill or check | Status | Evidence |
 | --- | --- | --- |
 | `craft` (2x2 and table recipes, tags like `#planks`) | **Server-judged PASS** | `craft_basics`; part of every stone pickaxe plan |
-| `use_station` (furnace, smoker, blast furnace, stonecutter, enchanting, grindstone, smithing, anvil, brewing, loom, cartography, beacon, lectern) | **Server-judged PASS, 3 of 3** (`stations`, `fuel_furnace`, `phase7_interactions`, `phase7_stations_full` for furnace/smoker/blast/stonecutter/fuel-only/enchanting/grindstone/smithing/anvil/loom/brewing); **Unit only** for cartography, beacon, lectern | live tests verified 40-slot 1.21.6 smithing layout, anvil duplicate-item counting, and brewing instant-fuel consumption |
+| `use_station` (furnace, smoker, blast furnace, stonecutter, enchanting, grindstone, smithing, anvil, brewing, loom, cartography, beacon, lectern) | **Server-judged PASS, 3 of 3 per batch** (lifetime `stations` 4 of 5; it failed once in the 2026-12-02 baseline on blast-furnace fuel) (`stations`, `fuel_furnace`, `phase7_interactions`, `phase7_stations_full` for furnace/smoker/blast/stonecutter/fuel-only/enchanting/grindstone/smithing/anvil/loom/brewing); **Unit only** for cartography, beacon, lectern | live tests verified 40-slot 1.21.6 smithing layout, anvil duplicate-item counting, and brewing instant-fuel consumption |
 | `clear`, `build`, `farm`, `sort_storage` | **Server-judged PASS, 3 of 3 each** (`phase6_clear_build`, `phase6_farm_sort`, `phase6_golems`, `phase6_library_smelter`, `build_golems`) | parametric designs, multi-layer smelter hut, `BuildProgress`, and schematic JSON / library yield helpers verified; >2,000-block resumed build & redstone yield run not exercised live |
 | `interact_entity`, `fish` | **Server-judged PASS, 3 of 3** for `interact_entity` `shear` (`phase7_interactions`), `milk` and `tame` (`phase7_animals_trade`); **Unit only** / code present for `trade`, `mount`, `leash`, `fish` | `dismount` uses `sneak` for 1.21.6; villager `tradeDisabled` checked |
-| `portal`, `barter`, `locate_stronghold`, `fight_dragon` | **Server-judged PASS, 3 of 3** for `portal` (`phase8_nether_portal`, `phase8_end_portal`), `barter` (`phase8_barter`), and `fight_dragon` `crystalsOnly` (`phase8_dragon_crystals`); **Unit only** for `locate_stronghold` (`intersectRays`), End void bridging, and live full dragon kill | replaces disconnected `src/dimensions/` stub calls for skill-contract paths |
+| `portal`, `barter`, `locate_stronghold`, `fight_dragon` | **Server-judged PASS, 3 of 3** in prepared arenas for `portal` (`phase8_nether_portal`, with obsidian and flint and steel given; `phase8_end_portal`, with 10 eyes pre-placed), `barter` (`phase8_barter`), and `fight_dragon` `crystalsOnly` (`phase8_dragon_crystals`, an overworld mock-up); End void bridging in go_to 3 of 3 (`phase8_end_walk`, lifetime 14 of 22); **unit only** for `locate_stronghold`; the full dragon kill has **never been run live** | replaces disconnected `src/dimensions/` stub calls for skill-contract paths |
 | `store`, `take`, `equip`, `eat` | **Server-judged PASS, 6 of 6** | `storage` (3 seeds, twice) |
 | `go_to`, `place` | **Server-judged PASS, 4 of 4** | `move_place` |
 | `chop_tree` | **Server-judged PASS, 6 of 6** | `chop_basics`; pillaring up to high logs is not proven |
@@ -95,7 +95,7 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 | `use_block` (levers, doors, gates) | **Server-judged PASS** through the lever task (3 of 3) | |
 | Reflexes (fight, flee, eat, escape lava, swim up) with pause and resume | **Server-judged PASS, 2 of 2** (zombie at night) | `reflex_fight`: the walk waited for the fight, then finished. Creepers are fled only when the fuse is lit (metadata 16, confirmed live) or within 3 blocks |
 | Stone pickaxe from nothing, no setup, no LLM | **Server-judged PASS, 9 of 9** after the `mine` rework (8 of 12 before) | `stone_pickaxe` plan, three seeds |
-| `obtain` (any item: chop, craft, smelt, mine, with tools, fuel and stations) | **Stone pickaxe from nothing 3 of 3; iron ingots from nothing on all three seeds (4 of 4 after the fixes)** | `obtain_stone_pickaxe`, `obtain_iron` |
+| `obtain` (any item: chop, craft, smelt, mine, with tools, fuel and stations) | **Stone pickaxe from nothing 3 of 3 (lifetime `stone_pickaxe` 44 of 53); iron ingots from nothing on all three seeds (lifetime `obtain_iron` 5 of 10; it failed in the 2026-12-02 baseline on placing the furnace)** | `obtain_stone_pickaxe`, `obtain_iron` |
 | `come_to`, `follow`, `give` | **Server-judged PASS** through the owner tasks above | `give` now drops with settled single clicks and counts the owner's pickups from collect packets |
 | `guard` (a player or a place, for N minutes) | **Server-judged PASS, 6 of 6** | `guard_me`, `guard_creeper` (brain tasks, three seeds) |
 | `explore_for`, `remember_place`, `go_to {place}`, places memory | **Server-judged PASS, 9 of 9** | `explore_far_block` (a red sand patch set 150 blocks away), `remember_and_return` (walk 180 blocks off, return by name), `find_sand`; three seeds each |
@@ -106,7 +106,7 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 | `hunt` (passive animals, spares 2, never pets, villagers or named mobs) | **Server-judged PASS, 3 of 3** | `hunt_cows`; only cows tried live |
 | `obtain` of cooked food (hunt, then smelt) | **Server-judged PASS, 3 of 3** | `obtain_cooked_beef` |
 | Armor upkeep (code puts on better armor and a shield) | **Server-judged PASS, 3 of 3** | `armor_upkeep`: leather boots and a golden helmet swapped for iron; all five slots read from the server's `equipment` data |
-| `descend` + `obtain diamond` (staircase down to y -58, from an iron pickaxe start) | **Server-judged PASS, 3 of 3** | `obtain_diamonds`: 3 diamonds each in 4 to 9 minutes, no deaths. It picks a shaft column without caves or liquid, turns away from lava and water next to any cell it digs, bridges small gaps, hands off to the pathfinder for a few blocks when only an open cave is left, lights the way, digs with stone pickaxes (crafting enough at the surface first) and keeps the iron one for the ore. Earlier versions failed 12 runs on the way |
+| `descend` + `obtain diamond` (staircase down to y -58, from an iron pickaxe start) | **Server-judged PASS, 3 of 3 in the last batch; lifetime record 5 of 23** | `obtain_diamonds`: 3 diamonds each in 4 to 9 minutes, no deaths. It picks a shaft column without caves or liquid, turns away from lava and water next to any cell it digs, bridges small gaps, hands off to the pathfinder for a few blocks when only an open cave is left, lights the way, digs with stone pickaxes (crafting enough at the surface first) and keeps the iron one for the ore. Earlier versions failed 12 runs on the way |
 | `recover_items` (back to the death spot for the drops) | **Server-judged PASS, 6 of 6** | `death_recovery` and `idle_death` |
 
 ### The judge
@@ -121,7 +121,7 @@ Nothing is called working below 5 judged runs; pass rates are always given.
 | Things the world does during a run | A task file's `events` (a kill, a mob, nightfall, items arriving) are run by the harness at set times and listed in the verdict as world events, apart from assistance |
 | Items in a crafting grid or on the cursor | Not visible to RCON |
 
-Across all judged runs so far (counted from the run folders): 354 PASS, 101 FAIL, 14 ERROR, 7 UNVERIFIED, 2 ASSISTED (the deliberate `/give` check, and the first idle-death run, before declared world events were told apart from help). The UNVERIFIED runs are early chat scenarios that had no server-checkable expectation. The errors are harness problems, mostly runs that collided on the server before the queueing lock existed.
+Across all judged runs so far (counted from the run folders on 2026-12-03): 606 PASS, 189 FAIL, 14 ERROR, 7 UNVERIFIED, 2 ASSISTED (the deliberate `/give` check, and the first idle-death run, before declared world events were told apart from help). The UNVERIFIED runs are early chat scenarios that had no server-checkable expectation. The errors are harness problems, mostly runs that collided on the server before the queueing lock existed.
 
 ### The old agent (`npm start`, `npm run task`)
 Still runs: a Mineflayer bot with an LLM picking one action about once a second, hand-written goal plans, and about 58 older actions. With the crafting fix it passed "craft a stone pickaxe" 9 of 9 on three seeds. It is replaced by the decision loop above and is no longer developed.

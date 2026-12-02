@@ -44,7 +44,7 @@ The project is in Phase 9 (Hardening). Checks below run on fixed world seeds (20
 | 5 | Staying alive: nights, food, armor, death recovery, branch mining, combat LOS | done (`guard_night` 2/3, diamond armor 1/1 live seed) |
 | 6 | Building, parametric designs, library smelters, farms, golems, storage sorting | implemented; core and smelter hut plans 3/3 live (`>2,000`-block resume unit-tested) |
 | 7 | Trading, enchanting, anvil, loom, brewing, taming, milking, shearing, fishing | implemented; core station, anvil/loom/brewing and animal plans 3/3 live |
-| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | portals, bartering and crystal arena 3/3 live; triangulation and full dragon kill unit-tested |
+| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | portals, bartering and crystal arena 3/3 live in prepared arenas; stronghold triangulation unit-tested only; the dragon kill has not been run live |
 | 9 | Hardening: regression matrix with failure labels, script typecheck, live bugfixes | active (`quick` matrix 14/14 on seed 20261109; 67 test files / 802 tests green) |
 
 ### Results checked by the server
@@ -57,7 +57,7 @@ The project is in Phase 9 (Hardening). Checks below run on fixed world seeds (20
 | "protect me from zombies" / "guard creeper" / "guard me for the night" | 3 of 3 / 3 of 3 / 2 of 3 (no deaths and no craters on any seed; on seed 7 the owner took 12 hp against a limit of 6) |
 | Snow and iron golems, 30-block hut build, 41-block smelter hut, crop farm + storage sort | 3 of 3 each (`phase6_*` + brain `build_golems`) |
 | Enchanting, smithing netherite, grindstone, anvil, loom, brewing, sheep shear, cow milk, wolf tame | 3 of 3 each (`phase7_interactions`, `phase7_stations_full`, `phase7_animals_trade`) |
-| Build/enter Nether portal, piglin barter, activate/enter End portal, End crystal arena | 3 of 3 each (`phase8_nether_portal`, `phase8_barter`, `phase8_end_portal`, `phase8_dragon_crystals`) |
+| Build/enter Nether portal, piglin barter, activate/enter End portal, End crystal arena | 3 of 3 each in prepared arenas, with the materials given (`phase8_nether_portal`, `phase8_barter`, `phase8_end_portal`, `phase8_dragon_crystals`) |
 | Regression matrix (`npm run matrix -- --suite quick --seeds 20261109`) | 14 of 14 across all 12 capability families |
 | 2 hours of mixed chat requests with two disconnects and two LLM outages | ended alive with every world check passing |
 
