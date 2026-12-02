@@ -51,6 +51,8 @@ const LLM_RETRY_MS = 30000;
 
 export interface StandingOrder {
   id: number;
+  /** The last few plans that failed, with why, so a repair can see what not to send again. */
+  failedPlans?: Array<{ steps: StepPlan['steps']; failure: string }>;
   text: string;
   from: string;
   createdAt: number;
@@ -143,6 +145,18 @@ export function hasSafeFood(bot: Bot): boolean {
 /** At or below this food level, with no food held, the companion goes to get some by itself. */
 export const HUNGRY_AT = 8;
 const HUNGER_RETRY_MS = 120000;
+
+/** Failed plans remembered per standing order. */
+const FAILED_PLANS_KEPT = 3;
+
+/** Two plans with the same skills and arguments in the same order. */
+export function samePlan(a: StepPlan['steps'], b: StepPlan['steps']): boolean {
+  // Keys sorted, so the same arguments in another order still count as the same plan.
+  const norm = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, norm((v as any)[k])])) : v;
+  const key = (steps: StepPlan['steps']) => JSON.stringify(steps.map((s) => [s.skill, norm(s.args ?? {})]));
+  return key(a) === key(b);
+}
 
 const MAX_CHAT = 240;
 /** Failed runs in a row before a standing order is set aside and the owner told. */
@@ -583,6 +597,7 @@ export class Companion {
       return;
     }
     if (order.failuresInRow === 1) this.say(`Standing order "${order.text}" hit a problem: ${run.message} Working out a fix.`);
+    order.failedPlans = [...(order.failedPlans ?? []), { steps: order.plan.steps, failure: run.message }].slice(-FAILED_PLANS_KEPT);
     await this.repairOrder(order, run.message);
     order.nextAt = Date.now() + (order.everyMs ? Math.min(order.everyMs, 60000) : 15000 * order.failuresInRow);
   }
@@ -591,8 +606,13 @@ export class Companion {
   private async repairOrder(order: StandingOrder, failure: string): Promise<void> {
     const abort = new AbortController();
     this.current = { kind: 'standing', order, abort };
+    const history = (order.failedPlans ?? []).map((f) => `${JSON.stringify(f.steps)} failed: ${f.failure}`).join(' | ');
+    // "Nothing to do this time" is not the plan's fault, so sending the same plan again is right then.
+    const nothingToDo = /nothing to/i.test(failure);
+    let note = '';
     try {
-      const r = await (this.o.brain ?? runBrain)({
+      for (let ask = 0; ask < 2; ask++) {
+        const r = await (this.o.brain ?? runBrain)({
         bot: this.o.bot,
         task: order.text,
         owner: order.from,
@@ -603,16 +623,29 @@ export class Companion {
         callBudget: Math.min(this.o.callBudget ?? 4, 4),
         record: this.o.record,
         log: this.o.log,
-        trigger: `This is a standing order you already accepted. Its plan was ${JSON.stringify(order.plan.steps)}, and the last run failed: ${failure} Send a corrected plan with "standing" set again (code will keep running it), or one-off steps that fix the cause. Keep to this order's own duty: do not gather, craft or build things it does not need. If the failure only means there was nothing to do this time, send the same plan again.`,
-      });
-      if (r.outcome === 'standing' && r.standing) {
-        order.plan = r.standing.plan;
-        order.untilStopped = r.standing.untilStopped;
-        if (r.standing.everyMinutes) order.everyMs = r.standing.everyMinutes * 60000;
-        this.o.log(`[companion] standing order #${order.id} has a new plan: ${order.plan.steps.map((s) => s.skill).join(' -> ')}`);
-      } else if (r.outcome === 'gave_up') {
-        order.status = 'suspended';
-        this.say(`I can't keep doing "${order.text}": ${r.message}`);
+        trigger: `This is a standing order you already accepted. Its plan was ${JSON.stringify(order.plan.steps)}, and the last run failed: ${failure} Plans that already failed: ${history}. Send a corrected plan with "standing" set again (code will keep running it), or one-off steps that fix the cause. Keep to this order's own duty: do not gather, craft or build things it does not need. If the failure only means there was nothing to do this time, send the same plan again.${note}`,
+        });
+        if (r.outcome === 'standing' && r.standing) {
+          const repeat = !nothingToDo && (order.failedPlans ?? []).some((f) => samePlan(f.steps, r.standing!.plan.steps));
+          if (repeat && ask === 0) {
+            note = ` Your last reply was a plan that already failed (${JSON.stringify(r.standing.plan.steps)}); it will fail the same way. Send a different plan, or give_up if the order cannot be done here.`;
+            continue;
+          }
+          if (repeat) {
+            // A second identical plan is a failure of its own, which moves the order toward being set aside.
+            order.failuresInRow++;
+            this.o.log(`[companion] standing order #${order.id}: the repair repeated a failed plan twice; not adopting it`);
+            return;
+          }
+          order.plan = r.standing.plan;
+          order.untilStopped = r.standing.untilStopped;
+          if (r.standing.everyMinutes) order.everyMs = r.standing.everyMinutes * 60000;
+          this.o.log(`[companion] standing order #${order.id} has a new plan: ${order.plan.steps.map((s) => s.skill).join(' -> ')}`);
+        } else if (r.outcome === 'gave_up') {
+          order.status = 'suspended';
+          this.say(`I can't keep doing "${order.text}": ${r.message}`);
+        }
+        return;
       }
     } catch (err) {
       this.o.log(`[companion] repairing standing order #${order.id} threw: ${(err as Error).message}`);

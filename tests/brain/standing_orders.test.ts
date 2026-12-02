@@ -227,6 +227,54 @@ describe('the companion keeps standing orders', () => {
   });
 });
 
+describe('repairing a standing order that keeps failing', () => {
+  const failing: SkillDefinition = { name: 'tick', summary: 'tick', args: z.object({ n: z.number().optional() }), check: () => ({ ok: true }), run: async () => ({ status: 'failed', cause: 'blocked', message: 'no furnace here', evidence: [] }) };
+  const plan = (n?: number) => ({ steps: [{ skill: 'tick', args: n === undefined ? {} : { n } }], notes: '' });
+  const standing = (n?: number) => result('standing', { standing: { plan: plan(n), everyMinutes: 1, untilStopped: false } });
+
+  async function oneFailure(replies: BrainResult[]) {
+    const bot = fakeBot();
+    const triggers: string[] = [];
+    let i = 0;
+    const brain = async (o: BrainOptions): Promise<BrainResult> => {
+      if (o.trigger) triggers.push(o.trigger);
+      return replies[Math.min(i++, replies.length - 1)];
+    };
+    const c = new Companion({ bot, owners: ['Owner'], registry: buildRegistry([failing]), llm: {} as any, log: () => undefined, brain });
+    c.start();
+    bot.emit('chat', 'Owner', 'keep the furnace fuelled');
+    await until(() => (c.orders[0]?.failedPlans?.length ?? 0) === 1 && triggers.length > 0 && (c as any).current === null, 4000);
+    await sleep(50);
+    await c.shutdown();
+    return { order: c.orders[0], triggers, calls: i };
+  }
+
+  it('re-asks once when the repair sends back a plan that already failed', async () => {
+    const r = await oneFailure([standing(), standing(), standing(2)]);
+    expect(r.calls).toBe(3);
+    expect(r.triggers[1]).toMatch(/already failed/);
+    expect(r.order.plan.steps[0].args).toEqual({ n: 2 });
+    expect(r.order.failuresInRow).toBe(1);
+  });
+
+  it('a second identical plan counts as a failure and is not adopted', async () => {
+    const r = await oneFailure([standing(), standing(), standing()]);
+    expect(r.calls).toBe(3);
+    expect(r.order.failuresInRow).toBe(2);
+  });
+
+  it('lists the failed plans and why in the repair request', async () => {
+    const r = await oneFailure([standing(), standing(5)]);
+    expect(r.triggers[0]).toMatch(/Plans that already failed: \[\{"skill":"tick","args":\{\}\}\] failed: .*no furnace here/);
+  });
+
+  it('treats the same arguments in another order as the same plan', async () => {
+    const { samePlan } = await import('../../src/companion/companion.js');
+    expect(samePlan([{ skill: 'store', args: { x: 1, y: 2 } }], [{ skill: 'store', args: { y: 2, x: 1 } }])).toBe(true);
+    expect(samePlan([{ skill: 'store', args: { x: 1 } }], [{ skill: 'store', args: { x: 2 } }])).toBe(false);
+  });
+});
+
 describe('the companion gets food by itself', () => {
   it('starts a food errand when hungry with nothing to eat, and a task from the owner sets it aside', async () => {
     const { registry } = makeRegistry();
