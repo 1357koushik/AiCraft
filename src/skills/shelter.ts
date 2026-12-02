@@ -378,6 +378,13 @@ async function yieldToReflex(ctx: Ctx): Promise<void> {
 }
 
 /** Stands the bot in the middle of its cell so a block can go in every neighbour without an overlap. */
+/** True when a player's 0.6-wide hitbox at `pos` lies inside the cell's column (a little margin kept). */
+export function hitboxInCell(pos: { x: number; z: number }, c: Cell, half = 0.3, margin = 0.02): boolean {
+  const dx = Math.abs(pos.x - (c.x + 0.5));
+  const dz = Math.abs(pos.z - (c.z + 0.5));
+  return dx <= 0.5 - half - margin && dz <= 0.5 - half - margin;
+}
+
 async function centre(ctx: Ctx, c: Cell): Promise<boolean> {
   const bot = ctx.bot;
   const dist = () => Math.hypot(bot.entity.position.x - (c.x + 0.5), bot.entity.position.z - (c.z + 0.5));
@@ -484,7 +491,9 @@ async function buildEnclosure(ctx: Ctx, home: Cell, evidence: string[], budgetMs
       } else {
         feet = here;
       }
-    } else if (Math.hypot(bot.entity.position.x - (feet.x + 0.5), bot.entity.position.z - (feet.z + 0.5)) > 0.3) {
+    } else if (!hitboxInCell(bot.entity.position, feet)) {
+      // A player is 0.6 wide: 0.27 off centre already pokes into the next cell, and the server will not place a block
+      // there (shelter_adjacent, seed 7: the last wall cell refused eight times with the bot at x 106.77).
       await centre(ctx, feet);
     }
     const plan = planEnclosure(viewOf(bot), feet, maxScaffolds);

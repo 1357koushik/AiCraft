@@ -291,3 +291,15 @@ describe('shelter with a mob next to the bot', () => {
     expect(planPillarShelter(worldOf([[0, 5, 0]]), feet).ok).toBe(false);
   });
 });
+
+describe('shelter keeps the bot inside its cell', () => {
+  it('re-centres when the hitbox pokes into a wall cell', async () => {
+    const { hitboxInCell } = await import('../../src/skills/shelter.js');
+    const cell = { x: 106, y: 124, z: 100 };
+    expect(hitboxInCell({ x: 106.5, z: 100.5 }, cell)).toBe(true);
+    expect(hitboxInCell({ x: 106.65, z: 100.5 }, cell)).toBe(true);
+    // shelter_adjacent seed 7: 0.27 off centre, the hitbox reaches x 107.07 and the east wall cell refuses a block.
+    expect(hitboxInCell({ x: 106.77, z: 100.5 }, cell)).toBe(false);
+    expect(hitboxInCell({ x: 106.5, z: 100.3 }, cell)).toBe(false);
+  });
+});
