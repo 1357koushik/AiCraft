@@ -78,11 +78,51 @@ export function needsVoidBridge(bot: Bot): boolean {
   return false;
 }
 
-/** Chooses melee, bow, or approach based on distance to crystal and bow/arrow availability. */
-export function crystalEngageMode(dist: number, hasBow: boolean): 'melee' | 'bow' | 'approach' {
-  if (dist <= 4.2 || (!hasBow && dist <= 4.5)) return 'melee';
-  if (hasBow && dist <= 28) return 'bow';
+/** A crystal this close explodes on the bot when broken: never melee one, and back off before shooting it. */
+export const CRYSTAL_SAFE_DIST = 6;
+/** Farthest crystal shot (shootBowAt's long range). */
+const CRYSTAL_BOW_RANGE = 60;
+
+/**
+ * How to deal with a crystal at `dist` blocks. Breaking one in melee costs most of the bot's health in the blast, so
+ * there is no melee: with a bow, shoot from 6 to 60 blocks (back off when closer); without one, it cannot be done.
+ */
+export function crystalEngageMode(dist: number, hasBow: boolean): 'bow' | 'retreat' | 'approach' | 'need_bow' {
+  if (!hasBow) return 'need_bow';
+  if (dist < CRYSTAL_SAFE_DIST) return 'retreat';
+  if (dist <= CRYSTAL_BOW_RANGE) return 'bow';
   return 'approach';
+}
+
+/** True when iron bars stand right around the crystal (the caged towers): arrows do not get through. */
+export function crystalCaged(blockAt: (p: Vec3) => any, crystal: Vec3): boolean {
+  const c = crystal.floored();
+  return [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1), new Vec3(0, 1, 0)].some((o) => blockAt(c.plus(o))?.name === 'iron_bars');
+}
+
+/** The order to clear crystals in: open ones before caged ones, nearest first within each. */
+export function crystalPlan<T extends { position: Vec3 }>(crystals: T[], botPos: Vec3, caged: (c: T) => boolean): T[] {
+  return [...crystals].sort((a, b) => Number(caged(a)) - Number(caged(b)) || a.position.distanceTo(botPos) - b.position.distanceTo(botPos));
+}
+
+/** The exit portal's blocks stand in the bedrock fountain at 0, 0 once the dragon is dead: that, and only that, is the win. */
+export function portalAtFountain(portalBlocks: Array<{ x: number; z: number }>): boolean {
+  return portalBlocks.some((p) => Math.hypot(p.x + 0.5, p.z + 0.5) <= 3);
+}
+
+/** The top of the bedrock fountain at 0, 0, or null when that column is not loaded. */
+export function fountainTopY(blockAt: (p: Vec3) => any): number | null {
+  for (let y = 100; y >= 0; y--) {
+    const b = blockAt(new Vec3(0, y, 0));
+    if (b === null || b === undefined) continue;
+    if (b.name === 'bedrock') return y;
+  }
+  return null;
+}
+
+/** What to hit when the dragon perches: its main entity (the parts share its health). */
+export function dragonMeleeTarget(dragon: any): any {
+  return dragon;
 }
 
 function isCrystalGone(bot: Bot, crystal: any): boolean {
@@ -179,8 +219,10 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const evidence: string[] = [];
     const deadline = Date.now() + args.timeoutSec * 1000;
     let crystalsBroken = 0;
-    let dragonSeen = false;
     let bridged = false;
+    let fountainY: number | null = null;
+    const portalId = (bot.registry as any).blocksByName?.end_portal?.id;
+    const portalOpen = () => portalId !== undefined && portalAtFountain((bot.findBlocks?.({ matching: portalId, maxDistance: 96, count: 32 }) ?? []) as Vec3[]);
 
     while (Date.now() < deadline && !ctx.signal.aborted) {
       // 1. Dodge dragon breath clouds immediately.
@@ -197,26 +239,29 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         }
       }
 
-      // 2. Break remaining End crystals when already in melee/bow range, or bridge void first.
-      const crystal = findEntity(bot, 'end_crystal', 128);
+      // 2. Break the remaining End crystals (open ones first, nearest first), or bridge the void first.
+      const me = bot.entity.position;
+      const crystals = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'end_crystal' && e.position && e.isValid !== false && e.position.distanceTo(me) <= 128);
+      const crystal: any = crystalPlan(crystals as any[], me, (c) => crystalCaged((p) => bot.blockAt(p), c.position))[0] ?? null;
       if (crystal) {
         const d = crystal.position.distanceTo(bot.entity.position);
         const mode = crystalEngageMode(d, hasBowAndArrows(bot));
-        if (mode === 'melee') {
-          await bot.lookAt(crystal.position.offset(0, 0.5, 0), true);
-          bot.attack(crystal);
-          for (let i = 0; i < 4 && !isCrystalGone(bot, crystal) && !ctx.signal.aborted; i++) {
-            await sleep(100);
-          }
-          if (isCrystalGone(bot, crystal)) {
-            crystalsBroken++;
-            evidence.push(`destroyed end_crystal by melee at ${crystal.position.floored()}`);
+        if (mode === 'need_bow') {
+          return { status: 'failed', cause: 'missing_item', message: `${crystals.length} End crystal(s) left and no bow and arrows: breaking one in melee would blow up on the bot.`, fix: 'get a bow and arrows', evidence };
+        }
+        if (mode === 'retreat') {
+          const away = bot.entity.position.minus(crystal.position);
+          if (!dropAhead(bot, away.x, away.z)) {
+            await bot.lookAt(bot.entity.position.plus(new Vec3(away.x, 0, away.z).normalize().scaled(4)).offset(0, 1.6, 0), true);
+            bot.setControlState('forward', true);
+            await sleep(400);
+            bot.clearControlStates();
           }
           continue;
         }
         if (mode === 'bow') {
           if (!(await equipItem(bot, 'bow', 'hand'))) {
-            if (await shootBowAt(bot, crystal, 1100)) {
+            if (await shootBowAt(bot, crystal, 1100, { longRange: true })) {
               for (let i = 0; i < 8 && !isCrystalGone(bot, crystal) && !ctx.signal.aborted; i++) {
                 await sleep(100);
               }
@@ -263,18 +308,15 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         }
       }
 
-      // 3. Engage Ender Dragon.
+      // 3. Engage the Ender Dragon. Done only when the exit portal stands in the fountain: a dragon out of sight may
+      // just be circling beyond tracking range.
+      if (portalOpen()) {
+        evidence.push(`crystals broken: ${crystalsBroken}; exit portal lit at the fountain`);
+        return { status: 'done', message: `The Ender Dragon is dead: the exit portal is open (broke ${crystalsBroken} crystal(s)).`, evidence };
+      }
+      if (fountainY === null) fountainY = fountainTopY((p) => bot.blockAt(p));
       const dragon = findEntity(bot, 'ender_dragon', 128);
       if (!dragon) {
-        if (dragonSeen) {
-          evidence.push(`crystals broken: ${crystalsBroken}; ender_dragon defeated`);
-          return { status: 'done', message: `Defeated the Ender Dragon (broke ${crystalsBroken} crystal(s)).`, evidence };
-        }
-        // Check if exit portal already open.
-        const portalId = (bot.registry as any).blocksByName?.end_portal?.id;
-        if (portalId && bot.findBlock({ matching: portalId, maxDistance: 64 })) {
-          return { status: 'done', message: 'The End exit portal is already open.', evidence };
-        }
         if (Math.hypot(bot.entity.position.x, bot.entity.position.z) > 24 && !needsVoidBridge(bot)) {
           await travel(ctx, 0, 64, 0, 12);
           continue;
@@ -282,15 +324,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         await sleep(500);
         continue;
       }
-      dragonSeen = true;
-
-      if (isDragonPerched(dragon.position)) {
+      if (isDragonPerched(dragon.position, fountainY ?? 64)) {
         const d = dragon.position.distanceTo(bot.entity.position);
         if (d > 4.2) {
           await travel(ctx, 0, Math.round(dragon.position.y), 0, 3);
         } else {
           await bestWeaponInHand(bot);
-          await meleeStrike(bot, dragon, { crit: canJumpCrit(bot), sprintReset: true });
+          await meleeStrike(bot, dragonMeleeTarget(dragon), { crit: canJumpCrit(bot), sprintReset: true });
           await sleep(650);
         }
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 28) {

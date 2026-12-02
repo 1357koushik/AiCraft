@@ -77,12 +77,14 @@ describe('Phase 9 fight_dragon void-bridge & crystal combat helpers', () => {
   });
 
   it('chooses crystal engagement mode cleanly without dead zones and preserves perch detection', () => {
-    expect(crystalEngageMode(3.5, true)).toBe('melee');
-    expect(crystalEngageMode(4.4, false)).toBe('melee');
+    // No melee on crystals: one broken within 6 blocks blows up on the bot.
+    expect(crystalEngageMode(3.5, true)).toBe('retreat');
+    expect(crystalEngageMode(5.9, true)).toBe('retreat');
+    expect(crystalEngageMode(4.4, false)).toBe('need_bow');
     expect(crystalEngageMode(12, true)).toBe('bow');
-    expect(crystalEngageMode(28, true)).toBe('bow');
-    expect(crystalEngageMode(35, true)).toBe('approach');
-    expect(crystalEngageMode(12, false)).toBe('approach');
+    expect(crystalEngageMode(45, true)).toBe('bow');
+    expect(crystalEngageMode(70, true)).toBe('approach');
+    expect(crystalEngageMode(12, false)).toBe('need_bow');
 
     expect(isDragonPerched(new Vec3(0, 65, 2), 64)).toBe(true);
     expect(isDragonPerched(new Vec3(20, 75, 0), 64)).toBe(false);
@@ -202,3 +204,37 @@ describe('Phase 9 live plan schema validation', () => {
     expect(spec.expect.maxDeaths).toBe(0);
   });
 });
+
+describe('fight_dragon honesty', () => {
+  it('counts the fight won only when the exit portal stands in the fountain', async () => {
+    const { portalAtFountain } = await import('../../src/skills/fight_dragon.js');
+    expect(portalAtFountain([])).toBe(false);
+    // A portal somewhere else (the arena edge, a gateway) is not the win.
+    expect(portalAtFountain([{ x: 40, z: 3 }])).toBe(false);
+    expect(portalAtFountain([{ x: 1, z: -2 }, { x: 40, z: 3 }])).toBe(true);
+  });
+
+  it('measures the fountain top and uses it for the perch check', async () => {
+    const { fountainTopY, isDragonPerched } = await import('../../src/skills/fight_dragon.js');
+    const top = fountainTopY((p: Vec3) => (p.y <= 67 ? { name: 'bedrock' } : { name: 'air' }));
+    expect(top).toBe(67);
+    expect(fountainTopY(() => null)).toBeNull();
+    // On a fountain at 67, a dragon at 74 is perched; with the old assumed 64 it would not count.
+    expect(isDragonPerched(new Vec3(1, 74, 1), top!)).toBe(true);
+    expect(isDragonPerched(new Vec3(1, 74, 1), 64)).toBe(false);
+  });
+
+  it('clears open crystals before caged ones, nearest first, and spots a cage by its iron bars', async () => {
+    const { crystalCaged, crystalPlan } = await import('../../src/skills/fight_dragon.js');
+    const bars = new Set(['40,90,0']);
+    const blockAt = (p: Vec3) => ({ name: bars.has(`${p.x},${p.y},${p.z}`) ? 'iron_bars' : 'air' });
+    const caged = { id: 'caged', position: new Vec3(39.5, 90.2, 0.5) };
+    const near = { id: 'near', position: new Vec3(10.5, 80, 0.5) };
+    const far = { id: 'far', position: new Vec3(-30.5, 85, 0.5) };
+    expect(crystalCaged(blockAt, caged.position)).toBe(true);
+    expect(crystalCaged(blockAt, near.position)).toBe(false);
+    const order = crystalPlan([caged, far, near], new Vec3(0, 64, 0), (c) => crystalCaged(blockAt, c.position));
+    expect(order.map((c) => c.id)).toEqual(['near', 'far', 'caged']);
+  });
+});
+
