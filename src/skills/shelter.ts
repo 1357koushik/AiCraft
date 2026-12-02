@@ -378,6 +378,21 @@ async function yieldToReflex(ctx: Ctx): Promise<void> {
 }
 
 /** Stands the bot in the middle of its cell so a block can go in every neighbour without an overlap. */
+/** Stops, waits for the horizontal slide to die out (at most 800 ms), and centres on the cell the bot stands in. */
+async function settleOnCell(ctx: Ctx): Promise<void> {
+  const bot = ctx.bot;
+  bot.clearControlStates();
+  for (let t = 0; t < 800; t += 50) {
+    const v: any = (bot.entity as any).velocity;
+    if (!v || Math.hypot(v.x, v.z) < 0.01) break;
+    await sleep(50);
+  }
+  const here = cellOf(bot);
+  if (!hitboxInCell(bot.entity.position, here)) await centre(ctx, here);
+  bot.clearControlStates();
+  await sleep(100);
+}
+
 /** True when a player's 0.6-wide hitbox at `pos` lies inside the cell's column (a little margin kept). */
 export function hitboxInCell(pos: { x: number; z: number }, c: Cell, half = 0.3, margin = 0.02): boolean {
   const dx = Math.abs(pos.x - (c.x + 0.5));
@@ -849,6 +864,8 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
         home = cellOf(bot);
       }
       const left = home.y + PILLAR_HEIGHT - cellOf(bot).y;
+      // Still sliding from the sprint, the bot jumps off its own cell: the block does not go in, or it lands beside it.
+      await settleOnCell(ctx);
       const r = await techniquePillarUp(bot, left, ctx.signal);
       evidence.push(`pillar up ${left} (attempt ${attempt}): ${r.status}${r.reason ? ` ${r.reason}` : ''}; feet now ${key(cellOf(bot))}`);
       if (cellOf(bot).y < home.y + PILLAR_HEIGHT) await sleep(400);
