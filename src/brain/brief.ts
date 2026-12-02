@@ -40,7 +40,7 @@ done_when uses any of: "inventory": {"<item>": ">=N"} (counts held), "blocks": [
 done_when must describe the result the owner asked for, not a step on the way to it, and must not already be true before you act. If you cannot know an amount yet (what a chest holds), look first with inspect_container, or set what you know and send a stricter done_when later.
 For a done_when count of zero use "==0".
 Example of one step: {"skill": "craft", "args": {"item": "stick", "count": 4}}. Arguments always go inside "args".
-or {"notes": "...", "answer": "<your reply>"} when the task is only a question (use the inventory, state and recipes shown below; never guess game facts),
+or {"notes": "...", "answer": "<your reply>"} when the task is only a question (use the inventory, state and recipes shown below; never guess game facts). A request to give, get, make or do something is not a question: if it cannot be done in survival, reply with "give_up" (below), never "answer",
 For a question that needs a look first ("how many logs are in that chest?"), send only the look steps (inspect_container) with no done_when; you are then asked again and reply with "answer".
 or {"notes": "...", "ask_owner": "<one short question>"} only when the request is ambiguous and you need the owner to choose,
 or {"notes": "...", "give_up": "<why it cannot be done>"} when it is impossible in survival (no commands, no creative), even if you could explain it.
