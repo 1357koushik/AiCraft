@@ -214,8 +214,18 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
     let t = await walkOrBridge(ctx, target, args.range, bridged);
     // A walk can end at the next gap (the platform, then a dip between islands): bridge and walk again, a few times.
     // A walk can end at the next gap or ledge (the platform, a cliff above it): cross it and walk on, a few times.
-    for (let round = 1; !t.ok && round < 4 && inEnd(ctx.bot) && needsCrossing(ctx.bot, target) && !ctx.signal.aborted; round++) {
-      t = await walkOrBridge(ctx, target, args.range, bridged);
+    for (let round = 1; !t.ok && round < 4 && inEnd(ctx.bot) && !ctx.signal.aborted; round++) {
+      if (needsCrossing(ctx.bot, target)) {
+        t = await walkOrBridge(ctx, target, args.range, bridged);
+        continue;
+      }
+      // The pathfinder gave up with no gap in sight (it will not plan across even 3 blocks of void, so it stops on the
+      // slope short of one): walk the straight line to the gap, cross it, and walk on (phase8_end_walk, seed 42).
+      const pos = ctx.bot.entity.position.clone();
+      const b = await bridgeToward(ctx, target, 160, true);
+      bridged.push(`walked the line ${pos.distanceTo(ctx.bot.entity.position).toFixed(0)} blocks, bridged ${b.placed}${b.drops ? `, dropped ${b.drops} time(s)` : ''} (${b.stop})`);
+      if (b.stop !== 'clear' && pos.distanceTo(ctx.bot.entity.position) < 1) break;
+      t = await travel(ctx, target.x, target.y, target.z, args.range);
     }
     const evidence = [`start ${t.start}`, `end ${t.end}`, `distance left ${t.left}`, ...bridged];
     if (!t.ok && inEnd(ctx.bot)) evidence.push(`terrain ahead: ${terrainAhead(ctx.bot, target)}`);

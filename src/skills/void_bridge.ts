@@ -51,7 +51,7 @@ export function pickBridgeBlock(counts: Record<string, number>): string | null {
  * and drops onto a landing at the target's level, at most `maxBlocks` blocks. Returns how many blocks were placed, how
  * many drops were taken, and why it stopped ('clear': the next step is a walk; otherwise a reason to report).
  */
-export async function bridgeToward(ctx: SkillContext, target: { x: number; y: number; z: number }, maxBlocks = 160): Promise<{ placed: number; drops: number; stop: 'clear' | 'no_blocks' | 'blocked' | 'limit' | 'aborted' }> {
+export async function bridgeToward(ctx: SkillContext, target: { x: number; y: number; z: number }, maxBlocks = 160, walkLine = false): Promise<{ placed: number; drops: number; stop: 'clear' | 'no_blocks' | 'blocked' | 'limit' | 'aborted' }> {
   const bot = ctx.bot;
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   let placed = 0;
@@ -63,13 +63,17 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
       const step = endStep(blockAt, pos, target, bot.health);
       if (step.kind === 'walk') {
         // A gap a few cells on: the pathfinder will not plan across it, so walk the cells up to it here.
+        // walkLine: the pathfinder already gave up, so walk the straight line to the gap however far it is.
         const ahead = crossingAhead(blockAt, pos, target, bot.health);
-        if (ahead.kind === 'walk' || ahead.kind === 'blocked') return { placed, drops, stop: 'clear' };
+        if (ahead.kind === 'blocked' || (ahead.kind === 'walk' && !walkLine)) return { placed, drops, stop: 'clear' };
         const cell = nextBridgeCell(pos, target);
+        if (cell.x === Math.floor(pos.x) && cell.z === Math.floor(pos.z)) return { placed, drops, stop: 'clear' };
         const up = solid(blockAt(cell.x, Math.floor(pos.y), cell.z));
+        // Sneaking will not step down, so only sneak onto a level cell.
+        const level = solid(blockAt(cell.x, Math.floor(pos.y) - 1, cell.z));
         const dest = new Vec3(cell.x + 0.5, pos.y, cell.z + 0.5);
         await bot.lookAt(dest.offset(0, 1.6, 0), true);
-        bot.setControlState('sneak', !up);
+        bot.setControlState('sneak', !up && level);
         bot.setControlState('jump', up);
         bot.setControlState('forward', true);
         const until = Date.now() + 1500;
