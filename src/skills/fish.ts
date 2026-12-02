@@ -24,6 +24,15 @@ function findWaterSpot(bot: Bot): Vec3 | null {
   return bot.findBlock({ matching: id, maxDistance: 24, useExtraInfo: (b: any) => bot.blockAt(b.position.offset(0, 1, 0))?.name === 'air' })?.position ?? null;
 }
 
+/** Items gained between two inventory counts (a catch shows up as a gain; a rod's wear does not). */
+export function inventoryGain(before: Record<string, number>, after: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [item, n] of Object.entries(after)) if (n > (before[item] ?? 0)) out[item] = n - (before[item] ?? 0);
+  return out;
+}
+
+const total = (m: Record<string, number>) => Object.values(m).reduce((a, n) => a + n, 0);
+
 function evaluate(bot: Bot): Precondition {
   if ((bagCounts(bot).fishing_rod ?? 0) < 1) {
     return { ok: false, cause: 'missing_item', message: 'Need a fishing_rod to fish.', fix: 'craft a fishing_rod (3 sticks + 2 string)' };
@@ -57,19 +66,26 @@ export const fishSkill: SkillDefinition<FishArgs> = {
     const before = bagCounts(bot);
     const deadline = Date.now() + args.timeoutSec * 1000;
     let catches = 0;
-    for (let i = 0; i < args.count && Date.now() < deadline && !ctx.signal.aborted; i++) {
+    // A reel-in counts only when something reached the inventory: bot.fish() also resolves on an empty reel.
+    for (let cast = 0; catches < args.count && cast < args.count * 3 && Date.now() < deadline && !ctx.signal.aborted; cast++) {
       await bot.lookAt(water.offset(0.5, 0.5, 0.5), true);
+      const castBefore = bagCounts(bot);
       try {
         await Promise.race([
           bot.fish(),
           new Promise((_, rej) => setTimeout(() => rej(new Error('cast timed out')), Math.max(5000, deadline - Date.now()))),
         ]);
-        catches++;
-        await sleep(200);
       } catch (e) {
-        evidence.push(`cast ${i + 1} ended: ${(e as Error).message}`);
+        evidence.push(`cast ${cast + 1} ended: ${(e as Error).message}`);
         break;
       }
+      let got = {};
+      for (let t = 0; t < 1500 && !total(got); t += 100) {
+        await sleep(100);
+        got = inventoryGain(castBefore, bagCounts(bot));
+      }
+      if (total(got)) catches++;
+      else evidence.push(`cast ${cast + 1} reeled in nothing`);
     }
     const after = bagCounts(bot);
     const gained: string[] = [];

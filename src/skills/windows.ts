@@ -40,6 +40,123 @@ export interface ExtraStationArgs {
   choice?: number;
   rename?: string;
   fuel?: string;
+  /** Beacon: the primary effect by name (speed, haste, resistance, jump_boost, strength). */
+  effect?: string;
+  /** Beacon: the secondary effect by name (regeneration, or the primary again for level II); needs a level-4 pyramid. */
+  effect2?: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Window properties (beacon level and effects, lectern page): mineflayer does not keep them, so they are tracked here.
+// ---------------------------------------------------------------------------------------------
+
+export interface PropertyWatch {
+  /** The value of property `i` of window `windowId`, or undefined when none came. */
+  get(windowId: number, i: number): number | undefined;
+  stop(): void;
+}
+
+/** Records every window property the server sends from now on (start it before opening the window: they come at once). */
+export function watchWindowProperties(bot: Bot): PropertyWatch {
+  const byWindow = new Map<number, Map<number, number>>();
+  const client: any = (bot as any)._client;
+  const on = (p: any) => {
+    const id = Number(p?.windowId);
+    if (!byWindow.has(id)) byWindow.set(id, new Map());
+    byWindow.get(id)!.set(Number(p.property), Number(p.value));
+  };
+  client?.on?.('craft_progress_bar', on);
+  return {
+    get: (windowId, i) => byWindow.get(windowId)?.get(i),
+    stop: () => client?.removeListener?.('craft_progress_bar', on),
+  };
+}
+
+/** The registry id of a status effect given by name ("jump_boost", "minecraft:speed", "Haste"), or null. */
+export function effectIdByName(registry: any, name: string): number | null {
+  const want = name.replace(/^minecraft:/, '').replace(/[_\s]/g, '').toLowerCase();
+  const all: any[] = Object.values(registry?.effectsByName ?? registry?.effects ?? {});
+  const e = all.find((x) => String(x?.name ?? '').replace(/_/g, '').toLowerCase() === want);
+  return e && typeof e.id === 'number' ? e.id : null;
+}
+
+export interface StepIo {
+  put: (bot: Bot, win: any, item: string, dst: number, fallbackStart: number, count?: number) => Promise<number>;
+  sleep: (ms: number) => Promise<void>;
+}
+
+/** Waits up to `ms` for `cond`, checking every 50 ms. */
+async function waitFor(io: StepIo, ms: number, cond: () => boolean): Promise<boolean> {
+  for (let t = 0; t < ms; t += 50) {
+    if (cond()) return true;
+    await io.sleep(50);
+  }
+  return cond();
+}
+
+/**
+ * Pays a beacon and sets its effect, then checks the server did it: the beacon's level (property 0) must be above 0,
+ * the payment must leave the window, and properties 1 and 2 must name the effects asked for (as registry id + 1).
+ */
+export async function beaconStep(bot: Bot, win: any, prop: (i: number) => number | undefined, args: ExtraStationArgs, evidence: string[], io: StepIo): Promise<SkillOutcome> {
+  const layout = WINDOW_LAYOUTS.beacon;
+  if (!args.input) return fail('invalid_args', 'beacon needs "input" (iron_ingot, gold_ingot, diamond, emerald, netherite_ingot).', evidence);
+  const level = prop(0) ?? 0;
+  if (level < 1) {
+    return fail('blocked', 'beacon pyramid inactive: the beacon reports level 0 (it needs a full pyramid of iron, gold, emerald, diamond or netherite blocks under it and open sky above).', evidence, 'complete the pyramid under the beacon');
+  }
+  const primary = args.effect ? effectIdByName(bot.registry, args.effect) : args.choice ?? null;
+  if (primary === null) return fail('invalid_args', `beacon needs "effect" (speed, haste, resistance, jump_boost or strength)${args.effect ? `; "${args.effect}" is not an effect` : ''}.`, evidence);
+  const secondary = args.effect2 ? effectIdByName(bot.registry, args.effect2) : null;
+  if (args.effect2 && secondary === null) return fail('invalid_args', `"${args.effect2}" is not an effect.`, evidence);
+  const [start, end] = invRange(win, layout.playerStart);
+  const held = () => {
+    let n = 0;
+    for (let i = start; i < end; i++) if (at(win, i)?.name === args.input) n += at(win, i).count ?? 0;
+    return n;
+  };
+  const paidBefore = held();
+  const moved = await withInventoryLock(() => io.put(bot, win, args.input!, 0, layout.playerStart, 1));
+  if (moved < 1) return fail('missing_item', `Could not place ${args.input} into the beacon.`, evidence);
+  (bot as any)._client.write('set_beacon_effect', { primary_effect: primary, secondary_effect: secondary ?? undefined });
+  const effectsOk = () => prop(1) === primary + 1 && (secondary === null || prop(2) === secondary + 1);
+  const consumed = () => !at(win, 0) && held() === paidBefore - 1;
+  await waitFor(io, 1500, () => effectsOk() && consumed());
+  evidence.push(`beacon level ${level}; primary ${prop(1) ?? 'none'}, secondary ${prop(2) ?? 'none'} (asked ${primary + 1}${secondary !== null ? `, ${secondary + 1}` : ''}); payment ${consumed() ? 'consumed' : 'not consumed'}`);
+  const what = `${args.effect ?? `effect ${primary}`}${args.effect2 ? ` + ${args.effect2}` : ''}`;
+  if (consumed() && effectsOk()) return { status: 'done', message: `Set the beacon (level ${level}) to ${what}, paying 1 ${args.input}.`, evidence };
+  if (!consumed()) return fail('server_rejected', `The beacon did not take the ${args.input}: the effect ${what} was refused (level ${level} may be too low for it).`, evidence);
+  return fail('server_rejected', `The beacon took the ${args.input} but shows a different effect than ${what}.`, evidence);
+}
+
+const BOOKS = ['written_book', 'writable_book'];
+
+/**
+ * Presses a lectern button (1 previous page, 2 next page, 3 take the book, 100 + n go to page n) and reports what
+ * changed: the page (property 0) before and after, or the book arriving in the inventory.
+ */
+export async function lecternStep(bot: Bot, win: any, prop: (i: number) => number | undefined, args: ExtraStationArgs, evidence: string[], io: StepIo): Promise<SkillOutcome> {
+  const btn = args.choice ?? 2;
+  const pageBefore = prop(0) ?? 0;
+  const books = () => BOOKS.reduce((n, b) => n + (bagCounts(bot)[b] ?? 0), 0);
+  const booksBefore = books();
+  (bot as any)._client.write('enchant_item', { windowId: win.id, enchantment: btn });
+  if (btn === 3) {
+    await waitFor(io, 1500, () => books() > booksBefore);
+    const gained = books() - booksBefore;
+    evidence.push(`books in inventory ${booksBefore} -> ${books()}`);
+    if (gained > 0) return { status: 'done', message: 'Took the book from the lectern.', evidence };
+    return fail('blocked', 'The book did not reach the inventory (no book on the lectern, or no free slot).', evidence);
+  }
+  const target = btn >= 100 ? btn - 100 : null;
+  await waitFor(io, 1000, () => (prop(0) ?? pageBefore) !== pageBefore);
+  const pageAfter = prop(0) ?? pageBefore;
+  evidence.push(`page ${pageBefore + 1} -> ${pageAfter + 1}`);
+  if (pageAfter === pageBefore && !(target !== null && target === pageBefore)) {
+    return fail('blocked', `The lectern stayed on page ${pageBefore + 1}${btn === 1 ? ' (already the first page?)' : btn === 2 ? ' (already the last page?)' : ''}.`, evidence);
+  }
+  const delta = pageAfter - pageBefore;
+  return { status: 'done', message: `Turned the lectern from page ${pageBefore + 1} to ${pageAfter + 1} (${delta >= 0 ? '+' : ''}${delta}).`, evidence };
 }
 
 const at = (win: any, i: number): any => win?.slots?.[i] ?? null;
@@ -118,8 +235,13 @@ export async function runSpecialStation(ctx: SkillContext, args: ExtraStationArg
   if (!layout) return fail('invalid_args', `Unsupported station "${args.station}".`, evidence);
 
   let win: any = null;
+  const watch = watchWindowProperties(bot);
+  const io: StepIo = { put: putOneInto, sleep };
   try {
     win = await withInventoryLock(() => openContainer(bot, block));
+    const prop = (i: number) => watch.get(win.id, i);
+    // Properties arrive just after the window opens.
+    if (args.station === 'beacon' || args.station === 'lectern') await sleep(150);
 
     // --- Enchanting table ---
     if (args.station === 'enchanting_table') {
@@ -264,29 +386,24 @@ export async function runSpecialStation(ctx: SkillContext, args: ExtraStationArg
 
     // --- Beacon / Lectern ---
     if (args.station === 'beacon') {
-      if (!args.input) return fail('invalid_args', 'beacon needs "input" (iron_ingot, gold_ingot, diamond, emerald, netherite_ingot).', evidence);
-      const m0 = await withInventoryLock(() => putOneInto(bot, win, args.input!, 0, layout.playerStart, 1));
-      if (m0 < 1) return fail('missing_item', `Could not place ${args.input} into beacon.`, evidence);
-      (bot as any)._client.write('set_beacon_effect', { primaryEffect: args.choice ?? 1, secondaryEffect: undefined });
-      await sleep(200);
-      await safeClose(bot, win, [], layout.playerStart);
+      const out = await beaconStep(bot, win, prop, args, evidence, io);
+      await safeClose(bot, win, [0], layout.playerStart);
       win = null;
-      return { status: 'done', message: `Configured beacon with ${args.input} (effect ${args.choice ?? 1}).`, evidence };
+      return out;
     }
 
     if (args.station === 'lectern') {
-      const btn = args.choice ?? 2; // 1 prev, 2 next, 3 take book
-      (bot as any)._client.write('enchant_item', { windowId: win.id, enchantment: btn });
-      await sleep(200);
+      const out = await lecternStep(bot, win, prop, args, evidence, io);
       await safeClose(bot, win, [], layout.playerStart);
       win = null;
-      return { status: 'done', message: `Clicked lectern button ${btn}.`, evidence };
+      return out;
     }
 
     return fail('invalid_args', `Station ${args.station} is not implemented.`, evidence);
   } catch (err) {
     return fail('server_rejected', `${args.station} error: ${(err as Error).message}`, evidence);
   } finally {
+    watch.stop();
     if (win) await safeClose(bot, win, layout.inputSlots, layout.playerStart);
   }
 }

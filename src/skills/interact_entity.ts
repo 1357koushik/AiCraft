@@ -7,6 +7,36 @@ import { travel } from './go_to.js';
 import { bagCounts } from './store.js';
 import { sleep, stripNs } from './world.js';
 
+/** Watches for the server saying `entityId` is now leashed to the bot (attach_entity names the holder). */
+export function watchLeash(bot: Bot, entityId: number): { attached: () => boolean; stop: () => void } {
+  let attached = false;
+  const client: any = (bot as any)._client;
+  const on = (p: any) => {
+    if (Number(p?.entityId) === entityId && Number(p?.vehicleId) === bot.entity?.id) attached = true;
+  };
+  client?.on?.('attach_entity', on);
+  return { attached: () => attached, stop: () => client?.removeListener?.('attach_entity', on) };
+}
+
+/** A leash took only when the server attached the mob to the bot and a lead left the inventory. */
+export function leashConfirmed(o: { attached: boolean; leadsBefore: number; leadsAfter: number }): boolean {
+  return o.attached && o.leadsAfter < o.leadsBefore;
+}
+
+/** A stable text of an entity's metadata, to see whether using an item on it changed anything. */
+export function metadataKey(e: any): string {
+  try {
+    return JSON.stringify(e?.metadata ?? [], (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+  } catch {
+    return '';
+  }
+}
+
+/** Using an item on a mob worked when the item was used up or the mob's metadata changed (dyed, saddled, named...). */
+export function useItemChanged(o: { heldBefore: number; heldAfter: number; metaBefore: string; metaAfter: string }): boolean {
+  return o.heldAfter < o.heldBefore || o.metaAfter !== o.metaBefore;
+}
+
 /**
  * interact_entity: right-click / use an item on a nearby entity:
  * villager trading, taming wolves/cats/horses, mounting/dismounting (1.21.6 sneak-dismount),
@@ -201,9 +231,30 @@ export const interactEntitySkill: SkillDefinition<InteractEntityArgs> = {
     if (bot.entity.position.distanceTo(target.position) > 2.8) {
       await travel(ctx, target.position.x, target.position.y, target.position.z, 1.8);
     }
+    const leash = args.action === 'leash' ? watchLeash(bot, target.id) : null;
+    const metaBefore = metadataKey(target);
     await bot.lookAt(target.position.offset(0, (target.height ?? 1.2) * 0.6, 0), true);
     await bot.activateEntity(target).catch(() => undefined);
     await sleep(300);
+    if (leash) {
+      for (let t = 0; t < 1500 && !leash.attached(); t += 100) await sleep(100);
+      leash.stop();
+      const leadsBefore = beforeBag.lead ?? 0;
+      const leadsAfter = bagCounts(bot).lead ?? 0;
+      evidence.push(`attach_entity to the bot: ${leash.attached() ? 'yes' : 'no'}; leads ${leadsBefore} -> ${leadsAfter}`);
+      if (!leashConfirmed({ attached: leash.attached(), leadsBefore, leadsAfter })) {
+        return { status: 'failed', cause: 'blocked', message: `${target.name} was not leashed: ${leash.attached() ? 'no lead was used' : 'the server did not attach it to the bot'}.`, evidence };
+      }
+      return { status: 'done', message: `Leashed ${target.name}.`, evidence };
+    }
+    if (args.action === 'use_item') {
+      for (let t = 0; t < 600 && !useItemChanged({ heldBefore: beforeBag[tool] ?? 0, heldAfter: bagCounts(bot)[tool] ?? 0, metaBefore, metaAfter: metadataKey(target) }); t += 100) await sleep(100);
+      const heldAfter = bagCounts(bot)[tool] ?? 0;
+      const changed = useItemChanged({ heldBefore: beforeBag[tool] ?? 0, heldAfter, metaBefore, metaAfter: metadataKey(target) });
+      evidence.push(`${tool} ${beforeBag[tool] ?? 0} -> ${heldAfter}; ${target.name} metadata ${metadataKey(target) !== metaBefore ? 'changed' : 'unchanged'}`);
+      if (!changed) return { status: 'failed', cause: 'blocked', message: `Using ${tool} on ${target.name} changed nothing (the item was not used and the mob is the same).`, evidence };
+      return { status: 'done', message: `Used ${tool} on ${target.name}.`, evidence };
+    }
     if (args.action === 'shear') {
       await pickUpDrops(ctx, { radius: 5 });
       const afterShear = bagCounts(bot);

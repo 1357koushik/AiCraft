@@ -40,6 +40,10 @@ const Args = z
     fuel: z.string().min(1).transform((s) => s.replace(/^minecraft:/, '')).optional(),
     choice: z.number().int().min(0).max(200).optional(),
     rename: z.string().max(64).optional(),
+    /** Beacon: primary effect by name (speed, haste, resistance, jump_boost, strength). */
+    effect: z.string().min(1).optional(),
+    /** Beacon: secondary effect by name (regeneration, or the primary again); needs a level-4 pyramid. */
+    effect2: z.string().min(1).optional(),
     x: z.number().int().optional(),
     y: z.number().int().optional(),
     z: z.number().int().optional(),
@@ -768,7 +772,7 @@ async function runFuelOnly(ctx: SkillContext, args: UseStationArgs, fuel: string
 export const useStationSkill: SkillDefinition<UseStationArgs> = {
   name: 'use_station',
   summary:
-    'use_station {station: furnace|smoker|blast_furnace|stonecutter|enchanting_table|anvil|smithing_table|grindstone|brewing_stand|loom|cartography_table|beacon|lectern, input?, input2?, template?, count?, output?, fuel?, choice?, rename?, x?, y?, z?}: process items in any workstation (or omit input to fuel a furnace).',
+    'use_station {station: furnace|smoker|blast_furnace|stonecutter|enchanting_table|anvil|smithing_table|grindstone|brewing_stand|loom|cartography_table|beacon|lectern, input?, input2?, template?, count?, output?, fuel?, choice?, rename?, effect?, effect2?, x?, y?, z?}: process items in any workstation (or omit input to fuel a furnace). Beacon: input is the payment, effect the primary effect by name (effect2 the secondary). Lectern: choice 1 previous page, 2 next page, 3 take the book, 100+n go to page n.',
   args: Args,
   check(ctx, args) {
     const r = evaluate(ctx.bot, args);
