@@ -10,6 +10,8 @@ import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './con
 import { pickUpDrops } from './collect_drops.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
+import { hasBowAndArrows, hasLineOfSight, shootBowAt } from '../reflexes/combat.js';
+import { equipItem } from './equip.js';
 
 /**
  * hunt: kill passive farm animals for what they drop (beef, porkchop, mutton, chicken, rabbit, leather, feathers...).
@@ -38,6 +40,15 @@ import { countItems, sleep, stopMotion, stopPathfinder, stripNs } from './world.
 export const HUNTABLE = ['cow', 'mooshroom', 'pig', 'sheep', 'chicken', 'rabbit', 'goat'] as const;
 const PASSIVE_DEFAULT = HUNTABLE.filter((a) => a !== 'goat');
 
+/**
+ * Mobs hunted for what they drop when an item is asked for and no farm animal drops it: the way to ender pearls
+ * (endermen, neutral until hit) and blaze rods (blazes, which fly), and the common hostile drops. The first
+ * independent audit found pearls and blaze rods could not be obtained at all, which blocks the eyes and the End.
+ */
+export const DROP_MOBS = ['enderman', 'blaze', 'skeleton', 'stray', 'spider', 'cave_spider', 'creeper', 'zombie', 'husk', 'drowned', 'witch', 'wither_skeleton', 'slime', 'magma_cube', 'ghast', 'guardian', 'phantom'] as const;
+/** Mobs that fly or hover out of sword reach: shot with a bow when one is held. */
+const FLYING = new Set(['blaze', 'ghast', 'phantom']);
+
 const Args = z
   .object({
     animal: z.string().min(1).transform((s) => s.trim().toLowerCase().replace(/^minecraft:/, '').replace(/s$/, '')).optional(),
@@ -63,6 +74,13 @@ const DROP_WAIT_MS = 700;
 /** Animals whose loot table drops `item` (from the game's loot tables), in HUNTABLE order. */
 export function animalsDropping(item: string): string[] {
   return HUNTABLE.filter((a) => dropsOf(a).includes(item));
+}
+
+/** Who to hunt for `item`: the farm animals that drop it, else the DROP_MOBS that do. */
+export function mobsDropping(item: string): string[] {
+  const animals = animalsDropping(item);
+  if (animals.length) return animals;
+  return DROP_MOBS.filter((m) => dropsOf(m).includes(item));
 }
 
 /** What an animal drops (game loot table). */
@@ -93,10 +111,10 @@ export const isHostileName = (name: string | undefined): boolean => name !== und
 export function isHuntTarget(e: any, allowed: readonly string[] = PASSIVE_DEFAULT, bot?: Bot): boolean {
   if (!e?.position || !e.name || e.isValid === false) return false;
   if (e.type === 'player' || e.username) return false;
-  if (!allowed.includes(e.name) || !((HUNTABLE as readonly string[]).includes(e.name) || isHostileName(e.name))) return false;
+  if (!allowed.includes(e.name) || !((HUNTABLE as readonly string[]).includes(e.name) || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name))) return false;
   const nameTag = metaValue(e, metaIndex(bot, e.name, 'custom_name', 2));
   if (nameTag !== undefined && nameTag !== null && nameTag !== false && nameTag !== '') return false;
-  if (isHostileName(e.name)) return true;
+  if (isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name)) return true;
   if (metaValue(e, metaIndex(bot, e.name, 'baby', 16)) === true) return false;
   return true;
 }
@@ -118,7 +136,7 @@ export function pickTargets(entities: Iterable<any>, species: readonly string[],
     if (e.position.distanceTo(spot) <= SPARE_RADIUS) alive[e.name] = (alive[e.name] ?? 0) + 1;
     if (e.position.distanceTo(me) <= SEARCH_RADIUS && (ignored.get(e.id) ?? 0) <= now) all.push(e);
   }
-  const targets = all.filter((e) => isHostileName(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+  const targets = all.filter((e) => isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
   return { targets, alive, spared: all.length - targets.length };
 }
 
@@ -129,8 +147,8 @@ function speciesFor(args: HuntArgs): { species: string[]; error?: string } {
     }
     return { species: [args.animal] };
   }
-  const list = animalsDropping(args.item!);
-  if (!list.length) return { species: [], error: `None of the huntable animals drops ${args.item}.` };
+  const list = mobsDropping(args.item!);
+  if (!list.length) return { species: [], error: `No animal or mob this skill hunts drops ${args.item}.` };
   return { species: list };
 }
 
@@ -157,7 +175,7 @@ function heldCount(bot: Bot, item: string): number {
 export const huntSkill: SkillDefinition<HuntArgs> = {
   name: 'hunt',
   summary:
-    'hunt {animal?, item?, count, spare?=2}: kill passive farm animals (cow, mooshroom, pig, sheep, chicken, rabbit) and pick up the drops, until `count` more of `item` is held (item "beef", count 3) or, with only `animal`, `count` animals are killed. Leaves `spare` animals of a kind alive nearby. Also kills a hostile mob when you name it in `animal` ("zombie", "skeleton", "spider", "creeper"...), count = kills, spare does not apply: "kill that zombie" -> hunt {animal:"zombie", count:1}. Never touches players, pets, villagers, golems, horses, neutral mobs (endermen, piglins, wolves) or named mobs.',
+    'hunt {animal?, item?, count, spare?=2}: kill passive farm animals (cow, mooshroom, pig, sheep, chicken, rabbit) and pick up the drops, until `count` more of `item` is held (item "beef", count 3) or, with only `animal`, `count` animals are killed. Leaves `spare` animals of a kind alive nearby. Also kills a hostile mob when you name it in `animal` ("zombie", "skeleton", "spider", "creeper"...), count = kills, spare does not apply: "kill that zombie" -> hunt {animal:"zombie", count:1}. With an `item` that only mobs drop it hunts those mobs: ender_pearl -> endermen, blaze_rod -> blazes (shot with a bow when they fly out of reach), string -> spiders, bone -> skeletons. Otherwise never touches players, pets, villagers, golems, horses, neutral mobs (piglins, wolves) or named mobs.',
   args: Args,
   check: (ctx, args) => check(ctx, args),
   async run(ctx: SkillContext, args): Promise<SkillOutcome> {
@@ -193,7 +211,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       counted.add(e.id);
       kills[e.name] = (kills[e.name] ?? 0) + 1;
       // A hostile mob's drops are collected only when an item was asked for.
-      if (e.position && (args.item || !isHostileName(e.name))) pending.push(e.position.clone());
+      if (e.position && (args.item || (!isHostileName(e.name) && !(DROP_MOBS as readonly string[]).includes(e.name)))) pending.push(e.position.clone());
       ctx.log(`[hunt] killed ${e.name} (${totalKills()} so far)`);
     };
     // entityDead (the death animation) arrives before entityGone; either counts, once.
@@ -300,6 +318,16 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             await sleep(30);
             continue;
           }
+        }
+        // A blaze hovers out of sword reach: shoot it when a bow is held, from where the bot stands.
+        if (FLYING.has(e.name) && d > SWING_REACH && hasBowAndArrows(ctx.bot) && d <= 28 && hasLineOfSight(ctx.bot, e)) {
+          stopPathfinder(ctx.bot);
+          goalFor = null;
+          if (Date.now() - lastSwing >= 1200 && !(await equipItem(ctx.bot, 'bow', 'hand'))) {
+            if (await shootBowAt(ctx.bot, e)) lastSwing = Date.now();
+          }
+          await sleep(100);
+          continue;
         }
         if (d > SWING_REACH) {
           if (!(bot.pathfinder.goal && goalFor === e.id)) {

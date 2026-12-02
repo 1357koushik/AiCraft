@@ -9,7 +9,7 @@ import { chopTreeSkill } from './chop_tree.js';
 import { useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget } from './descend.js';
 import { exploreForSkill } from './explore_for.js';
-import { animalsDropping, huntSkill } from './hunt.js';
+import { mobsDropping, huntSkill } from './hunt.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -138,8 +138,8 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
       } else {
         const drop = ways.find((w) => w.kind === 'drop');
         const loot = ways.find((w) => w.kind === 'loot');
-        // Raw meat, leather, feathers, wool: passive farm animals drop them, and the hunt skill kills those.
-        if (drop && drop.kind === 'drop' && animalsDropping(target1).length) {
+        // Raw meat, leather, feathers, wool from farm animals; ender pearls, blaze rods, string, bones from mobs: hunt them.
+        if (drop && drop.kind === 'drop' && mobsDropping(target1).length) {
           await viaHunting(job, target1, need);
           continue;
         }

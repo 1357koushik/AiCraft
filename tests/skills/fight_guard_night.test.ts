@@ -16,11 +16,19 @@ describe('hunt takes a hostile mob only when it is named', () => {
   });
 
   it('never takes neutral mobs, players, pets, villagers or golems, even named, and not hostiles that were not named', () => {
-    for (const n of ['enderman', 'piglin', 'zombified_piglin', 'wolf', 'bee', 'villager', 'iron_golem', 'cat', 'player']) expect(isHuntTarget(mob(1, n, 1, 1), [n])).toBe(false);
+    for (const n of ['piglin', 'zombified_piglin', 'wolf', 'bee', 'villager', 'iron_golem', 'cat', 'player']) expect(isHuntTarget(mob(1, n, 1, 1), [n])).toBe(false);
     expect(isHuntTarget({ ...mob(1, 'zombie', 1, 1), type: 'player', username: 'Zed' }, ['zombie'])).toBe(false);
     expect(isHuntTarget(mob(1, 'zombie', 1, 1))).toBe(false); // the default list is the passive animals
     expect(isHuntTarget(mob(1, 'zombie', 1, 1, { metadata: Object.assign([], { 2: { text: 'Bob' } }) }), ['zombie'])).toBe(false); // a named mob
     expect(isHuntTarget(mob(1, 'zombie', 1, 1, { isValid: false }), ['zombie'])).toBe(false);
+  });
+
+  it('takes an enderman or a blaze only when the list names it, which only the item route (ender_pearl, blaze_rod) does', () => {
+    expect(isHuntTarget(mob(1, 'enderman', 1, 1), ['enderman'])).toBe(true);
+    expect(isHuntTarget(mob(1, 'blaze', 1, 1), ['blaze'])).toBe(true);
+    expect(isHuntTarget(mob(1, 'enderman', 1, 1))).toBe(false);
+    expect(isHuntTarget(mob(1, 'enderman', 1, 1), ['zombie'])).toBe(false);
+    expect(isHuntTarget(mob(1, 'enderman', 1, 1, { metadata: Object.assign([], { 2: { text: 'Ender' } }) }), ['enderman'])).toBe(false);
   });
 
   it('ignores spare for hostiles', () => {

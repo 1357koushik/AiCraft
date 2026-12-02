@@ -38,7 +38,7 @@ vi.mock('../../src/skills/use_station.js', () => ({
 }));
 
 import { armorScore, planArmorUpgrades } from '../../src/reflexes/armor.js';
-import { HUNTABLE, animalsDropping, isHuntTarget, pickTargets } from '../../src/skills/hunt.js';
+import { HUNTABLE, animalsDropping, isHuntTarget, mobsDropping, pickTargets } from '../../src/skills/hunt.js';
 import { obtainSkill } from '../../src/skills/obtain.js';
 import { buildRegistry } from '../../src/skills/registry.js';
 import { parseEquipment } from '../../src/oracle/probe.js';
@@ -163,7 +163,15 @@ describe('hunt arguments and precondition', () => {
     const bot = fakeBot([]);
     expect((await realHunt.check(ctx(bot), realHunt.args.parse({ animal: 'villager' }))) as any).toMatchObject({ ok: false, cause: 'invalid_args' });
     expect((await realHunt.check(ctx(bot), realHunt.args.parse({ animal: 'wolf' }))) as any).toMatchObject({ ok: false, cause: 'invalid_args' });
-    expect((await realHunt.check(ctx(bot), realHunt.args.parse({ item: 'bone' }))) as any).toMatchObject({ ok: false, cause: 'invalid_args' });
+    expect((await realHunt.check(ctx(bot), realHunt.args.parse({ item: 'diamond' }))) as any).toMatchObject({ ok: false, cause: 'invalid_args' });
+  });
+
+  it('finds the mob for a drop no farm animal gives: endermen for pearls, blazes for rods, farm animals first otherwise', () => {
+    expect(mobsDropping('ender_pearl')).toEqual(['enderman']);
+    expect(mobsDropping('blaze_rod')).toEqual(['blaze']);
+    expect(mobsDropping('bone')).toContain('skeleton');
+    expect(mobsDropping('beef')).toEqual(animalsDropping('beef'));
+    expect(mobsDropping('diamond')).toEqual([]);
   });
 
   it('says not_found_nearby with a fix when there are none, and blocked when only the spare ones are around', async () => {
@@ -229,12 +237,15 @@ describe('obtain goes through hunt for mob-only food', () => {
     expect(calls.map((c) => c.skill)).toEqual(['hunt']);
   });
 
-  it('still stops at items that only come from hostile mobs', async () => {
+  it('goes through hunt for drops that only mobs give: ender pearls and blaze rods', async () => {
     const ctx = { bot: fake.bot, signal: new AbortController().signal, log: () => undefined };
-    const out = await obtainSkill.run(ctx, obtainSkill.args.parse({ item: 'bone', count: 1 }));
-    expect(out.status).toBe('failed');
-    expect(calls).toEqual([]);
-    expect(out.fix).toMatch(/^hunt /);
+    const out = await obtainSkill.run(ctx, obtainSkill.args.parse({ item: 'ender_pearl', count: 2 }));
+    expect(out.status).toBe('done');
+    expect(calls).toEqual([{ skill: 'hunt', args: { item: 'ender_pearl', count: 2 } }]);
+    calls.length = 0;
+    const rods = await obtainSkill.run(ctx, obtainSkill.args.parse({ item: 'blaze_rod', count: 1 }));
+    expect(rods.status).toBe('done');
+    expect(calls.map((c) => c.skill)).toEqual(['hunt']);
   });
 });
 
