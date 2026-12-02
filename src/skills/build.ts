@@ -18,6 +18,8 @@ import { Precondition, ProgressWatchdog, SkillContext, SkillDefinition, SkillOut
 import { placeSkill } from './place.js';
 import { travel } from './go_to.js';
 import { sleep, stripNs } from './world.js';
+import { CONTAINER_RE, closeContainer, moveItems, openContainer } from './container_io.js';
+import { withInventoryLock } from '../actions/reliable_craft.js';
 
 /**
  * build: construct a block blueprint, a layered parametric design (with resumable section progress),
@@ -40,7 +42,10 @@ const Args = z
     schematicPath: z.string().min(1).optional(),
     survey: z.boolean().default(true),
     chunkSize: z.number().int().min(1).max(256).default(16),
-    maxBlocks: z.number().int().min(1).max(2048).optional(),
+    // Compiled designs can be large (a 2,000+ block tower); only an explicit blocks[] list is capped, for the reply size.
+    maxBlocks: z.number().int().min(1).max(100000).optional(),
+    /** Chests to restock building materials from between chunks; without these, containers within 24 blocks are used. */
+    chests: z.array(z.object({ x: z.number().int(), y: z.number().int(), z: z.number().int() })).max(8).optional(),
     pattern: z.enum(['snow_golem', 'iron_golem']).optional(),
     x: z.number().int().optional(),
     y: z.number().int().optional(),
@@ -71,6 +76,8 @@ export function resolveBuildId(args: Pick<BuildArgs, 'id' | 'design' | 'library'
 const FACES = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
 const REPLACEABLE = /^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava|short_grass|tall_grass|fern|large_fern|snow)$/;
 const keyOf = (b: { x: number; y: number; z: number }) => `${b.x},${b.y},${b.z}`;
+/** Containers this close are restocked from between chunks when the args name none. */
+const RESTOCK_RADIUS = 24;
 
 function resolveBlocks(args: BuildArgs): { blocks: BlueprintBlock[]; error?: string } {
   if (args.pattern) {
@@ -115,7 +122,64 @@ function countEntitiesNear(bot: Bot, type: string, center: Vec3, radius: number)
   return n;
 }
 
-function evaluate(bot: Bot, args: BuildArgs): Precondition & { blocks?: BlueprintBlock[] } {
+/** Containers to restock from: the ones named in the args, else every container within RESTOCK_RADIUS, nearest first. */
+function restockSources(bot: Bot, args: Pick<BuildArgs, 'chests'>): Vec3[] {
+  if (args.chests?.length) return args.chests.map((c) => new Vec3(c.x, c.y, c.z));
+  const me = bot.entity?.position;
+  if (!me || typeof (bot as any).findBlocks !== 'function') return [];
+  const ids = Object.values((bot.registry as any).blocksByName as Record<string, any>).filter((b) => CONTAINER_RE.test(b.name)).map((b) => b.id);
+  return (bot.findBlocks({ matching: ids, maxDistance: RESTOCK_RADIUS, count: 16 }) as Vec3[]).sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+}
+
+/** The materials still needed for the next `chunkSize` blocks, after what the bot holds. */
+export function chunkShortfall(pending: BlueprintBlock[], chunkSize: number, held: Record<string, number>): Record<string, number> {
+  return missingMaterials(billOfMaterials(pending.slice(0, chunkSize)), held);
+}
+
+/** Takes what the next chunk lacks from the restock containers, nearest first. Returns what was taken. */
+async function restock(ctx: SkillContext, need: Record<string, number>, sources: Vec3[], evidence: string[]): Promise<Record<string, number>> {
+  const bot = ctx.bot;
+  const taken: Record<string, number> = {};
+  const still = { ...need };
+  for (const pos of sources) {
+    if (!Object.values(still).some((n) => n > 0) || ctx.signal.aborted) break;
+    const block = bot.blockAt(pos);
+    if (!block || !CONTAINER_RE.test(block.name)) continue;
+    if (bot.entity.position.distanceTo(pos.offset(0.5, 0.5, 0.5)) > 4) {
+      const t = await travel(ctx, pos.x, pos.y, pos.z, 3);
+      if (!t.ok) {
+        evidence.push(`restock: could not reach the container at ${pos}: ${t.message}`);
+        continue;
+      }
+    }
+    await withInventoryLock(async () => {
+      let win: any;
+      try {
+        win = await openContainer(bot, block);
+      } catch (err) {
+        evidence.push(`restock: could not open the container at ${pos}: ${(err as Error).message}`);
+        return;
+      }
+      try {
+        for (const [name, n] of Object.entries(still)) {
+          if (n <= 0) continue;
+          const r = await moveItems(bot, win, name, n, 'out', ctx.signal);
+          if (r.moved > 0) {
+            taken[name] = (taken[name] ?? 0) + r.moved;
+            still[name] = n - r.moved;
+          }
+        }
+      } finally {
+        await closeContainer(bot, win);
+      }
+    });
+  }
+  const got = Object.entries(taken).map(([k, n]) => `${n} ${k}`).join(', ');
+  evidence.push(`restock: took ${got || 'nothing'}${Object.values(still).some((n) => n > 0) ? `; still short ${Object.entries(still).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ')}` : ''}`);
+  return taken;
+}
+
+function evaluate(bot: Bot, args: BuildArgs): Precondition & { blocks?: BlueprintBlock[]; note?: string } {
   const resolved = resolveBlocks(args);
   if (resolved.error) return { ok: false, cause: 'invalid_args', message: resolved.error };
   const blocks = resolved.blocks;
@@ -137,19 +201,23 @@ function evaluate(bot: Bot, args: BuildArgs): Precondition & { blocks?: Blueprin
   const remaining = args.pattern
     ? blocks
     : blocks.filter((b) => !doneKeys.has(keyOf(b)) && !blockMatchesWant(bot, b));
-  const bom = billOfMaterials(remaining);
-  const short = missingMaterials(bom, bagCounts(bot));
-  const missingEntries = Object.entries(short);
-  if (missingEntries.length) {
-    const summary = missingEntries.map(([item, n]) => `${n} ${item}`).join(', ');
+  const held = bagCounts(bot);
+  const fmt = (m: Record<string, number>) => Object.entries(m).map(([item, n]) => `${n} ${item}`).join(', ');
+  const all = missingMaterials(billOfMaterials(remaining), held);
+  // Golems need every block at once. A structure needs only the next chunk in hand: the rest can come from chests
+  // between chunks, so a 2,000-block build does not have to fit in the inventory.
+  const short = args.pattern ? all : chunkShortfall(remaining, args.chunkSize, held);
+  const note = Object.keys(all).length ? `the whole build still needs ${fmt(all)}` : undefined;
+  if (Object.keys(short).length && (args.pattern || !restockSources(bot, args).length)) {
+    const [first] = Object.entries(short);
     return {
       ok: false,
       cause: 'missing_item',
-      message: `Missing building materials: ${summary}.`,
-      fix: `obtain ${missingEntries[0][1]} ${missingEntries[0][0]}`,
+      message: `Missing building materials${args.pattern ? '' : ' for the next chunk'}: ${fmt(short)}.${note && !args.pattern ? ` (${note}.)` : ''}`,
+      fix: `obtain ${first[1]} ${first[0]}, or put the materials in a chest within ${RESTOCK_RADIUS} blocks`,
     };
   }
-  return { ok: true, blocks };
+  return { ok: true, blocks, note };
 }
 
 export const buildSkill: SkillDefinition<BuildArgs> = {
@@ -228,12 +296,38 @@ export const buildSkill: SkillDefinition<BuildArgs> = {
     }
 
     const pending = allBlocks.filter((b) => !completed.has(keyOf(b)));
+    if (pre.note) evidence.push(pre.note);
+    const sources = restockSources(bot, args);
+    const resumeText = buildId ? `; resume id ${buildId}` : '';
+    const status = () => `placed ${completed.size} of ${allBlocks.length}${resumeText}`;
+    let sinceRestock = 0;
     const watchdog = new ProgressWatchdog(90000, 0, false);
     const maxAttempts = Math.max(pending.length * 3, 12);
     let attempts = 0;
 
     while (pending.length > 0 && !ctx.signal.aborted && !watchdog.stuck && attempts++ < maxAttempts) {
       if (args.maxBlocks !== undefined && placed.length >= args.maxBlocks) break;
+      // At each chunk boundary, make sure the next chunk's materials are in hand.
+      if (sinceRestock === 0 || sinceRestock >= args.chunkSize) {
+        sinceRestock = 0;
+        const short = chunkShortfall(pending, args.chunkSize, bagCounts(bot));
+        if (Object.keys(short).length) {
+          await restock(ctx, short, sources, evidence);
+          const still = chunkShortfall(pending, args.chunkSize, bagCounts(bot));
+          if (Object.keys(still).length) {
+            if (buildId) saveBuildProgress({ id: buildId, total: allBlocks.length, completed: [...completed], updatedAt: Date.now() });
+            const what = Object.entries(still).map(([k, n]) => `${n} ${k}`).join(', ');
+            return {
+              status: placed.length ? 'partial' : 'failed',
+              cause: 'missing_item',
+              message: `Out of materials: ${status()}; the next chunk needs ${what}.`,
+              fix: `obtain ${what} (or stock a chest within ${RESTOCK_RADIUS} blocks), then build again to resume`,
+              evidence,
+              worldDelta: { placed, broken: [] },
+            };
+          }
+        }
+      }
       // Pick the lowest-y pending block that already touches a solid face, nearest to the bot.
       const me = bot.entity.position;
       let idx = pending.findIndex((b) => hasSupportFace(bot, b));
@@ -276,12 +370,13 @@ export const buildSkill: SkillDefinition<BuildArgs> = {
       const r = await runSkill(placeSkill, ctx, { item: b.block, x: b.x, y: b.y, z: b.z });
       if (r.status === 'interrupted') {
         if (buildId) saveBuildProgress({ id: buildId, total: allBlocks.length, completed: [...completed], updatedAt: Date.now() });
-        return { status: 'interrupted', cause: 'interrupted', message: `Build interrupted after placing ${placed.length} block(s) (${pending.length} left).`, evidence, worldDelta: { placed, broken: [] } };
+        return { status: 'interrupted', cause: 'interrupted', message: `Build interrupted: ${status()}.`, evidence, worldDelta: { placed, broken: [] } };
       }
       if (r.status === 'done' || blockMatchesWant(bot, b)) {
         placed.push(b);
         completed.add(keyOf(b));
         pending.splice(idx, 1);
+        sinceRestock++;
         watchdog.report(placed.length);
         if (buildId && placed.length % args.chunkSize === 0) {
           saveBuildProgress({ id: buildId, total: allBlocks.length, completed: [...completed], updatedAt: Date.now() });
@@ -306,7 +401,7 @@ export const buildSkill: SkillDefinition<BuildArgs> = {
       return {
         status: 'partial',
         cause: 'interrupted',
-        message: `Built chunk of ${placed.length} block(s); ${pending.length} block(s) remaining for resume.`,
+        message: `Built a chunk of ${placed.length}: ${status()}.`,
         evidence,
         worldDelta: { placed, broken: [] },
       };
@@ -314,7 +409,7 @@ export const buildSkill: SkillDefinition<BuildArgs> = {
     return {
       status: placed.length > 0 ? 'partial' : 'failed',
       cause: 'blocked',
-      message: `Placed ${placed.length} block(s); ${pending.length} block(s) could not be placed.`,
+      message: `${status()}; ${pending.length} block(s) could not be placed.`,
       fix: 'clear obstructions around the build site or supply missing blocks',
       evidence,
       worldDelta: { placed, broken: [] },
