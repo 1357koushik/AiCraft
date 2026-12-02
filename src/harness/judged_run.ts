@@ -86,6 +86,24 @@ function stampNow(): string {
   return new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '_');
 }
 
+/**
+ * Creates the run folder atomically. Runs started in the same second (parallel slots) get "-2", "-3", ... instead of
+ * sharing a folder and overwriting each other's evidence.
+ */
+export function claimRunDir(runsRoot: string, base: string): { runId: string; runDir: string } {
+  fs.mkdirSync(runsRoot, { recursive: true });
+  for (let n = 1; ; n++) {
+    const runId = n === 1 ? base : `${base}-${n}`;
+    const runDir = path.join(runsRoot, runId);
+    try {
+      fs.mkdirSync(runDir);
+      return { runId, runDir };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+}
+
 export function errorVerdict(message: string): Verdict {
   const now = new Date().toISOString();
   return { status: 'ERROR', reason: message, checks: [], assists: [], deaths: 0, deathMessages: [], discrepancies: [], startedAt: now, endedAt: now, durationSec: 0, finalSnapshot: null };
@@ -120,9 +138,7 @@ export async function runJudged(
   const ownerName = spec.owner ? spec.owner.name ?? DEFAULT_OWNER_NAME : undefined;
   if (!ownerName && (spec.expect.ownerInventory || spec.expect.nearOwner || spec.expect.ownerDamageTakenMax !== undefined)) throw new Error('ownerInventory, nearOwner and ownerDamageTakenMax need an "owner" block in the task.');
 
-  const runId = `${spec.kind}_${stampNow()}_${spec.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}`;
-  const runDir = path.resolve(logDir('runs', runId));
-  fs.mkdirSync(runDir, { recursive: true });
+  const { runId, runDir } = claimRunDir(path.resolve(logDir('runs')), `${spec.kind}_${stampNow()}_${spec.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}`);
   for (const [name, content] of Object.entries(opts.extraFiles ?? {})) {
     fs.writeFileSync(path.join(runDir, name), JSON.stringify(content, null, 2));
   }
@@ -133,6 +149,8 @@ export async function runJudged(
   };
 
   const server = new HarnessServer({ players: ownerName ? [botName, ownerName] : [botName] });
+  // The slot decides the instance folder and ports, so it is claimed before the world is made.
+  await server.claim(log);
   server.ensureInstance();
   const world = { name: runId, seed: spec.seed, checkpointDir: spec.checkpoint, properties: spec.properties };
   server.prepareWorld(world);

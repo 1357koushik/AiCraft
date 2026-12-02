@@ -21,7 +21,9 @@
     "companion": "tsx src/companion/main.ts",
     "companion:test": "tsx scripts/run_companion.ts",
     "coverage": "tsx scripts/check_coverage.ts",
-    "matrix": "tsx scripts/run_matrix.ts"
+    "matrix": "tsx scripts/run_matrix.ts",
+    "analyze:guard": "tsx scripts/owner_damage_timeline.ts",
+    "harness:lock": "tsx scripts/harness_lock.ts"
   },
   "keywords": [
     "minecraft",

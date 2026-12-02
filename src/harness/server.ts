@@ -5,6 +5,7 @@ import net from 'net';
 import path from 'path';
 import { connectRconWithRetry, RconClient } from '../oracle/rcon.js';
 import { offlinePlayerUuid } from '../oracle/uuid.js';
+import { claimSlot, slotConfigFromEnv, slotDir, slotPorts } from './slots.js';
 
 /**
  * Runs a dedicated vanilla server instance for judged runs, separate from the
@@ -90,23 +91,62 @@ export function formatProperties(props: Record<string, string>): string {
 
 export class HarnessServer {
   readonly jarPath: string;
-  readonly instanceDir: string;
+  /** The slot's folder and ports; set by claim() in pool mode. */
+  instanceDir: string;
   readonly javaPath: string;
-  readonly port: number;
-  readonly rconPort: number;
+  port: number;
+  rconPort: number;
   readonly kitDir: string;
   private readonly maxMemory: string;
   private readonly players: string[];
+  /** A fixed folder or port was asked for: one slot, the old single lock. Otherwise runs share a pool of slots. */
+  private readonly fixed: boolean;
+  private releaseSlot: (() => void) | null = null;
+  private child: ChildProcess | null = null;
+  private readonly onSignal = () => {
+    this.child?.kill();
+    this.releaseSlot?.();
+    process.exit(130);
+  };
+  private readonly onExit = () => {
+    this.child?.kill();
+    this.releaseSlot?.();
+  };
 
   constructor(options: HarnessServerOptions) {
     this.jarPath = resolve(options.jarPath ?? process.env.HARNESS_SERVER_JAR ?? 'server/server.jar');
-    this.instanceDir = resolve(options.instanceDir ?? process.env.HARNESS_SERVER_DIR ?? 'runtime/server');
+    this.fixed = Boolean(options.instanceDir ?? process.env.HARNESS_SERVER_DIR ?? options.port ?? options.rconPort);
+    this.instanceDir = resolve(options.instanceDir ?? process.env.HARNESS_SERVER_DIR ?? slotDir('runtime', 0));
     this.javaPath = options.javaPath ?? process.env.HARNESS_JAVA ?? 'java';
-    this.port = options.port ?? 25565;
-    this.rconPort = options.rconPort ?? 25575;
+    this.port = options.port ?? slotPorts(0).port;
+    this.rconPort = options.rconPort ?? slotPorts(0).rconPort;
     this.maxMemory = options.maxMemory ?? '2G';
     this.kitDir = resolve(options.kitDir ?? 'server-kit');
     this.players = options.players;
+  }
+
+  /**
+   * Takes a server slot (its folder and ports) before the instance and world are prepared, waiting for one if all are
+   * busy or memory is short. Released when the server stops or the process ends. Does nothing in fixed mode.
+   */
+  async claim(log: (line: string) => void = (l) => console.log(l)): Promise<void> {
+    if (this.fixed || this.releaseSlot) return;
+    const waitMs = Number(process.env.HARNESS_LOCK_WAIT_SEC ?? 1800) * 1000;
+    const c = await claimSlot(slotConfigFromEnv(resolve('runtime')), { waitMs, log });
+    this.instanceDir = c.dir;
+    this.port = c.port;
+    this.rconPort = c.rconPort;
+    this.releaseSlot = () => {
+      c.release();
+      this.releaseSlot = null;
+      process.off('SIGINT', this.onSignal);
+      process.off('SIGTERM', this.onSignal);
+      process.off('exit', this.onExit);
+    };
+    process.once('SIGINT', this.onSignal);
+    process.once('SIGTERM', this.onSignal);
+    process.once('exit', this.onExit);
+    if (c.slot > 0) log(`[harness] using server slot ${c.slot} (port ${c.port}, RCON ${c.rconPort})`);
   }
 
   /** Creates the instance folder: EULA (copied, never accepted on your behalf), whitelist, no ops, RCON password. */
@@ -268,7 +308,8 @@ export class HarnessServer {
 
   /** Starts the server on the given world and waits until RCON answers. */
   async start(world: WorldOptions, opts: { stdoutPath?: string; readyTimeoutMs?: number } = {}): Promise<RunningServer> {
-    const releaseLock = await this.acquireLock();
+    if (!this.fixed) await this.claim();
+    const releaseLock = this.fixed ? await this.acquireLock() : () => this.releaseSlot?.();
     try {
       return await this.startLocked(world, opts, releaseLock);
     } catch (err) {
@@ -293,6 +334,7 @@ export class HarnessServer {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
+    this.child = child;
     const out = opts.stdoutPath ? fs.createWriteStream(opts.stdoutPath, { flags: 'a' }) : null;
     child.stdout?.on('data', (d) => out?.write(d));
     child.stderr?.on('data', (d) => out?.write(d));
