@@ -2,7 +2,7 @@
  * Runs a companion task: the scripted owner gives tasks in chat; the companion hears, queues and runs them;
  * the server judges the world, and the server's chat log judges what the bot said.
  *
- *   npm run companion:test -- companion_tasks/chat_queue.json [--seeds a,b,c] [--repeat n]
+ *   npm run companion:test -- scenarios/companion/chat_queue.json [--seeds a,b,c] [--repeat n]
  */
 import fs from 'fs';
 import path from 'path';
@@ -11,11 +11,22 @@ import { BatchRunResult, formatBatchMarkdown, summarizeBatch } from '../src/harn
 import { errorVerdict } from '../src/harness/judged_run.js';
 import { logDir } from '../src/utils/paths.js';
 
+function resolveCompanionPath(input?: string): string | undefined {
+  if (!input) return undefined;
+  if (fs.existsSync(input)) return input;
+  const normalized = input.replace(/\\/g, '/');
+  if (normalized.startsWith('companion_tasks/')) {
+    const candidate = path.join('scenarios/companion', normalized.slice('companion_tasks/'.length));
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return input;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const file = args.shift();
+  const file = resolveCompanionPath(args.shift());
   if (!file || !fs.existsSync(file)) {
-    console.log('Usage: npm run companion:test -- <companion_task.json> [--seeds a,b,c] [--repeat n]');
+    console.log('Usage: npm run companion:test -- <scenarios/companion/task.json> [--seeds a,b,c] [--repeat n]');
     process.exit(2);
   }
   const spec = loadCompanionSpec(file);

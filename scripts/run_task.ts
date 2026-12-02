@@ -1,11 +1,11 @@
 /**
  * Runs the real agent on one task and judges it with server-side evidence only.
  *
- *   npm run task -- tasks/stone_pickaxe.json
+ *   npm run task -- scenarios/legacy/stone_pickaxe.json
  *   npm run task -- "craft a wooden pickaxe" --seed 42 --timeout 5m --expect-item "wooden_pickaxe>=1"
  *   (quote comparisons: an unquoted > is a shell redirect)
  *
- *   npm run task -- tasks/wooden_pickaxe.json --repeat 5 --seeds 1,2,3
+ *   npm run task -- scenarios/legacy/wooden_pickaxe.json --repeat 5 --seeds 1,2,3
  *
  * Exit code (single run): 0 PASS · 1 FAIL / ASSISTED / UNVERIFIED · 2 ERROR
  * Exit code (batch, more than one run): 0 if every run is PASS, else 1
@@ -72,11 +72,15 @@ async function main() {
   const args = process.argv.slice(2);
   if (args.length === 0 || args.includes('--help')) usage();
 
-  const target = args.shift()!;
+  const rawTarget = args.shift()!;
+  const resolvedTarget =
+    rawTarget.replace(/\\/g, '/').startsWith('tasks/') && !fs.existsSync(rawTarget)
+      ? path.join('scenarios/legacy', rawTarget.replace(/\\/g, '/').slice('tasks/'.length))
+      : rawTarget;
   const spec: TaskSpec =
-    target.endsWith('.json') && fs.existsSync(target)
-      ? loadTaskFile(target)
-      : { id: 'adhoc', text: target, timeoutSec: 600, expect: {} };
+    resolvedTarget.endsWith('.json') && fs.existsSync(resolvedTarget)
+      ? loadTaskFile(resolvedTarget)
+      : { id: 'adhoc', text: rawTarget, timeoutSec: 600, expect: {} };
   const expect: TaskExpectations = spec.expect ?? {};
   let keepServer = false;
   let repeat = 1;

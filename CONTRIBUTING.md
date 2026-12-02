@@ -2,7 +2,7 @@
 
 Thanks for taking the time to help. This guide covers how to report a problem, how to propose a change, and what a pull request needs before it can be merged.
 
-If you are new here, read the README, then the "Known issues" section of [STATUS.md](STATUS.md). Most open work is listed there with the run that showed it.
+If you are new here, read the README, then the "Known issues" section of [docs/STATUS.md](docs/STATUS.md). Most open work is listed there with the run that showed it.
 
 ## Ground rules
 
@@ -51,7 +51,7 @@ For live tests you also need Java 21 and the official Minecraft 1.21.6 server ja
 3. Follow the code style already in the file you are editing. The project uses strict TypeScript; `npm run typecheck` must pass.
 4. Add or update unit tests in `tests/` for new logic. Tests use vitest and plain objects for the bot; see `tests/skill_contract.test.ts` and `tests/standing_orders.test.ts` for the pattern.
 5. Run the live tests that cover your change (below).
-6. Update [STATUS.md](STATUS.md) when a result changes, with the numbers from your runs.
+6. Update [docs/STATUS.md](docs/STATUS.md) when a result changes, with the numbers from your runs.
 
 ### Writing a skill
 
@@ -70,9 +70,9 @@ Register the skill in `src/skills/registry.ts` only once it has passed its live 
 The harness starts a fresh seeded server for each run, runs the setup, measures the bot and writes a verdict judged only from server-side evidence.
 
 ```bash
-npm run plan -- plans/<file>.json --seeds 20261109,7,42             # a skill with hand-written steps
-npm run brain -- brain_tasks/<file>.json --seeds 20261109,7,42      # a request through the LLM
-npm run companion:test -- companion_tasks/<file>.json               # an owner speaking in chat
+npm run plan -- scenarios/plans/<file>.json --seeds 20261109,7,42   # a skill with hand-written steps
+npm run brain -- scenarios/brain/<file>.json --seeds 20261109,7,42   # a request through the LLM
+npm run companion:test -- scenarios/companion/<file>.json   # an owner speaking in chat
 ```
 
 Changes that affect behaviour should pass on all three seeds (20261109, 7 and 42). If a run fails, find the cause in its run folder before changing anything. Do not loosen an expectation to make a failing run pass; if the expectation itself was wrong, say why in the pull request.

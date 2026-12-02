@@ -1,8 +1,8 @@
 /**
  * Runs a task in plain words through the LLM decision loop on a fresh, judged world.
  *
- *   npm run brain -- brain_tasks/stone_pickaxe.json
- *   npm run brain -- brain_tasks/stone_pickaxe.json --seeds 20261109,7,42 --repeat 3
+ *   npm run brain -- scenarios/brain/stone_pickaxe.json
+ *   npm run brain -- scenarios/brain/stone_pickaxe.json --seeds 20261109,7,42 --repeat 3
  *
  * Exit code: 0 if every run is PASS, 1 otherwise.
  */
@@ -12,6 +12,17 @@ import { loadBrainTask, runBrainTask } from '../src/harness/brain_runner.js';
 import { BatchRunResult, formatBatchMarkdown, summarizeBatch } from '../src/harness/batch.js';
 import { errorVerdict } from '../src/harness/judged_run.js';
 import { logDir } from '../src/utils/paths.js';
+
+function resolveBrainPath(input?: string): string | undefined {
+  if (!input) return undefined;
+  if (fs.existsSync(input)) return input;
+  const normalized = input.replace(/\\/g, '/');
+  if (normalized.startsWith('brain_tasks/')) {
+    const candidate = path.join('scenarios/brain', normalized.slice('brain_tasks/'.length));
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return input;
+}
 
 async function loadRequirements() {
   try {
@@ -25,9 +36,9 @@ async function loadRequirements() {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const file = args.shift();
+  const file = resolveBrainPath(args.shift());
   if (!file || !fs.existsSync(file)) {
-    console.log('Usage: npm run brain -- <task.json> [--seeds a,b,c] [--repeat n]');
+    console.log('Usage: npm run brain -- <scenarios/brain/task.json> [--seeds a,b,c] [--repeat n]');
     process.exit(2);
   }
   const spec = loadBrainTask(file);

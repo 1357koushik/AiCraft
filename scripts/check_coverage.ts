@@ -54,7 +54,7 @@ export interface CoverageResult {
 }
 
 /** Section numbers that exist as a "## N." or "### N." heading. */
-export function loadCatalogueSections(file = path.join(ROOT, 'CAPABILITIES.md')): Set<number> {
+export function loadCatalogueSections(file = path.join(ROOT, 'docs', 'CAPABILITIES.md')): Set<number> {
   const text = fs.readFileSync(file, 'utf8');
   const sections = new Set<number>();
   for (const m of text.matchAll(/^#{2,3} (\d+)\./gm)) sections.add(Number(m[1]));

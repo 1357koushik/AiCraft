@@ -1,8 +1,8 @@
 /**
  * Runs a hand-written step plan with a bare bot (no agent, no LLM) on a fresh, judged world.
  *
- *   npm run plan -- plans/stone_pickaxe.json
- *   npm run plan -- plans/stone_pickaxe.json --seeds 20261109,7,42 --repeat 3
+ *   npm run plan -- scenarios/plans/stone_pickaxe.json
+ *   npm run plan -- scenarios/plans/stone_pickaxe.json --seeds 20261109,7,42 --repeat 3
  *
  * Exit code: 0 if every run is PASS, 1 otherwise.
  */
@@ -13,11 +13,22 @@ import { BatchRunResult, formatBatchMarkdown, summarizeBatch } from '../src/harn
 import type { Verdict } from '../src/oracle/session.js';
 import { logDir } from '../src/utils/paths.js';
 
+function resolvePlanPath(input?: string): string | undefined {
+  if (!input) return undefined;
+  if (fs.existsSync(input)) return input;
+  const normalized = input.replace(/\\/g, '/');
+  if (normalized.startsWith('plans/')) {
+    const candidate = path.join('scenarios', normalized);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return input;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const file = args.shift();
+  const file = resolvePlanPath(args.shift());
   if (!file || !fs.existsSync(file)) {
-    console.log('Usage: npm run plan -- <plan.json> [--seeds a,b,c] [--repeat n]');
+    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n]');
     process.exit(2);
   }
   const spec = loadPlanFile(file);

@@ -1,6 +1,6 @@
 # Project charter (for contributors and coding agents)
 
-> The README describes the project for users. This file sets out the design rules the code is held to. For what works today and how it was checked, see [STATUS.md](../STATUS.md).
+> The README describes the project for users. This file sets out the design rules the code is held to. For what works today and how it was checked, see [STATUS.md](STATUS.md).
 
 ## Project mission
 

@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/1357koushik/AiCraft/security/advisories/new
     about: Report security problems privately, not in a public issue.
   - name: What works today
-    url: https://github.com/1357koushik/AiCraft/blob/main/STATUS.md
+    url: https://github.com/1357koushik/AiCraft/blob/main/docs/STATUS.md
     about: Check STATUS.md and its known issues before opening a new one.

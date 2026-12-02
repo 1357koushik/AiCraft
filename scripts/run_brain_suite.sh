@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs every task in brain_tasks/ (except the long stone_pickaxe) and prints one line per run, from verdict.json.
+# Runs every task in scenarios/brain/ (except the long stone_pickaxe) and prints one line per run, from verdict.json.
 # Extra flags (e.g. --seeds a,b,c --repeat n) are passed to run_brain.ts.
 cd "$(dirname "$0")/.."
-for f in brain_tasks/*.json; do
+for f in scenarios/brain/*.json; do
   id=$(basename "$f" .json)
   [ "$id" = "stone_pickaxe" ] && continue
   out=$(npx tsx scripts/run_brain.ts "$f" "$@" 2>&1)
