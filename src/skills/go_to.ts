@@ -6,7 +6,7 @@ import { getPlaces, normalizeName } from '../memory/places.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, FailureCause } from './contract.js';
 import { crossWaterByBoat } from './boat.js';
 import { Vec3 } from 'vec3';
-import { bridgeToward, dropSurvivable, ledgeToward, voidBetween } from './void_bridge.js';
+import { bridgeToward, endStep, voidBetween } from './void_bridge.js';
 import { sleep } from './world.js';
 
 /**
@@ -141,6 +141,13 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
 
 const inEnd = (bot: Bot) => String((bot as any).game?.dimension ?? '').includes('the_end');
 
+/** The next End crossing step toward `target` from where the bot stands: 'walk', 'bridge' or 'drop'. */
+function endStepOf(bot: Bot, target: { x: number; y: number; z: number }): string {
+  const p = bot.entity?.position;
+  if (!p) return 'walk';
+  return endStep((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, p, target, bot.health).kind;
+}
+
 function voidAheadOf(bot: Bot, target: { x: number; z: number }): boolean {
   const p = bot.entity?.position;
   if (!p) return false;
@@ -149,32 +156,11 @@ function voidAheadOf(bot: Bot, target: { x: number; z: number }): boolean {
 
 /** In the End, bridges first when the way ahead crosses the void, then walks. Notes what it bridged in `bridged`. */
 async function walkOrBridge(ctx: SkillContext, target: { x: number; y: number; z: number }, range: number, bridged: string[]): Promise<TravelResult> {
-  if (inEnd(ctx.bot) && voidAheadOf(ctx.bot, target)) {
+  if (inEnd(ctx.bot) && (voidAheadOf(ctx.bot, target) || endStepOf(ctx.bot, target) !== 'walk')) {
     const b = await bridgeToward(ctx, target);
-    bridged.push(`bridged ${b.placed} block(s) over the void (${b.stop === 'clear' ? 'reached ground' : b.stop === 'no_blocks' ? 'no blocks left' : b.stop})`);
+    bridged.push(`bridged ${b.placed} block(s) over the void${b.drops ? ` and dropped ${b.drops} time(s)` : ''} (${b.stop === 'clear' ? 'reached ground' : b.stop === 'no_blocks' ? 'no blocks left' : b.stop})`);
   }
   return travel(ctx, target.x, target.y, target.z, range);
-}
-
-/**
- * In the End with the target below: step off a ledge toward it when the landing is at most MAX_DROP down and the fall
- * leaves the bot with health to spare. Returns a note when it dropped, else null.
- */
-async function stepDownLedge(ctx: SkillContext, target: { x: number; y: number; z: number }): Promise<string | null> {
-  const bot = ctx.bot;
-  const blockAt = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
-  const from = bot.entity.position;
-  const ledge = ledgeToward(blockAt, from, target);
-  if (!ledge || !dropSurvivable(ledge.drop, bot.health)) return null;
-  const startY = from.y;
-  await bot.lookAt(new Vec3(ledge.cell.x + 0.5, from.y + 1.6, ledge.cell.z + 0.5), true);
-  bot.setControlState('forward', true);
-  const until = Date.now() + 2500;
-  while (Date.now() < until && !ctx.signal.aborted && bot.entity.position.y > startY - 1) await sleep(50);
-  bot.setControlState('forward', false);
-  // Wait to land.
-  for (let i = 0; i < 40 && !(bot.entity as any).onGround && !ctx.signal.aborted; i++) await sleep(50);
-  return `stepped down a ${ledge.drop}-block ledge toward the target (now at y ${Math.floor(bot.entity.position.y)})`;
 }
 
 export const goToSkill: SkillDefinition<GoToArgs> = {
@@ -197,15 +183,8 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
     const bridged: string[] = [];
     let t = await walkOrBridge(ctx, target, args.range, bridged);
     // A walk can end at the next gap (the platform, then a dip between islands): bridge and walk again, a few times.
-    for (let round = 1; !t.ok && round < 4 && inEnd(ctx.bot) && !ctx.signal.aborted; round++) {
-      if (voidAheadOf(ctx.bot, target)) {
-        t = await walkOrBridge(ctx, target, args.range, bridged);
-        continue;
-      }
-      // Stalled at a ledge above the target (the pathfinder drops at most 4): step down, then walk on.
-      const dropped = await stepDownLedge(ctx, target);
-      if (!dropped) break;
-      bridged.push(dropped);
+    // A walk can end at the next gap or ledge (the platform, a cliff above it): cross it and walk on, a few times.
+    for (let round = 1; !t.ok && round < 4 && inEnd(ctx.bot) && endStepOf(ctx.bot, target) !== 'walk' && !ctx.signal.aborted; round++) {
       t = await walkOrBridge(ctx, target, args.range, bridged);
     }
     const evidence = [`start ${t.start}`, `end ${t.end}`, `distance left ${t.left}`, ...bridged];

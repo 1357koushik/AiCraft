@@ -74,20 +74,25 @@ describe('bridging over the void toward a target', () => {
   });
 });
 
-describe('stepping down a ledge toward a lower target', () => {
-  // The island's cliff top at y 59 for x <= 72; the arrival platform 10 blocks lower (floor at y 48) from x 73 on.
-  const cliff: BlockAt = (x, y) => (x <= 72 && y <= 59 && y >= 40) || (x >= 73 && y === 48) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+describe('crossing the End: walk, bridge or drop', () => {
+  // phase8_end_walk seed 42 on the way back: the island ends at x 72 with its top at y 59 (the bot walks on y 60) and
+  // an underside reaching down to y 40; the arrival platform (floor y 48) is far out at x 98 to 102, over the void.
+  const world: BlockAt = (x, y, z) =>
+    (x <= 72 && y <= 59 && y >= 40) || (x >= 98 && x <= 102 && y === 48 && z >= -2 && z <= 2) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+  const platform = { x: 100, y: 49, z: 0 };
 
-  it('finds the ledge and how far the drop is', async () => {
-    const { ledgeToward } = await import('../../src/skills/void_bridge.js');
-    expect(ledgeToward(cliff, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 49, z: 0 })).toEqual({ drop: 11, cell: { x: 73, z: 0 } });
-    // The target is not lower: no reason to drop.
-    expect(ledgeToward(cliff, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 60, z: 0 })).toBeNull();
-    // Still on the cliff top with floor ahead: no ledge yet.
-    expect(ledgeToward(cliff, { x: 60.5, y: 60, z: 0.5 }, { x: 100, y: 49, z: 0 })).toBeNull();
-    // Over the void (nothing within 12): not a ledge to step off.
-    const voidAhead: BlockAt = (x, y) => (x <= 72 && y <= 59 ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' });
-    expect(ledgeToward(voidAhead, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 49, z: 0 })).toBeNull();
+  it('walks on the island, bridges level from the cliff edge, and drops onto the platform once above it', async () => {
+    const { endStep } = await import('../../src/skills/void_bridge.js');
+    expect(endStep(world, { x: 60.5, y: 60, z: 0.5 }, platform, 20)).toEqual({ kind: 'walk' });
+    // At the edge: nothing within 12 below the next cell (the void), so build across at this height, not drop.
+    expect(endStep(world, { x: 72.5, y: 60, z: 0.5 }, platform, 20)).toEqual({ kind: 'bridge', cell: { x: 73, z: 0 } });
+    // On the bridge just before the platform: the next cell has the platform 11 blocks down, at the target's level.
+    expect(endStep(world, { x: 97.5, y: 60, z: 0.5 }, platform, 20)).toEqual({ kind: 'drop', cell: { x: 98, z: 0 }, drop: 11 });
+    // Too hurt for an 11-block fall (8 damage): keep bridging instead.
+    expect(endStep(world, { x: 97.5, y: 60, z: 0.5 }, platform, 12).kind).toBe('bridge');
+    // Never drop to a level below the target: the island's underside right under the edge is the wrong place.
+    const ledge: BlockAt = (x, y) => (x <= 72 && y <= 59 && y >= 40) || (x >= 73 && x <= 75 && y === 46) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+    expect(endStep(ledge, { x: 72.5, y: 60, z: 0.5 }, platform, 20).kind).toBe('bridge');
   });
 
   it('drops only when the fall leaves health to spare', async () => {

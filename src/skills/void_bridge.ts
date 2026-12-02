@@ -47,28 +47,45 @@ export function pickBridgeBlock(counts: Record<string, number>): string | null {
 }
 
 /**
- * Bridges toward `target` while the way ahead crosses the void, at most `maxBlocks` blocks. Returns how many blocks
- * were placed and why it stopped ('clear': the way ahead has a floor; otherwise a reason to report).
+ * Crosses toward `target` while the next step is not a plain walk (see endStep): bridges over the void at this height
+ * and drops onto a landing at the target's level, at most `maxBlocks` blocks. Returns how many blocks were placed, how
+ * many drops were taken, and why it stopped ('clear': the next step is a walk; otherwise a reason to report).
  */
-export async function bridgeToward(ctx: SkillContext, target: { x: number; z: number }, maxBlocks = 160): Promise<{ placed: number; stop: 'clear' | 'no_blocks' | 'blocked' | 'limit' | 'aborted' }> {
+export async function bridgeToward(ctx: SkillContext, target: { x: number; y: number; z: number }, maxBlocks = 160): Promise<{ placed: number; drops: number; stop: 'clear' | 'no_blocks' | 'blocked' | 'limit' | 'aborted' }> {
   const bot = ctx.bot;
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   let placed = 0;
+  let drops = 0;
   body.bridging = true;
   try {
     while (!ctx.signal.aborted) {
       const pos = bot.entity.position;
-      if (!voidBetween(blockAt, pos, target)) return { placed, stop: 'clear' };
-      if (placed >= maxBlocks) return { placed, stop: 'limit' };
+      const step = endStep(blockAt, pos, target, bot.health);
+      if (step.kind === 'walk') return { placed, drops, stop: 'clear' };
+      if (step.kind === 'drop') {
+        // Step off toward the landing and wait to come down.
+        const startY = pos.y;
+        await bot.lookAt(new Vec3(step.cell.x + 0.5, pos.y + 1.6, step.cell.z + 0.5), true);
+        bot.setControlState('sneak', false);
+        bot.setControlState('forward', true);
+        const until = Date.now() + 2500;
+        while (Date.now() < until && !ctx.signal.aborted && bot.entity.position.y > startY - 1) await sleep(50);
+        bot.setControlState('forward', false);
+        for (let i = 0; i < 60 && !(bot.entity as any).onGround && !ctx.signal.aborted; i++) await sleep(50);
+        ctx.log(`[bridge] dropped ${step.drop} blocks toward the target, now at y ${Math.floor(bot.entity.position.y)}`);
+        drops++;
+        continue;
+      }
+      if (placed >= maxBlocks) return { placed, drops, stop: 'limit' };
       const item = pickBridgeBlock(bagCounts(bot));
-      if (!item) return { placed, stop: 'no_blocks' };
+      if (!item) return { placed, drops, stop: 'no_blocks' };
       const floorY = Math.floor(pos.y) - 1;
-      const next = nextBridgeCell(pos, target);
+      const next = step.cell;
       if (!solid(blockAt(next.x, floorY, next.z))) {
         const r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
         if (!solid(blockAt(next.x, floorY, next.z))) {
           ctx.log(`[bridge] could not place ${item} at ${next.x} ${floorY} ${next.z}: ${r.message}`);
-          return { placed, stop: 'blocked' };
+          return { placed, drops, stop: 'blocked' };
         }
         placed++;
       }
@@ -82,7 +99,7 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; z: nu
       bot.setControlState('forward', false);
       await sleep(50);
     }
-    return { placed, stop: 'aborted' };
+    return { placed, drops, stop: 'aborted' };
   } finally {
     bot.clearControlStates();
     body.bridging = false;
@@ -92,25 +109,41 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; z: nu
 /** Highest drop the bot may take on purpose (fall damage is the drop minus 3), and the health it must keep after. */
 export const MAX_DROP = 12;
 const KEEP_HEALTH = 6;
-
-/**
- * A ledge toward `to` that the bot may step off: the first cell ahead (as the bridge steps) whose floor lies more than 3
- * blocks down but at most MAX_DROP, with nothing at body level in the way. Returns the drop in blocks and the cell, or
- * null. Used when the target is lower than the bot and the pathfinder will not drop that far (it stops at 4), as on a
- * cliff above the End's arrival platform.
- */
-export function ledgeToward(blockAt: BlockAt, from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): { drop: number; cell: { x: number; z: number } } | null {
-  if (to.y > from.y - 3) return null;
-  const next = nextBridgeCell(from, to);
-  const fy = Math.floor(from.y);
-  if (solid(blockAt(next.x, fy, next.z)) || solid(blockAt(next.x, fy + 1, next.z))) return null;
-  for (let d = 1; d <= MAX_DROP + 1; d++) {
-    if (solid(blockAt(next.x, fy - d, next.z))) return d - 1 > 3 && d - 1 <= MAX_DROP ? { drop: d - 1, cell: next } : null;
-  }
-  return null;
-}
+/** The pathfinder walks down at most this far by itself. */
+const WALKABLE_DROP = 3;
 
 /** Whether a drop of `drop` blocks leaves the bot at KEEP_HEALTH or more. */
 export function dropSurvivable(drop: number, health: number): boolean {
   return health - Math.max(0, drop - 3) >= KEEP_HEALTH;
 }
+
+export type EndStep = { kind: 'walk' } | { kind: 'bridge'; cell: { x: number; z: number } } | { kind: 'drop'; cell: { x: number; z: number }; drop: number };
+
+/**
+ * One step of crossing the End toward `to`, decided from the next cell (as the bridge steps):
+ *  - walk: the next cell has a floor within 3 blocks, or a wall to climb: the pathfinder's job;
+ *  - drop: the floor is further down but at most MAX_DROP, the landing is at the target's height or above, and the
+ *    fall leaves health to spare: step off;
+ *  - bridge: anything else (the void, or a long drop to the wrong level): build across at this height.
+ * phase8_end_walk seed 42 needs all three on the way back: the island's cliff stands 10 blocks above the arrival
+ * platform, which lies 25 blocks further out over the void. Bridge across level, then drop onto the platform.
+ */
+export function endStep(blockAt: BlockAt, from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, health: number): EndStep {
+  const next = nextBridgeCell(from, to);
+  if (next.x === Math.floor(from.x) && next.z === Math.floor(from.z)) return { kind: 'walk' };
+  const fy = Math.floor(from.y);
+  if (solid(blockAt(next.x, fy, next.z)) || solid(blockAt(next.x, fy + 1, next.z))) return { kind: 'walk' };
+  let drop: number | null = null;
+  for (let d = 1; d <= VOID_SCAN; d++) {
+    if (solid(blockAt(next.x, fy - d, next.z))) {
+      drop = d - 1;
+      break;
+    }
+  }
+  if (drop !== null && drop <= WALKABLE_DROP) return { kind: 'walk' };
+  if (drop !== null && drop <= MAX_DROP && fy - drop >= Math.floor(to.y) - 1 && dropSurvivable(drop, health)) return { kind: 'drop', cell: next, drop };
+  return { kind: 'bridge', cell: next };
+}
+
+/** How far down a column is searched for a floor. */
+const VOID_SCAN = 64;
