@@ -6,7 +6,7 @@ import { getPlaces, normalizeName } from '../memory/places.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, FailureCause } from './contract.js';
 import { crossWaterByBoat } from './boat.js';
 import { Vec3 } from 'vec3';
-import { bridgeToward, crossingAhead, voidBetween } from './void_bridge.js';
+import { bridgeToward, crossingAhead, nextBridgeCell, voidBetween } from './void_bridge.js';
 import { sleep } from './world.js';
 
 /**
@@ -141,6 +141,33 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
 
 const inEnd = (bot: Bot) => String((bot as any).game?.dimension ?? '').includes('the_end');
 
+/**
+ * The cells toward `target` as the crossing would step, each with the height of its floor below foot level and
+ * whether a wall stands at foot or head height: "x,z floor N" or "x,z wall". For a failed walk in the End, so a stall
+ * can be read from the run folder instead of guessed.
+ */
+function terrainAhead(bot: Bot, target: { x: number; y: number; z: number }, cells = 10): string {
+  const solidAt = (x: number, y: number, z: number) => (bot.blockAt(new Vec3(x, y, z)) as any)?.boundingBox === 'block';
+  const p = bot.entity.position;
+  const fy = Math.floor(p.y);
+  let at = { x: p.x, z: p.z };
+  const out: string[] = [`from ${Math.floor(p.x)},${fy},${Math.floor(p.z)}; ${crossingAhead((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, p, target, bot.health).kind}`];
+  for (let i = 0; i < cells; i++) {
+    const n = nextBridgeCell(at, target);
+    if (n.x === Math.floor(at.x) && n.z === Math.floor(at.z)) break;
+    let desc = '';
+    if (solidAt(n.x, fy, n.z) || solidAt(n.x, fy + 1, n.z)) desc = `wall to ${[0, 1, 2, 3].filter((d) => solidAt(n.x, fy + d, n.z)).length}`;
+    else {
+      let d = 1;
+      while (d <= 64 && !solidAt(n.x, fy - d, n.z)) d++;
+      desc = d > 64 ? 'void' : `floor -${d - 1}`;
+    }
+    out.push(`${n.x},${n.z} ${desc}`);
+    at = { x: n.x + 0.5, z: n.z + 0.5 };
+  }
+  return out.join('; ');
+}
+
 /** True when a bridge or a drop lies within a few cells toward `target`: the pathfinder will not plan across it. */
 const needsCrossing = (bot: Bot, target: { x: number; y: number; z: number }) => ['bridge', 'drop'].includes(endStepOf(bot, target));
 
@@ -191,6 +218,7 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
       t = await walkOrBridge(ctx, target, args.range, bridged);
     }
     const evidence = [`start ${t.start}`, `end ${t.end}`, `distance left ${t.left}`, ...bridged];
+    if (!t.ok && inEnd(ctx.bot)) evidence.push(`terrain ahead: ${terrainAhead(ctx.bot, target)}`);
     if (bridged.some((b) => /no blocks/.test(b)) && !t.ok) {
       return { status: 'failed', cause: 'missing_item', message: `The way crosses the void and the bot has no blocks left to bridge with. ${t.message}`, evidence, fix: 'bring cobblestone or end stone to bridge with' };
     }
