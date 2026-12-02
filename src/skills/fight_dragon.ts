@@ -5,7 +5,7 @@ import { bestWeaponInHand, dropAhead } from '../reflexes/guard.js';
 import { canJumpCrit, hasBowAndArrows, meleeStrike, shootBowAt } from '../reflexes/combat.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { equipItem } from './equip.js';
-import { travel } from './go_to.js';
+import { goToSkill, travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { sleep } from './world.js';
@@ -22,6 +22,12 @@ const Args = z.object({
   crystalsOnly: z.boolean().default(false),
 });
 type DragonArgs = z.infer<typeof Args>;
+
+/** How close to the centre (0, 0) go_to takes the bot from the arrival platform. */
+const ISLAND_RANGE = 30;
+
+/** Bow shots at one End crystal before it is left alone (a caged one stops arrows). */
+export const MAX_CRYSTAL_SHOTS = 5;
 
 export const BRIDGE_SCAFFOLDS = ['cobblestone', 'end_stone', 'netherrack', 'dirt', 'oak_planks', 'stone'] as const;
 const FLUID_OR_AIR = /^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava)$/;
@@ -219,10 +225,31 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const evidence: string[] = [];
     const deadline = Date.now() + args.timeoutSec * 1000;
     let crystalsBroken = 0;
+    // Shots at each crystal that did not break it. A caged crystal (iron bars) stops arrows: after MAX_CRYSTAL_SHOTS
+    // it is left standing, since the dragon dies without it, at worst healing a little near that tower.
+    const crystalShots = new Map<number, number>();
+    const skipped = new Set<number>();
     let bridged = false;
     let fountainY: number | null = null;
     const portalId = (bot.registry as any).blocksByName?.end_portal?.id;
     const portalOpen = () => portalId !== undefined && portalAtFountain((bot.findBlocks?.({ matching: portalId, maxDistance: 96, count: 32 }) ?? []) as Vec3[]);
+    // What the fight is doing, at most once per 5 s for the same thing, so a live run can be read afterwards.
+    const lastNote = new Map<string, number>();
+    const note = (key: string, text: string) => {
+      if (Date.now() - (lastNote.get(key) ?? 0) < 5000) return;
+      lastNote.set(key, Date.now());
+      ctx.log(`[fight_dragon] ${text}`);
+    };
+    const inEnd = String((bot as any).game?.dimension ?? '').includes('the_end');
+    // From the arrival platform, the island is across the void: go_to bridges and walks it (phase8_end_walk), which
+    // the plain travel below cannot. The first live run stood on the platform for 15 minutes without it.
+    const toIsland = async () => {
+      const r = await runSkill(goToSkill, ctx, { x: 0, y: 64, z: 0, range: ISLAND_RANGE });
+      evidence.push(`go_to the island: ${r.status}: ${r.message}`);
+      ctx.log(`[fight_dragon] go_to the island: ${r.status}: ${r.message}`);
+      return r.status === 'done';
+    };
+    if (inEnd && !args.crystalsOnly && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10) await toIsland();
 
     while (Date.now() < deadline && !ctx.signal.aborted) {
       // 1. Dodge dragon breath clouds immediately.
@@ -241,7 +268,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
 
       // 2. Break the remaining End crystals (open ones first, nearest first), or bridge the void first.
       const me = bot.entity.position;
-      const crystals = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'end_crystal' && e.position && e.isValid !== false && e.position.distanceTo(me) <= 128);
+      const crystals = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'end_crystal' && e.position && e.isValid !== false && e.position.distanceTo(me) <= 128 && !skipped.has(e.id));
       const crystal: any = crystalPlan(crystals as any[], me, (c) => crystalCaged((p) => bot.blockAt(p), c.position))[0] ?? null;
       if (crystal) {
         const d = crystal.position.distanceTo(bot.entity.position);
@@ -259,6 +286,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           }
           continue;
         }
+        note(`crystal_${crystal.id}`, `crystal at ${crystal.position.floored()}, ${d.toFixed(0)} blocks: ${mode}`);
         if (mode === 'bow') {
           if (!(await equipItem(bot, 'bow', 'hand'))) {
             if (await shootBowAt(bot, crystal, 1100, { longRange: true })) {
@@ -268,6 +296,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
               if (isCrystalGone(bot, crystal)) {
                 crystalsBroken++;
                 evidence.push(`destroyed end_crystal with bow at ${crystal.position.floored()}`);
+              } else {
+                const shots = (crystalShots.get(crystal.id) ?? 0) + 1;
+                crystalShots.set(crystal.id, shots);
+                if (shots >= MAX_CRYSTAL_SHOTS) {
+                  skipped.add(crystal.id);
+                  evidence.push(`left the end_crystal at ${crystal.position.floored()} after ${shots} shots did not break it${crystalCaged((p) => bot.blockAt(p), crystal.position) ? ' (caged)' : ''}`);
+                }
               }
             }
             continue;
@@ -306,6 +341,10 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           evidence.push(`crystals broken: ${crystalsBroken}`);
           return { status: 'done', message: `Cleared ${crystalsBroken} End crystal(s).`, evidence };
         }
+        if (skipped.size) {
+          evidence.push(`crystals broken: ${crystalsBroken}; ${skipped.size} left standing`);
+          return { status: 'partial', cause: 'no_progress', message: `Broke ${crystalsBroken} End crystal(s); ${skipped.size} could not be hit.`, evidence };
+        }
       }
 
       // 3. Engage the Ender Dragon. Done only when the exit portal stands in the fountain: a dragon out of sight may
@@ -318,7 +357,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       const dragon = findEntity(bot, 'ender_dragon', 128);
       if (!dragon) {
         if (Math.hypot(bot.entity.position.x, bot.entity.position.z) > 24 && !needsVoidBridge(bot)) {
-          await travel(ctx, 0, 64, 0, 12);
+          note('no_dragon', 'no dragon in sight: going to the centre');
+          if (inEnd && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10) await toIsland();
+          else await travel(ctx, 0, 64, 0, 12);
           continue;
         }
         await sleep(500);
@@ -326,6 +367,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       }
       if (isDragonPerched(dragon.position, fountainY ?? 64)) {
         const d = dragon.position.distanceTo(bot.entity.position);
+        note('perched', `dragon perched at ${dragon.position.floored()}, ${d.toFixed(1)} blocks away`);
         if (d > 4.2) {
           await travel(ctx, 0, Math.round(dragon.position.y), 0, 3);
         } else {
@@ -334,6 +376,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           await sleep(650);
         }
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 28) {
+        note('shoot_dragon', `shooting the flying dragon at ${dragon.position.floored()}`);
         if (!(await equipItem(bot, 'bow', 'hand'))) {
           await shootBowAt(bot, dragon, 1000);
         }

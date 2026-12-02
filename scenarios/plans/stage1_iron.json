@@ -1,0 +1,19 @@
+{
+  "id": "stage1_iron",
+  "description": "audit1-f stage 1, from a fresh spawn with nothing given and the world as generated (day/night and mobs as usual): iron pickaxe, iron sword and a bucket. Saved as the stage_iron checkpoint for stage 2.",
+  "seed": "20261109",
+  "timeoutSec": 2400,
+  "setup": [],
+  "plan": {
+    "notes": "Wood, stone tools, iron, all by obtain from nothing.",
+    "steps": [
+      { "skill": "obtain", "args": { "item": "iron_pickaxe", "count": 1 } },
+      { "skill": "obtain", "args": { "item": "iron_sword", "count": 1 } },
+      { "skill": "obtain", "args": { "item": "bucket", "count": 1 } }
+    ]
+  },
+  "expect": {
+    "inventory": { "iron_pickaxe": ">=1", "iron_sword": ">=1", "bucket": ">=1" },
+    "maxDeaths": 0
+  }
+}

@@ -3,7 +3,7 @@ import type { Bot } from 'mineflayer';
 import { getAllRecipesForItem } from '../actions/crafting.js';
 import { craftReliably, CraftError } from '../actions/reliable_craft.js';
 import { findSafePlacementSpot } from '../actions/techniques.js';
-import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
+import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { resolveTag } from '../knowledge/vanilla.js';
 import { goTo, GoalReachBlock, eyeDistance } from './world.js';
 
@@ -73,6 +73,32 @@ function hasTableItem(bot: Bot): boolean {
   return bot.inventory.items().some((i) => i.name === 'crafting_table');
 }
 
+const isPlanks = (n: string) => n.endsWith('_planks');
+const isLog = (n: string) => /_(log|wood|stem|hyphae)$/.test(n);
+
+/** True when the bot holds what a new crafting table takes: 4 planks, or a log to make them from. */
+export function canMakeTable(items: Array<{ name: string; count: number }>): boolean {
+  const planks = items.filter((i) => isPlanks(i.name)).reduce((a, i) => a + i.count, 0);
+  return planks >= 4 || items.some((i) => isLog(i.name));
+}
+
+/**
+ * Crafts a crafting table from what is held (logs into planks first when needed). A table needs no table, so this
+ * works anywhere: the seed 42 diamond run mined 24 diamonds far from its table and then could not craft the armor.
+ */
+async function makeTable(ctx: SkillContext, evidence: string[]): Promise<boolean> {
+  const items = () => ctx.bot.inventory.items();
+  const planks = () => items().filter((i) => isPlanks(i.name)).reduce((a, i) => a + i.count, 0);
+  if (planks() < 4) {
+    const r = await runSkill(craftSkill, ctx, { item: '#planks', count: 4 });
+    evidence.push(`planks for a new table: ${r.status}`);
+  }
+  if (planks() < 4) return false;
+  const r = await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
+  evidence.push(`crafted a new crafting table: ${r.status}`);
+  return hasTableItem(ctx.bot);
+}
+
 /**
  * An item name, or an item tag such as "#planks" or "#wooden_slabs" meaning any one of its members. For a tag,
  * the first member that can be crafted from what is held wins, so "#planks" crafts whatever wood the bot has.
@@ -99,7 +125,7 @@ function evaluate(bot: Bot, args: CraftArgs): Precondition & { choice?: Choice; 
     const list = choice.missing.map((m) => `${m.count} more ${m.name}`).join(', ');
     return { ok: false, cause: 'missing_item', message: `Crafting ${args.count} ${args.item} needs ${list}.`, fix: `get ${list}` };
   }
-  if (choice.needsTable && !findTable(bot, WALK_TO_TABLE) && !hasTableItem(bot)) {
+  if (choice.needsTable && !findTable(bot, WALK_TO_TABLE) && !hasTableItem(bot) && !canMakeTable(bot.inventory.items())) {
     return {
       ok: false,
       cause: 'missing_station',
@@ -162,6 +188,7 @@ export const craftSkill: SkillDefinition<CraftArgs> = {
         const seen = findTable(bot, WALK_TO_TABLE);
         if (seen && (await walkTo(ctx, seen, evidence))) table = seen;
       }
+      if (!table && !hasTableItem(bot) && canMakeTable(bot.inventory.items())) await makeTable(ctx, evidence);
       if (!table && hasTableItem(bot)) {
         table = await placeTable(ctx);
         if (table) placedBlocks.push({ x: table.position.x, y: table.position.y, z: table.position.z, block: 'crafting_table' });
