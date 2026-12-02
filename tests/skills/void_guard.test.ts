@@ -73,3 +73,27 @@ describe('bridging over the void toward a target', () => {
     expect(pickBridgeBlock({ bread: 3 })).toBeNull();
   });
 });
+
+describe('stepping down a ledge toward a lower target', () => {
+  // The island's cliff top at y 59 for x <= 72; the arrival platform 10 blocks lower (floor at y 48) from x 73 on.
+  const cliff: BlockAt = (x, y) => (x <= 72 && y <= 59 && y >= 40) || (x >= 73 && y === 48) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+
+  it('finds the ledge and how far the drop is', async () => {
+    const { ledgeToward } = await import('../../src/skills/void_bridge.js');
+    expect(ledgeToward(cliff, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 49, z: 0 })).toEqual({ drop: 11, cell: { x: 73, z: 0 } });
+    // The target is not lower: no reason to drop.
+    expect(ledgeToward(cliff, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 60, z: 0 })).toBeNull();
+    // Still on the cliff top with floor ahead: no ledge yet.
+    expect(ledgeToward(cliff, { x: 60.5, y: 60, z: 0.5 }, { x: 100, y: 49, z: 0 })).toBeNull();
+    // Over the void (nothing within 12): not a ledge to step off.
+    const voidAhead: BlockAt = (x, y) => (x <= 72 && y <= 59 ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' });
+    expect(ledgeToward(voidAhead, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 49, z: 0 })).toBeNull();
+  });
+
+  it('drops only when the fall leaves health to spare', async () => {
+    const { dropSurvivable } = await import('../../src/skills/void_bridge.js');
+    expect(dropSurvivable(11, 20)).toBe(true); // 8 damage, 12 left
+    expect(dropSurvivable(11, 12)).toBe(false); // would end at 4
+    expect(dropSurvivable(3, 7)).toBe(true); // a 3-block drop does no damage
+  });
+});

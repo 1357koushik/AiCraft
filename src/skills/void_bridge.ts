@@ -88,3 +88,29 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; z: nu
     body.bridging = false;
   }
 }
+
+/** Highest drop the bot may take on purpose (fall damage is the drop minus 3), and the health it must keep after. */
+export const MAX_DROP = 12;
+const KEEP_HEALTH = 6;
+
+/**
+ * A ledge toward `to` that the bot may step off: the first cell ahead (as the bridge steps) whose floor lies more than 3
+ * blocks down but at most MAX_DROP, with nothing at body level in the way. Returns the drop in blocks and the cell, or
+ * null. Used when the target is lower than the bot and the pathfinder will not drop that far (it stops at 4), as on a
+ * cliff above the End's arrival platform.
+ */
+export function ledgeToward(blockAt: BlockAt, from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }): { drop: number; cell: { x: number; z: number } } | null {
+  if (to.y > from.y - 3) return null;
+  const next = nextBridgeCell(from, to);
+  const fy = Math.floor(from.y);
+  if (solid(blockAt(next.x, fy, next.z)) || solid(blockAt(next.x, fy + 1, next.z))) return null;
+  for (let d = 1; d <= MAX_DROP + 1; d++) {
+    if (solid(blockAt(next.x, fy - d, next.z))) return d - 1 > 3 && d - 1 <= MAX_DROP ? { drop: d - 1, cell: next } : null;
+  }
+  return null;
+}
+
+/** Whether a drop of `drop` blocks leaves the bot at KEEP_HEALTH or more. */
+export function dropSurvivable(drop: number, health: number): boolean {
+  return health - Math.max(0, drop - 3) >= KEEP_HEALTH;
+}
