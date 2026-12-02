@@ -6,7 +6,7 @@ import { updatePathfinderMovements } from '../actions/techniques.js';
 import { body } from '../reflexes/body.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
 import { HOSTILE, bestWeaponInHand, creeperFusing, dropAhead } from '../reflexes/guard.js';
-import { canJumpCrit, hasBowAndArrows, hasLineOfSight, meleeStrike, shootBowAt } from '../reflexes/combat.js';
+import { canJumpCrit, hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, meleeStrike, shootBowAt, threatRank } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
 import { SkillDefinition, SkillOutcome } from './contract.js';
 import { playerEntity } from './come_to.js';
@@ -83,35 +83,37 @@ interface Threat {
 }
 
 export const ARCHER_NAMES = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
-const IMMEDIATE_THREAT_DIST = 6.5;
 
 /**
- * Hostile mobs within `radius` of `spot`, clear line of sight first, then immediate melee threats
- * within 6.5 blocks of the protected spot or bot, then ranged shooters, then nearest to the spot,
- * skipping those in `ignored` (entity id -> until).
+ * Hostile mobs within `radius` + `creeperBonus` of `spot`, skipping those in `ignored`
+ * (entity id -> until), most urgent first:
+ * 0. a melee mob already within 2 blocks of the spot;
+ * 1. an archer that can see the spot from within 15 blocks, or a creeper that can reach it within 10 s;
+ * 2. any other melee mob;
+ * 3. any other archer.
+ * Within a group, the one that reaches the spot soonest goes first; line of sight from the bot only breaks ties.
+ * The old order (line of sight first, then archers before melee) sent the guard after a far skeleton while a zombie
+ * walked past it to the owner.
  */
 export function threatsNear(entities: Iterable<any>, spot: Vec3, radius: number, ignored: Map<number, number>, now: number, self?: any, creeperBonus = 0, bot?: Bot): Threat[] {
-  const out: Threat[] = [];
+  const out: Array<Threat & { group: number; eta: number }> = [];
   const botPos = (bot as any)?.entity?.position as Vec3 | undefined;
+  const canCheckSight = bot && typeof (bot as any).blockAt === 'function';
   for (const e of entities) {
     if (e === self || !e?.position || e.isValid === false || !isGuardTarget(e.name)) continue;
     if ((ignored.get(e.id) ?? 0) > now) continue;
     const d = e.position.distanceTo(spot);
     const isArcher = ARCHER_NAMES.has(e.name);
-    // Creepers and archers are met farther out: a creeper late costs the most, and an archer hits from range.
-    if (d <= radius + (e.name === 'creeper' || isArcher ? creeperBonus : 0)) {
-      const fromBot = botPos ? e.position.distanceTo(botPos) : Infinity;
-      out.push({ entity: e, fromSpot: d, fromBot, los: bot ? hasLineOfSight(bot, e) : true, isArcher });
-    }
+    // Everything is watched out to radius + creeperBonus: an archer hits from range, a creeper late costs the most, and a
+    // zombie coming in must outrank a far skeleton before it is in reach. How far the bot goes is the leash's job.
+    if (d > radius + creeperBonus) continue;
+    const fromBot = botPos ? e.position.distanceTo(botPos) : Infinity;
+    const los = bot ? hasLineOfSight(bot, e) : true;
+    const seesSpot = isArcher && canCheckSight ? hasLineOfSightAt((p) => (bot as any).blockAt(p), e.position.offset(0, 1.5, 0), spot.offset(0, 1.5, 0)) : true;
+    const { group, eta } = threatRank(e.name, d, seesSpot);
+    out.push({ entity: e, fromSpot: d, fromBot, los, isArcher, group, eta });
   }
-  return out.sort((a, b) => {
-    if (a.los !== b.los) return a.los ? -1 : 1;
-    const aImmediate = a.fromSpot <= IMMEDIATE_THREAT_DIST || a.fromBot <= IMMEDIATE_THREAT_DIST;
-    const bImmediate = b.fromSpot <= IMMEDIATE_THREAT_DIST || b.fromBot <= IMMEDIATE_THREAT_DIST;
-    if (aImmediate !== bImmediate) return aImmediate ? -1 : 1;
-    if (!aImmediate && a.isArcher !== b.isArcher) return a.isArcher ? -1 : 1;
-    return a.fromSpot - b.fromSpot;
-  });
+  return out.sort((a, b) => a.group - b.group || a.eta - b.eta || (a.los === b.los ? 0 : a.los ? -1 : 1) || a.fromSpot - b.fromSpot);
 }
 
 /**
@@ -142,6 +144,30 @@ export function guardPostPosition(spot: Vec3, entities: Iterable<any>, self?: an
   const uz = dz / horiz;
   if (bot && typeof (bot as any).blockAt === 'function' && dropAhead(bot, ux, uz)) return null;
   return new Vec3(spot.x + ux * forwardDist, spot.y, spot.z + uz * forwardDist);
+}
+
+/** With two or more mobs about, the bot stays within this many blocks of the owner instead of chasing one away. */
+export const LEASH = 6;
+/** Where the bot waits for a leashed target: this far from the owner, on the line toward the mob. */
+const INTERCEPT_DIST = 3;
+
+/** The point `dist` blocks from `spot` toward `target` (or `spot` itself when they coincide). */
+export function interceptPoint(spot: Vec3, target: Vec3, dist = INTERCEPT_DIST): Vec3 {
+  const dx = target.x - spot.x;
+  const dz = target.z - spot.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.5) return spot.clone();
+  return new Vec3(spot.x + (dx / len) * dist, spot.y, spot.z + (dz / len) * dist);
+}
+
+/** True when the bot should hold the intercept point rather than chase: several mobs about and this one still far off. */
+export function leashed(fromSpot: number, threatCount: number): boolean {
+  return threatCount >= 2 && fromSpot > LEASH;
+}
+
+/** Sprinting at an archer is only worth it when no melee mob is nearer the owner than the bot is. */
+export function mayRushArcher(threats: Array<{ entity: any; fromSpot: number; isArcher: boolean }>, archer: any, botFromSpot: number): boolean {
+  return !threats.some((o) => o.entity !== archer && !o.isArcher && o.fromSpot < botFromSpot);
 }
 
 /** True once the clock shows morning after a night: `sawNight` is whether a time of day of NIGHT_FROM or more was seen. */
@@ -377,7 +403,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
           }
           bot.clearControlStates();
           const forwardPost = args.player
-            ? guardPostPosition(spot, Object.values(bot.entities), bot.entity, args.radius + CREEPER_EXTRA_RADIUS + 4, ctx.bot, 4.5)
+            ? guardPostPosition(spot, Object.values(bot.entities), bot.entity, args.radius, ctx.bot, 2.5)
             : null;
           if (forwardPost) {
             if (me.distanceTo(forwardPost) > 1.2) {
@@ -411,7 +437,21 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
           ctx.log(`[guard] giving up on ${e.name} ${e.id} for ${fmtSec(IGNORE_MS)}: not dead after ${fmtSec(ENGAGE_MS)}`);
           continue;
         }
-                const d = e.position.distanceTo(me);
+        const d = e.position.distanceTo(me);
+
+        // Several mobs about and this one still far from the owner: wait between them instead of chasing it away, and do
+        // not count the wait against the give-up timer.
+        if (leashed(t.fromSpot, threats.length)) {
+          engagedSince.delete(e.id);
+          const post = interceptPoint(spot, e.position);
+          if (me.distanceTo(post) > 1.2) setGoal(new goals.GoalNear(post.x, post.y, post.z, 1), `intercept-${Math.round(post.x)},${Math.round(post.z)}`);
+          else if (bot.pathfinder.goal && goalFor !== null) {
+            stopPathfinder(ctx.bot);
+            goalFor = null;
+          }
+          await sleep(100);
+          continue;
+        }
 
         if (e.name === 'creeper') {
           // Step back after a hit so the fuse (which only runs within about 3 blocks) resets.
@@ -452,6 +492,7 @@ export const guardSkill: SkillDefinition<GuardArgs> = {
           if (
             t.isArcher &&
             t.los &&
+            mayRushArcher(threats, e, dSpot) &&
             Math.abs(e.position.y - me.y) < 1.2 &&
             typeof bot.blockAt === 'function' &&
             !dropAhead(ctx.bot, e.position.x - me.x, e.position.z - me.z) &&

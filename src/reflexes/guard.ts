@@ -5,7 +5,7 @@ import { body } from './body.js';
 import { inventoryLockBusy, settleInventory, withInventoryLock } from '../actions/reliable_craft.js';
 import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
-import { hasLineOfSight, meleeStrike } from './combat.js';
+import { hasLineOfSight, meleeStrike, threatRank } from './combat.js';
 
 /**
  * Reflexes: the per-tick layer that keeps the bot alive while a skill runs (ROADMAP.md section 3, the reflex
@@ -69,16 +69,35 @@ export interface ReflexEvent {
   detail: string;
 }
 
-const RANGED_HOSTILES = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
 const REFLEX_IMMEDIATE_DIST = 3.2;
 
+/** Natural healing runs only at this food level or above. */
+const REGEN_FOOD = 18;
+
+/**
+ * Whether the eat reflex should eat now: when hungry (food 14 or less), or when hurt with food under 18, because below
+ * that the body does not heal at all. A bot that guarded through a fight at 11 health and 16 food stayed at 11 and was
+ * worn down by the next wave. Never with a threat close: eating takes 1.6 s with the sword out of hand.
+ */
+export function shouldEat(health: number, food: number, threatNear: boolean): boolean {
+  if (threatNear || food >= 20) return false;
+  return food <= 14 || (health < 20 && food < REGEN_FOOD);
+}
+
+/** True when `a` sorts before `b`, comparing element by element. */
+function lexLess(a: number[], b: number[]): boolean {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+/**
+ * The nearest hostile within `range` of the bot (in sight first). With `prioritizeRanged` the most urgent by threatRank instead, with the
+ * bot as the spot and its swing reach as "already hitting": a mob at arm's length, then an archer in sight, then the
+ * melee mob that arrives first. Line of sight breaks ties either way.
+ */
 export function nearestThreat(bot: Bot, range: number, skipCreepers = false, ignored?: Map<number, number>, prioritizeRanged = false): Entity | null {
   const me = bot.entity.position;
-  let best: Entity | null = null;
-  let bestD = range;
-  let bestLos = false;
-  let bestImmediate = false;
-  let bestRanged = false;
+  let best: { e: Entity; key: number[] } | null = null;
   const now = Date.now();
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || !e.name || !HOSTILE.has(e.name) || (skipCreepers && e.name === 'creeper')) continue;
@@ -86,23 +105,14 @@ export function nearestThreat(bot: Bot, range: number, skipCreepers = false, ign
     const d = e.position.distanceTo(me);
     if (d >= range) continue;
     const los = hasLineOfSight(bot, e);
-    const immediate = prioritizeRanged && d <= REFLEX_IMMEDIATE_DIST;
-    const ranged = prioritizeRanged && RANGED_HOSTILES.has(e.name);
-    const better =
-      !best ||
-      (los !== bestLos ? los :
-      prioritizeRanged && immediate !== bestImmediate ? immediate :
-      prioritizeRanged && !immediate && ranged !== bestRanged ? ranged :
-      d < bestD);
-    if (better) {
-      bestD = d;
-      bestLos = los;
-      bestImmediate = immediate;
-      bestRanged = ranged;
-      best = e;
-    }
+    let key: number[];
+    if (prioritizeRanged) {
+      const rank = threatRank(e.name, d, los, REFLEX_IMMEDIATE_DIST);
+      key = [rank.group, rank.eta, los ? 0 : 1, d];
+    } else key = [los ? 0 : 1, d];
+    if (!best || lexLess(key, best.key)) best = { e, key };
   }
-  return best;
+  return best?.e ?? null;
 }
 
 function stopEverything(bot: Bot): void {
@@ -244,13 +254,25 @@ export async function bestWeaponInHand(bot: Bot): Promise<void> {
 }
 
 /** Fights `target` for up to 15 s. Returns 'killed' when dead, 'engaged' when hurt/interrupted, or 'unreachable' when never hurt. */
-async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable'> {
+/** An unlit creeper within this many blocks of the bot is guard's to handle (hit and step back), not the fight reflex's. */
+const CREEPER_HANDOVER_RANGE = 6;
+
+/** True when guard is running and an unlit creeper is close: the fight reflex should let go so guard can meet it. */
+export function creeperForGuard(bot: Bot, skill: string | null): boolean {
+  if (skill !== 'guard') return false;
+  const me = bot.entity?.position;
+  if (!me) return false;
+  return Object.values(bot.entities).some((e: any) => e !== bot.entity && e?.name === 'creeper' && e.isValid !== false && e.position && !creeperFusing(e) && e.position.distanceTo(me) <= CREEPER_HANDOVER_RANGE);
+}
+
+async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
   let lastSwing = 0;
   const aggroSwungAt = new Map<number, number>();
   let hurt = false;
   let targetDead = false;
+  let handedOver = false;
   const onHurt = (e: Entity) => {
     if (e === target) hurt = true;
   };
@@ -262,6 +284,11 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   try {
   // A lit fuse or a creeper at arm's length ends the fight at once, so the next tick can flee (explosions come first).
   while (Date.now() < until && !targetDead && target.isValid !== false && bot.health > 6 && !explosiveEmergency(bot)) {
+    // While guarding, a creeper walking up is guard's job; staying on this mob would let it reach the owner.
+    if (target.name !== 'creeper' && creeperForGuard(bot, body.activeSkill)) {
+      handedOver = true;
+      break;
+    }
     const d = target.position.distanceTo(bot.entity.position);
     if (d > 8) break;
     await bot.lookAt(target.position.offset(0, (target.height ?? 1.8) * 0.8, 0), true);
@@ -313,10 +340,12 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   setShield(bot, false);
   bot.clearControlStates();
   const emergency = bot.health <= 6 || Boolean(explosiveEmergency(bot));
-  log({ reflex: 'fight', detail: `${target.name} ${targetDead || target.isValid === false ? 'killed or gone' : hurt || emergency ? 'left or bot hurt' : 'out of reach: left alone for 30 s'}` });
-  if (targetDead || target.isValid === false) return 'killed';
-  // If interrupted by a nearby creeper before hurting the target, yield cleanly so flee/guard can clear the creeper without ping-ponging.
-  if (hurt || bot.health <= 6) return 'engaged';
+  const dead = targetDead || target.isValid === false;
+  log({ reflex: 'fight', detail: `${target.name} ${dead ? 'killed or gone' : handedOver ? 'left to guard: a creeper is coming' : hurt || emergency ? 'left or bot hurt' : 'out of reach: left alone for 30 s'}` });
+  if (dead) return 'killed';
+  if (handedOver) return 'handed_over';
+  // Cut short by low health or a creeper is not "out of reach": ignoring the mob for 30 s would let it walk to the owner.
+  if (hurt || emergency) return 'engaged';
   return 'unreachable';
 }
 
@@ -496,13 +525,14 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.
         const outcome = await fight(bot, fightTarget, onEvent);
         if (outcome === 'killed') outOfReach.set(fightTarget.id, Date.now() + 3000);
+        else if (outcome === 'handed_over') outOfReach.set(fightTarget.id, Date.now() + 2000);
         else if (outcome === 'unreachable') outOfReach.set(fightTarget.id, Date.now() + OUT_OF_REACH_MS);
       });
       return;
     }
 
-    // 5. Eat when hungry and nothing is near.
-    if (bot.food <= 14 && !threat) {
+    // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
+    if (shouldEat(bot.health, bot.food, Boolean(threat))) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {

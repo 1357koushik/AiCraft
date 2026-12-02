@@ -1,5 +1,6 @@
 import type { Bot } from 'mineflayer';
 import { z } from 'zod';
+import { body } from '../reflexes/body.js';
 
 /**
  * The skill contract (CAPABILITIES.md section 3, ROADMAP.md sections 3 and 4).
@@ -186,12 +187,16 @@ export async function runSkill<A>(def: SkillDefinition<A>, ctx: SkillContext, ra
   const before = countInventory(ctx.bot);
   const startPos = ctx.bot.entity?.position?.clone?.();
   let outcome: SkillOutcome;
+  const outerSkill = body.activeSkill;
+  body.activeSkill = def.name;
   try {
     outcome = await def.run(ctx, args);
   } catch (err) {
     outcome = ctx.signal.aborted
       ? { status: 'interrupted', cause: 'interrupted', message: `${def.name} was cancelled: ${(err as Error).message}`, evidence: [] }
       : { status: 'failed', cause: 'unknown', message: `${def.name} threw: ${(err as Error).message}`, evidence: [] };
+  } finally {
+    body.activeSkill = outerSkill;
   }
   const after = countInventory(ctx.bot);
 

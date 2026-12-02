@@ -40,8 +40,8 @@ describe('guard arguments', () => {
   });
 });
 
-describe('guard reach for ranged mobs', () => {
-  it('meets a skeleton as far out as a creeper', async () => {
+describe('guard reach', () => {
+  it('watches every hostile out to radius + bonus, and an incoming zombie outranks a far skeleton', async () => {
     const { threatsNear } = await import('../../src/skills/guard.js');
     const { Vec3 } = await import('vec3');
     const spot = new Vec3(0, 0, 0);
@@ -49,6 +49,7 @@ describe('guard reach for ranged mobs', () => {
       { id: 1, name: 'skeleton', position: new Vec3(16, 0, 0) },
       { id: 2, name: 'zombie', position: new Vec3(16, 0, 0) },
     ];
-    expect(threatsNear(list, spot, 12, new Map(), 0, undefined, 8).map((t) => t.entity.id)).toEqual([1]);
+    expect(threatsNear(list, spot, 12, new Map(), 0, undefined, 8).map((t) => t.entity.id)).toEqual([2, 1]);
+    expect(threatsNear(list, spot, 12, new Map(), 0, undefined, 0)).toEqual([]);
   });
 });

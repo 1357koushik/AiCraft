@@ -30,6 +30,36 @@ export function hasLineOfSightAt(blockAt: (p: Vec3) => any, from: Vec3, to: Vec3
   return true;
 }
 
+const ARCHERS = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
+/** Walking speed in blocks per tick, for working out which mob reaches the protected spot first. */
+const MOB_SPEED: Record<string, number> = { zombie: 0.23, husk: 0.23, drowned: 0.23, zombie_villager: 0.23, spider: 0.3, cave_spider: 0.3, creeper: 0.25 };
+const DEFAULT_SPEED = 0.25;
+/** An archer this close that can see the protected spot is shooting at it. */
+const ARCHER_THREAT_RANGE = 15;
+/** A creeper that can reach the spot within this many seconds outranks any melee mob not already at the spot. */
+const CREEPER_URGENT_S = 10;
+
+/** Seconds a melee mob needs to get within hitting range (1.5 blocks) of the spot it is `fromSpot` blocks from. */
+export function secondsToReach(name: string, fromSpot: number): number {
+  return Math.max(0, fromSpot - 1.5) / ((MOB_SPEED[name] ?? DEFAULT_SPEED) * 20);
+}
+
+/**
+ * How urgent a hostile mob is for whatever is being protected (the owner for guard, the bot for the reflexes); lower
+ * group first, then lower eta:
+ * 0. a melee mob already within `atSpot` blocks;
+ * 1. an archer that can see the spot from within 15 blocks, or a creeper that can reach it within 10 s;
+ * 2. any other melee mob;
+ * 3. any other archer.
+ * eta is the seconds a melee mob needs to arrive, or an archer's distance. Line of sight to the bot is not part of it:
+ * callers use it only to break ties.
+ */
+export function threatRank(name: string, fromSpot: number, seesSpot: boolean, atSpot = 2): { group: number; eta: number } {
+  if (ARCHERS.has(name)) return { group: seesSpot && fromSpot <= ARCHER_THREAT_RANGE ? 1 : 3, eta: fromSpot };
+  const eta = secondsToReach(name, fromSpot);
+  return { group: fromSpot <= atSpot ? 0 : name === 'creeper' && eta < CREEPER_URGENT_S ? 1 : 2, eta };
+}
+
 /** True when there is an unobstructed line of sight from the bot's eyes to the target entity's upper torso. */
 export function hasLineOfSight(bot: Bot, target: Entity): boolean {
   if (!bot.entity?.position || !target?.position || typeof bot.blockAt !== 'function') return true;
@@ -80,13 +110,16 @@ export async function meleeStrike(bot: Bot, target: Entity, opts: MeleeOptions =
     return false;
   }
 
-  if (opts.sprintReset) {
+  // A fresh sprint start gives a knock-back hit, but only for a bot that is walking in: from a standstill it would only
+  // push the bot into the mob.
+  const reset = opts.sprintReset === true && (bot as any).getControlState?.('forward') === true;
+  if (reset) {
     bot.setControlState('sprint', false);
     bot.setControlState('sprint', true);
   }
   if ((target as any).isValid !== false && target.position.distanceTo(bot.entity.position) <= 4.0) {
     bot.attack(target);
-    if (opts.sprintReset) bot.setControlState('sprint', false);
+    if (reset) bot.setControlState('sprint', false);
     return true;
   }
   return false;
@@ -102,19 +135,94 @@ export function hasBowAndArrows(bot: Bot): boolean {
   return hasBow && hasArrow;
 }
 
-/** Draws a held bow and shoots toward `target` with simple ballistic lead for gravity. */
-export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050): Promise<boolean> {
+/** Arrow physics per tick (vanilla): move, then slow by drag, then fall. Full-draw launch speed in blocks per tick. */
+export const ARROW = { speed: 3, gravity: 0.05, drag: 0.99 };
+
+/** Where an arrow shot at `pitch` (radians, up is positive) is after it has covered `horiz` blocks flat: its height change, and ticks. */
+function arrowAt(pitch: number, horiz: number): { dy: number; ticks: number } | null {
+  let h = 0;
+  let y = 0;
+  let vh = ARROW.speed * Math.cos(pitch);
+  let vy = ARROW.speed * Math.sin(pitch);
+  for (let t = 1; t <= 400; t++) {
+    const nh = h + vh;
+    if (nh >= horiz) {
+      const f = (horiz - h) / vh;
+      return { dy: y + vy * f, ticks: t - 1 + f };
+    }
+    h = nh;
+    y += vy;
+    vh *= ARROW.drag;
+    vy = vy * ARROW.drag - ARROW.gravity;
+    if (vh < 1e-3) return null;
+  }
+  return null;
+}
+
+/**
+ * Yaw and pitch (mineflayer's convention) that put a full-draw arrow from `from` onto `target`, leading a target that
+ * moves at `targetVel` blocks per tick; null when no angle reaches it. The flat arc is chosen (shortest flight).
+ */
+export function bowAim(from: Vec3, target: Vec3, targetVel?: Vec3): { yaw: number; pitch: number; ticks: number } | null {
+  let aimAt = target;
+  let solution: { yaw: number; pitch: number; ticks: number } | null = null;
+  for (let round = 0; round < 4; round++) {
+    const dx = aimAt.x - from.x;
+    const dz = aimAt.z - from.z;
+    const horiz = Math.hypot(dx, dz);
+    const dy = aimAt.y - from.y;
+    // Height reached at `horiz` rises with pitch up to the best angle; bisect between the straight line and that angle.
+    let lo = Math.atan2(dy, Math.max(horiz, 1e-6)) - 0.2;
+    let hi = lo;
+    let best = -Infinity;
+    for (let p = lo; p <= Math.PI / 2 - 0.01; p += 0.01) {
+      const r = arrowAt(p, horiz);
+      if (r && r.dy > best) {
+        best = r.dy;
+        hi = p;
+      }
+    }
+    if (best < dy) return null;
+    const startLo = lo;
+    lo = Math.max(startLo, -Math.PI / 2 + 0.01);
+    for (let i = 0; i < 50; i++) {
+      const mid = (lo + hi) / 2;
+      const r = arrowAt(mid, horiz);
+      if (r && r.dy < dy) lo = mid;
+      else hi = mid;
+    }
+    const r = arrowAt(hi, horiz);
+    if (!r) return null;
+    solution = { yaw: Math.atan2(-dx, -dz), pitch: hi, ticks: r.ticks };
+    if (!targetVel) break;
+    aimAt = target.plus(targetVel.scaled(r.ticks));
+  }
+  return solution;
+}
+
+/**
+ * Draws a held bow and shoots `target`, aiming with bowAim from the bot's eyes at the target's upper body and leading it
+ * by its velocity. Out to 28 blocks, or 60 with `longRange` (End crystals, a far blaze); false when out of reach.
+ */
+export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050, opts: { longRange?: boolean } = {}): Promise<boolean> {
   if (!hasBowAndArrows(bot) || !target?.position || (target as any).isValid === false) return false;
   const dist = target.position.distanceTo(bot.entity.position);
-  if (dist < 4 || dist > 28) return false;
-  const aim = (d: number) => target.position.offset(0, (target.height ?? 1.8) * 0.7 + d * 0.035, 0);
+  if (dist < 4 || dist > (opts.longRange ? 60 : 28)) return false;
+  const aim = () => {
+    const eye = bot.entity.position.offset(0, EYE_HEIGHT, 0);
+    const point = target.position.offset(0, (target.height ?? 1.8) * 0.7, 0);
+    return bowAim(eye, point, (target as any).velocity);
+  };
+  const first = aim();
+  if (!first) return false;
   try {
-    await bot.lookAt(aim(dist), true);
+    await bot.look(first.yaw, first.pitch, true);
     bot.activateItem();
     const until = Date.now() + chargeMs;
     while (Date.now() < until && (target as any).isValid !== false) {
       await sleep(100);
-      await bot.lookAt(aim(target.position.distanceTo(bot.entity.position)), true);
+      const a = aim();
+      if (a) await bot.look(a.yaw, a.pitch, true);
     }
     bot.deactivateItem();
     return true;

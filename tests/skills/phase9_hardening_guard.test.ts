@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
-import { guardPostPosition, guardSkill, threatsNear } from '../../src/skills/guard.js';
+import { LEASH, guardPostPosition, guardSkill, interceptPoint, leashed, mayRushArcher, threatsNear } from '../../src/skills/guard.js';
 import { nearestThreat } from '../../src/reflexes/guard.js';
 import { useStationSkill } from '../../src/skills/use_station.js';
 import { interactEntitySkill } from '../../src/skills/interact_entity.js';
@@ -26,16 +26,67 @@ const openBot = (x: number, z: number): any => ({
 });
 
 describe('Phase 9 guard owner-protection hardening', () => {
-  it('prioritizes ranged shooters over slower melee mobs when neither is within 4 blocks', () => {
+  // This replaces a test that asserted "archers first when nothing is within 4 blocks". That order sent the guard after
+  // a far skeleton while a zombie walked past it to the owner (guard_night fell from 3 of 3 to 3 of 16 runs).
+  describe('threat order by time to reach the owner (guard_night geometry)', () => {
     const owner = new Vec3(97.5, 121, 115.5);
-    const bot = openBot(99.5, 115.5);
-    const list = [
-      mob(1, 'zombie', 107.5, 115.5), // 10 blocks from owner
-      mob(2, 'skeleton', 113.5, 118.5), // 16.3 blocks from owner (within creeperBonus)
-      mob(3, 'pillager', 111.5, 114.5), // 14 blocks from owner
-    ];
-    const ordered = threatsNear(list, owner, 12, new Map(), 0, bot.entity, 8, bot);
-    expect(ordered.map((t) => t.entity.id)).toEqual([3, 2, 1]);
+    const bot = openBot(96.5, 112.5);
+    const order = (list: any[]) => threatsNear(list, owner, 12, new Map(), 0, bot.entity, 8, bot).map((t) => t.entity.id);
+
+    it('wave 2: the zombie before the skeleton 16 blocks out', () => {
+      expect(order([mob(1, 'zombie', 112.5, 113.5), mob(2, 'skeleton', 113.5, 118.5)])[0]).toBe(1);
+    });
+    it('wave 3: whichever mob reaches the owner first', () => {
+      // A spider at 14 blocks (0.3 blocks/tick) arrives before a zombie at 13 (0.23).
+      expect(order([mob(1, 'zombie', 110.5, 115.5), mob(2, 'spider', 111.5, 115.5)])[0]).toBe(2);
+      // A zombie at 6 blocks arrives before a spider at 14.
+      expect(order([mob(1, 'zombie', 103.5, 115.5), mob(2, 'spider', 111.5, 115.5)])[0]).toBe(1);
+    });
+    it('a lone skeleton is still a target', () => {
+      expect(order([mob(1, 'skeleton', 113.5, 118.5)])).toEqual([1]);
+    });
+    it('a skeleton that can see the owner from 8 blocks beats a zombie 14 blocks away', () => {
+      expect(order([mob(1, 'zombie', 111.5, 115.5), mob(2, 'skeleton', 105.5, 115.5)])[0]).toBe(2);
+    });
+    it('a creeper 9 blocks from the owner beats a zombie 5 blocks from the owner', () => {
+      expect(order([mob(1, 'zombie', 102.5, 115.5), mob(2, 'creeper', 106.5, 115.5)])[0]).toBe(2);
+    });
+    it('a zombie already at the owner beats everything', () => {
+      expect(order([mob(1, 'zombie', 99, 115.5), mob(2, 'creeper', 106.5, 115.5), mob(3, 'skeleton', 105.5, 115.5)])[0]).toBe(1);
+    });
+  });
+
+  describe('leash: the guard stays near the owner while several mobs come', () => {
+    const owner = new Vec3(97.5, 121, 115.5);
+    const bot = openBot(96.5, 112.5);
+    const two = [mob(1, 'zombie', 111.5, 114.5), mob(2, 'zombie', 112.5, 117.5)];
+
+    it('with two zombies far out it holds a point within the leash instead of chasing', () => {
+      const threats = threatsNear(two, owner, 12, new Map(), 0, bot.entity, 8, bot);
+      const t = threats[0];
+      expect(leashed(t.fromSpot, threats.length)).toBe(true);
+      const post = interceptPoint(owner, t.entity.position);
+      expect(post.distanceTo(owner)).toBeLessThanOrEqual(LEASH);
+      expect(post.distanceTo(owner)).toBeCloseTo(3, 5);
+      // The point is on the owner's side of the line toward the mob.
+      expect(post.x).toBeGreaterThan(owner.x);
+    });
+
+    it('a lone zombie, or one inside the leash, is still chased', () => {
+      expect(leashed(14, 1)).toBe(false);
+      expect(leashed(5, 2)).toBe(false);
+    });
+
+    it('does not sprint at an archer while a zombie is nearer the owner than the bot is', () => {
+      const skel = mob(3, 'skeleton', 110.5, 115.5);
+      const threats = [
+        { entity: two[0], fromSpot: 4, isArcher: false },
+        { entity: skel, fromSpot: 13, isArcher: true },
+      ];
+      expect(mayRushArcher(threats, skel, 6)).toBe(false);
+      expect(mayRushArcher(threats, skel, 3)).toBe(true);
+      expect(mayRushArcher([{ entity: skel, fromSpot: 13, isArcher: true }], skel, 6)).toBe(true);
+    });
   });
 
   it('keeps an immediate melee threat within 4 blocks of owner or bot above distant archers', () => {

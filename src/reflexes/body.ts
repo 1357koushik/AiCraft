@@ -10,6 +10,8 @@ import { EventEmitter } from 'events';
 class BodyControl extends EventEmitter {
   private holder: string | null = null;
   private releasedAt = 0;
+  /** The skill running now (set by runSkill), so a reflex can leave some work to it: guard handles creepers. */
+  activeSkill: string | null = null;
 
   get reflexActive(): boolean {
     return this.holder !== null;
