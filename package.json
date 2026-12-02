@@ -24,7 +24,8 @@
     "matrix": "tsx scripts/run_matrix.ts",
     "analyze:guard": "tsx scripts/owner_damage_timeline.ts",
     "harness:lock": "tsx scripts/harness_lock.ts",
-    "checkpoint": "tsx scripts/make_checkpoint.ts"
+    "checkpoint": "tsx scripts/make_checkpoint.ts",
+    "records": "tsx scripts/records.ts"
   },
   "keywords": [
     "minecraft",

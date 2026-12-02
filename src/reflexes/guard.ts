@@ -25,6 +25,12 @@ export const HOSTILE = new Set([
 /** Mobs to run from rather than fight. */
 const FLEE_FROM = new Set(['creeper', 'warden', 'ravager', 'elder_guardian']);
 const WEAPONS = ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword', 'golden_sword', 'wooden_sword', 'netherite_axe', 'diamond_axe', 'iron_axe', 'stone_axe', 'wooden_axe'];
+/**
+ * Picks that hit for 3 to 5 damage: a fight with one beats fists (1) by far, so a bot holding only these still fights.
+ * They come last, after every sword and axe, so a real weapon is always preferred and the picks stay for mining.
+ */
+const FIGHTING_PICKS = ['netherite_pickaxe', 'diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe'];
+const FIGHT_ITEMS = [...WEAPONS, ...FIGHTING_PICKS];
 const BAD_FOOD = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chorus_fruit', 'suspicious_stew', 'golden_apple', 'enchanted_golden_apple']);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -282,6 +288,12 @@ export function worthBrawling(armed: boolean, mob: { health?: number } | null): 
   return h !== undefined && h > 0 && h <= FIST_FINISH_HEALTH;
 }
 
+/** True when the bot holds something worth fighting with: a sword, an axe, or a stone-or-better pickaxe. */
+export function hasFightingItem(bot: Bot): boolean {
+  const items: any[] = (bot.inventory as any)?.items?.() ?? [];
+  return items.some((i) => FIGHT_ITEMS.includes(i?.name));
+}
+
 /** True when the bot holds any sword or axe (in the bag, the hotbar or the hand). */
 export function hasMeleeWeapon(bot: Bot): boolean {
   const items: any[] = (bot.inventory as any)?.items?.() ?? [];
@@ -289,7 +301,7 @@ export function hasMeleeWeapon(bot: Bot): boolean {
 }
 
 export async function bestWeaponInHand(bot: Bot): Promise<void> {
-  const weapon = WEAPONS.map((n) => bot.inventory.items().find((i) => i.name === n)).find(Boolean);
+  const weapon = FIGHT_ITEMS.map((n) => bot.inventory.items().find((i) => i.name === n)).find(Boolean);
   if (!weapon || bot.heldItem?.name === weapon.name) return;
   // A craft, window interaction, or another equip is in progress: fight with what is in hand rather than race or queue.
   const win: any = (bot as any).currentWindow;
@@ -600,7 +612,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
     // Bare fists do 1 damage: a brawl with a healthy zombie only trades the bot's health for nothing (shelter_adjacent
     // seed 42 lost 12 hp punching for 15 s before the shelter even started). Step away instead.
-    if (fightTarget && !body.holdFight && !worthBrawling(hasMeleeWeapon(bot), fightTarget)) {
+    if (fightTarget && !body.holdFight && !worthBrawling(hasFightingItem(bot), fightTarget)) {
       void act('flee', async () => moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10));
       return;
     }

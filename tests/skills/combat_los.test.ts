@@ -227,3 +227,14 @@ describe('bare-handed fights', () => {
     expect(worthBrawling(false, {})).toBe(false); // health unknown: do not assume it is weak
   });
 });
+
+describe('what counts as something to fight with', () => {
+  it('fights with a stone-or-better pickaxe, and steps away only empty-handed', async () => {
+    const { hasFightingItem } = await import('../../src/reflexes/guard.js');
+    const bot = (names: string[]): any => ({ inventory: { items: () => names.map((name) => ({ name })) } });
+    expect(hasFightingItem(bot(['iron_pickaxe', 'torch']))).toBe(true); // the diamond-armor kit: fleeing in a cave killed it
+    expect(hasFightingItem(bot(['wooden_pickaxe', 'cobblestone']))).toBe(false);
+    expect(hasFightingItem(bot(['cobblestone']))).toBe(false); // shelter_adjacent: nothing to fight with
+    expect(hasFightingItem(bot(['stone_sword']))).toBe(true);
+  });
+});
