@@ -2,8 +2,8 @@ import fs from 'fs';
 import { RconClient } from './rcon.js';
 import { LogTailer, parseServerLogLine, isAssistingCommand, ServerLogEntry } from './log.js';
 import { readAdvancements, readStats, diffStats, shortId } from './files.js';
-import { snapshotPlayer, hasAdvancement, trackStat, readScore, PlayerSnapshot, testBlock, countRegion, containerItems, countEntities } from './probe.js';
-import { TaskExpectations, Evidence, OwnerDistanceSample, CheckResult, evaluateExpectations, hasExpectations, hasWorldExpectations, WorldEvidence } from './expect.js';
+import { snapshotPlayer, hasAdvancement, trackStat, readScore, PlayerSnapshot, testBlock, countRegion, containerItems, countEntities, readBlockData, readEntityData, locateStructure } from './probe.js';
+import { TaskExpectations, Evidence, OwnerDistanceSample, CheckResult, evaluateExpectations, hasExpectations, hasWorldExpectations, WorldEvidence, dataMatches, EntityDataCheck } from './expect.js';
 import { offlinePlayerUuid } from './uuid.js';
 
 /**
@@ -29,6 +29,8 @@ export interface Verdict {
   deathMessages: string[];
   /** Places where two server-side sources disagreed. */
   discrepancies: string[];
+  /** A harness check on the test setup failed: the run says nothing about the bot. */
+  harnessFault?: string;
   startedAt: string;
   endedAt: string;
   durationSec: number;
@@ -76,6 +78,10 @@ export class OracleSession {
   private ownerBaselineStats: Record<string, number> = {};
   private ownerDamageObjective: string | null = null;
   private ownerDamageLive = 0;
+  /** Expected advancements the bot already had at t0. */
+  private advancementsAtStart = new Set<string>();
+  private harnessChecksDone = new Set<number>();
+  private harnessFaults: string[] = [];
 
   constructor(private readonly options: SessionOptions) {
     this.tailer = new LogTailer(options.logPath);
@@ -99,6 +105,12 @@ export class OracleSession {
     if (owner && expect.ownerDamageTakenMax !== undefined) {
       this.ownerBaselineStats = readStats(this.options.worldDir, offlinePlayerUuid(owner));
       this.ownerDamageObjective = await trackStat(rcon, 90, 'custom:damage_taken');
+    }
+    // An advancement the bot already has cannot be earned in this run: note them before measuring starts.
+    const fileAtStart = readAdvancements(this.options.worldDir, this.botUuid);
+    for (const adv of expect.advancements ?? []) {
+      const id = shortId(adv);
+      if (fileAtStart[id]?.done || (await hasAdvancement(rcon, this.options.bot, id).catch(() => false))) this.advancementsAtStart.add(id);
     }
     this.startedAt = new Date();
     await rcon.command('function bot_oracle:mark {label:"t0"}');
@@ -155,19 +167,41 @@ export class OracleSession {
     const { rcon, expect } = this.options;
     if (!hasWorldExpectations(expect)) return undefined;
     const blocks: boolean[] = [];
-    for (const b of expect.blocks ?? []) blocks.push(await testBlock(rcon, b.x, b.y, b.z, b.block));
+    for (const b of expect.blocks ?? []) blocks.push(await testBlock(rcon, b.x, b.y, b.z, b.block, b.dimension));
     const regions: WorldEvidence['regions'] = [];
     if (withRegions) {
-      for (const r of expect.regions ?? []) regions.push(await countRegion(rcon, r.from, r.to, r.block));
+      for (const r of expect.regions ?? []) regions.push(await countRegion(rcon, r.from, r.to, r.block, r.dimension));
     } else if (this.lastWorld) {
       regions.push(...this.lastWorld.regions);
     }
     const containers: WorldEvidence['containers'] = [];
-    for (const c of expect.containers ?? []) containers.push(await containerItems(rcon, c.x, c.y, c.z));
+    for (const c of expect.containers ?? []) containers.push(await containerItems(rcon, c.x, c.y, c.z, c.dimension));
     const entities: number[] = [];
-    for (const e of expect.entities ?? []) entities.push(await countEntities(rcon, e.type, e.x, e.y, e.z, e.radius));
-    this.lastWorld = { blocks, regions, containers, entities };
+    for (const e of expect.entities ?? []) entities.push(await countEntities(rcon, e.type, e.x, e.y, e.z, e.radius, e.dimension));
+    const blockData: WorldEvidence['blockData'] = [];
+    for (const b of expect.blockData ?? []) blockData.push(await readBlockData(rcon, b.x, b.y, b.z, b.path, b.dimension));
+    const entityData: WorldEvidence['entityData'] = [];
+    for (const e of expect.entityData ?? []) entityData.push(await readEntityData(rcon, entitySelector(e), e.path, e.dimension));
+    this.lastWorld = { blocks, regions, containers, entities, blockData, entityData };
     return this.lastWorld;
+  }
+
+  /** Runs the test-setup checks that are due; each runs once. A failure is a harness fault, not the bot's. */
+  private async runHarnessChecks(): Promise<void> {
+    const { rcon, expect } = this.options;
+    const elapsed = (Date.now() - this.startedAt.getTime()) / 1000;
+    for (const [i, h] of (expect.harnessChecks ?? []).entries()) {
+      if (this.harnessChecksDone.has(i) || elapsed < h.afterSec) continue;
+      this.harnessChecksDone.add(i);
+      for (const b of h.blocks ?? []) {
+        if (!(await testBlock(rcon, b.x, b.y, b.z, b.block, b.dimension))) this.harnessFaults.push(`at ${h.afterSec} s no ${b.block} at ${b.x} ${b.y} ${b.z}`);
+      }
+      for (const b of h.blockData ?? []) {
+        const v = await readBlockData(rcon, b.x, b.y, b.z, b.path, b.dimension);
+        if (!dataMatches(v, b)) this.harnessFaults.push(`at ${h.afterSec} s block data ${b.path} at ${b.x} ${b.y} ${b.z} was ${v === null ? 'absent' : JSON.stringify(v)}`);
+      }
+      this.record({ kind: 'harness_check', index: i, faults: this.harnessFaults });
+    }
   }
 
   private async liveEvidence(snapshot: PlayerSnapshot): Promise<Evidence> {
@@ -175,6 +209,7 @@ export class OracleSession {
     if (snapshot.online) {
       for (const adv of expect.advancements ?? []) {
         const id = shortId(adv);
+        if (this.advancementsAtStart.has(id)) continue;
         if (!this.liveAdvancements.has(id) && (await hasAdvancement(rcon, bot, id))) this.liveAdvancements.add(id);
       }
     }
@@ -183,7 +218,7 @@ export class OracleSession {
     // Regions cost one query per block, so they are re-read every fifth poll; the rest every poll.
     const world = await this.worldEvidence(this.pollCount++ % 5 === 0);
     const daytime = await this.readDaytime();
-    return { items: snapshot.items, advancements: this.liveAdvancements, statDeltas, dimension: snapshot.dimension, deaths: this.deaths, world, pos: snapshot.pos, equipment: snapshot.equipment, ...(snapshot.food !== undefined ? { food: snapshot.food } : {}), ...(daytime !== undefined ? { daytime } : {}), ...this.ownerEvidence() };
+    return { advancementsAtStart: this.advancementsAtStart, items: snapshot.items, advancements: this.liveAdvancements, statDeltas, dimension: snapshot.dimension, deaths: this.deaths, world, pos: snapshot.pos, equipment: snapshot.equipment, ...(snapshot.food !== undefined ? { food: snapshot.food } : {}), ...(daytime !== undefined ? { daytime } : {}), ...this.ownerEvidence() };
   }
 
   /** The world's `time query daytime` (0..23999) when the run expects something of it; undefined otherwise or if unreadable. */
@@ -229,6 +264,11 @@ export class OracleSession {
       this.ownerDistances.push({ t: Date.now(), d: snapshot.online && ownerNow.online && b && o ? Math.hypot(b[0] - o[0], b[1] - o[1], b[2] - o[2]) : null });
     }
     this.drainLog();
+    try {
+      await this.runHarnessChecks();
+    } catch (err) {
+      this.harnessFaults.push(`harness check could not run: ${(err as Error).message}`);
+    }
     const evidence = await this.liveEvidence(snapshot.online ? snapshot : this.lastOnlineSnapshot ?? snapshot);
     const checks = evaluateExpectations(expect, evidence, { stats: 'scoreboard stat objective', advancements: 'advancement selector' });
     const met = hasExpectations(expect) && checks.length > 0 && checks.every((c) => c.ok);
@@ -278,6 +318,14 @@ export class OracleSession {
       this.discrepancies.push(`World check failed: ${(err as Error).message}`);
     }
     const daytimeNow = await this.readDaytime();
+    let structureDistance: number | null | undefined;
+    if (expect.nearStructure && snapshot?.pos) {
+      try {
+        structureDistance = await locateStructure(rcon, expect.nearStructure.structure, snapshot.pos, snapshot.dimension);
+      } catch (err) {
+        this.discrepancies.push(`Structure check failed: ${(err as Error).message}`);
+      }
+    }
     let ownerDamageTaken: number | undefined;
     if (this.ownerDamageObjective) {
       // The stats file is the final word (it is what the server persists); the live scoreboard must agree with it.
@@ -287,6 +335,8 @@ export class OracleSession {
     }
     const evidence: Evidence = {
       world,
+      advancementsAtStart: this.advancementsAtStart,
+      ...(structureDistance !== undefined ? { structureDistance } : {}),
       pos: snapshot?.pos,
       equipment: snapshot?.equipment,
       ...(snapshot?.food !== undefined ? { food: snapshot.food } : {}),
@@ -307,6 +357,10 @@ export class OracleSession {
     if (opts.error) {
       status = 'ERROR';
       reason = endReason;
+    } else if (this.harnessFaults.length) {
+      // The setup did not do what the test needs (a pen that never opened): nothing here says anything about the bot.
+      status = 'ERROR';
+      reason = `Harness check failed: ${this.harnessFaults.join('; ')}`;
     } else if (!hasExpectations(expect)) {
       status = 'UNVERIFIED';
       reason = `No server-checkable expectations were given (${endReason}). Evidence is recorded but nothing was judged.`;
@@ -331,6 +385,7 @@ export class OracleSession {
       deaths: this.deaths,
       deathMessages: this.deathMessages,
       discrepancies: this.discrepancies,
+      ...(this.harnessFaults.length ? { harnessFault: this.harnessFaults.join('; ') } : {}),
       startedAt: this.startedAt.toISOString(),
       endedAt: endedAt.toISOString(),
       durationSec: Math.round((endedAt.getTime() - this.startedAt.getTime()) / 1000),
@@ -376,4 +431,12 @@ export function formatVerdictMarkdown(taskText: string, runId: string, verdict: 
     );
   }
   return `${lines.join('\n')}\n`;
+}
+
+/** The selector for an entityData check: as given, or the nearest entity of its type within `near`. */
+export function entitySelector(e: EntityDataCheck): string {
+  if (e.selector) return e.selector;
+  const n = e.near!;
+  const type = e.type!.includes(':') ? e.type! : `minecraft:${e.type}`;
+  return `@e[type=${type},x=${n.x},y=${n.y},z=${n.z},distance=..${n.radius},sort=nearest,limit=1]`;
 }

@@ -118,10 +118,20 @@ export async function onlinePlayers(rcon: RconClient): Promise<string[]> {
 
 export class ProbeError extends Error {}
 
+/** A dimension id with its namespace ("the_end" -> "minecraft:the_end"). */
+export function dimensionId(dim: string): string {
+  return dim.includes(':') ? dim : `minecraft:${dim}`;
+}
+
+/** "execute in <dim> " for a check in another dimension, or "execute " for the one the console runs in (the overworld). */
+function executeIn(dim?: string): string {
+  return dim ? `execute in ${dimensionId(dim)} ` : 'execute ';
+}
+
 /** True if the block at x y z matches `spec`: a block id, optionally with states ("oak_stairs[facing=north]"), or a tag ("#minecraft:logs"). */
-export async function testBlock(rcon: RconClient, x: number, y: number, z: number, spec: string): Promise<boolean> {
+export async function testBlock(rcon: RconClient, x: number, y: number, z: number, spec: string, dim?: string): Promise<boolean> {
   const block = spec.startsWith('#') || spec.includes(':') ? spec : `minecraft:${spec}`;
-  const reply = await rcon.command(`execute if block ${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)} ${block}`);
+  const reply = await rcon.command(`${executeIn(dim)}if block ${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)} ${block}`);
   if (/Test passed/i.test(reply)) return true;
   if (/Test failed/i.test(reply)) return false;
   throw new ProbeError(`Block check for ${spec} at ${x} ${y} ${z} failed: ${reply.trim() || '(no reply)'}`);
@@ -135,7 +145,8 @@ export async function countRegion(
   rcon: RconClient,
   from: [number, number, number],
   to: [number, number, number],
-  spec: string
+  spec: string,
+  dim?: string
 ): Promise<{ matching: number; volume: number }> {
   const lo = [0, 1, 2].map((i) => Math.floor(Math.min(from[i], to[i])));
   const hi = [0, 1, 2].map((i) => Math.floor(Math.max(from[i], to[i])));
@@ -145,7 +156,7 @@ export async function countRegion(
   for (let x = lo[0]; x <= hi[0]; x++) {
     for (let y = lo[1]; y <= hi[1]; y++) {
       for (let z = lo[2]; z <= hi[2]; z++) {
-        if (await testBlock(rcon, x, y, z, spec)) matching++;
+        if (await testBlock(rcon, x, y, z, spec, dim)) matching++;
       }
     }
   }
@@ -153,9 +164,9 @@ export async function countRegion(
 }
 
 /** Counts entities of `type` within `radius` blocks of `(x, y, z)` using `execute if entity`. */
-export async function countEntities(rcon: RconClient, type: string, x: number, y: number, z: number, radius: number): Promise<number> {
+export async function countEntities(rcon: RconClient, type: string, x: number, y: number, z: number, radius: number, dim?: string): Promise<number> {
   const id = type.includes(':') ? type : `minecraft:${type}`;
-  const reply = await rcon.command(`execute if entity @e[type=${id},x=${x},y=${y},z=${z},distance=..${radius}]`);
+  const reply = await rcon.command(`${executeIn(dim)}if entity @e[type=${id},x=${x},y=${y},z=${z},distance=..${radius}]`);
   const passed = reply.match(/Test passed,\s*count:\s*(\d+)/i);
   if (passed) return parseInt(passed[1], 10);
   if (/Test passed/i.test(reply)) return 1;
@@ -164,15 +175,57 @@ export async function countEntities(rcon: RconClient, type: string, x: number, y
 }
 
 /** Item counts in a container block (chest, barrel, furnace...), or null if there is no container there. */
-export async function containerItems(rcon: RconClient, x: number, y: number, z: number): Promise<Record<string, number> | null> {
+export async function containerItems(rcon: RconClient, x: number, y: number, z: number, dim?: string): Promise<Record<string, number> | null> {
   const at = `${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)}`;
-  const reply = await rcon.command(`data get block ${at} Items`);
+  const run = dim ? `${executeIn(dim)}run ` : '';
+  const reply = await rcon.command(`${run}data get block ${at} Items`);
   if (/not a block entity|Found no elements matching/i.test(reply)) {
     // A container that exists but is empty has no Items list.
-    const exists = await rcon.command(`data get block ${at}`);
+    const exists = await rcon.command(`${run}data get block ${at}`);
     return /has the following block data/i.test(exists) ? {} : null;
   }
   const items = parseDataGetReply(reply);
   if (items === null) throw new ProbeError(`Could not read container at ${at}: ${reply.trim()}`);
   return countItems(items, null);
+}
+
+/**
+ * The NBT at `path` in the block entity at x y z, or null when the block has no such data (no block entity there, or
+ * nothing at that path). Read-only: `data get` does not change the world or print to the server log.
+ */
+export async function readBlockData(rcon: RconClient, x: number, y: number, z: number, path: string, dim?: string): Promise<SnbtValue | null> {
+  const run = dim ? `${executeIn(dim)}run ` : '';
+  const reply = await rcon.command(`${run}data get block ${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)} ${path}`);
+  if (/not a block entity|Found no elements matching/i.test(reply)) return null;
+  const value = parseDataGetReply(reply);
+  if (value === null) throw new ProbeError(`Could not read block data ${path} at ${x} ${y} ${z}: ${reply.trim()}`);
+  return value;
+}
+
+/** The NBT at `path` on the one entity `selector` picks, or null when there is no such entity or no data at that path. */
+export async function readEntityData(rcon: RconClient, selector: string, path: string, dim?: string): Promise<SnbtValue | null> {
+  const run = dim ? `${executeIn(dim)}run ` : '';
+  const reply = await rcon.command(`${run}data get entity ${selector} ${path}`);
+  if (/No entity was found|Found no elements matching/i.test(reply)) return null;
+  const value = parseDataGetReply(reply);
+  if (value === null) throw new ProbeError(`Could not read entity data ${path} on ${selector}: ${reply.trim()}`);
+  return value;
+}
+
+/**
+ * Distance from `pos` to the nearest structure of this id or tag ("village", "#minecraft:village", "stronghold"), from
+ * the server's own `locate`; null when the server finds none nearby. Read-only.
+ */
+export async function locateStructure(rcon: RconClient, structure: string, pos: [number, number, number], dim?: string): Promise<number | null> {
+  const id = structure.startsWith('#') ? (structure.includes(':') ? structure : `#minecraft:${structure.slice(1)}`) : structure.includes(':') ? structure : `minecraft:${structure}`;
+  const reply = await rcon.command(`${executeIn(dim)}positioned ${pos.map((n) => n.toFixed(1)).join(' ')} run locate structure ${id}`);
+  return parseLocateReply(reply);
+}
+
+/** "The nearest minecraft:village_plains is at [120, ~, -48] (131 blocks away)" -> 131; "Could not find ..." -> null. */
+export function parseLocateReply(reply: string): number | null {
+  const m = reply.match(/\((\d+) blocks? away\)/);
+  if (m) return parseInt(m[1], 10);
+  if (/Could not find/i.test(reply)) return null;
+  throw new ProbeError(`Unexpected locate reply: ${reply.trim() || '(no reply)'}`);
 }

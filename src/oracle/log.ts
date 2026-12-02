@@ -82,7 +82,8 @@ export function parseServerLogLine(raw: string, knownPlayers: string[] = []): Se
  * Harness bookkeeping feedback that may appear after the measured window starts
  * and does not count as assistance.
  */
-const HARNESS_FEEDBACK = [/^Running function bot_oracle:/, /^Saving the game/, /^Saved the game/, /^Stopping the server/];
+// The judge's own read-only locate, should the server ever log it.
+const HARNESS_FEEDBACK = [/^Running function bot_oracle:/, /^Saving the game/, /^Saved the game/, /^Stopping the server/, /^The nearest .+ is at /, /^Could not find a structure/];
 
 /** True when a command line means someone changed the game during the measured window. */
 export function isAssistingCommand(entry: ServerLogEntry): boolean {
