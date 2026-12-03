@@ -85,7 +85,7 @@ async function runGoal(ctx: SkillContext, goal: any, watchdog: ProgressWatchdog,
 /**
  * Walks to within `range` blocks of (x, y, z). Never throws.
  */
-export async function travel(ctx: SkillContext, x: number, y: number, z: number, range: number): Promise<TravelResult> {
+export async function travel(ctx: SkillContext, x: number, y: number, z: number, range: number, stallMs = STALL_MS): Promise<TravelResult> {
   const bot: any = ctx.bot;
   const start = fmt(bot.entity.position);
   const result = (ok: boolean, message: string, cause?: FailureCause): TravelResult => ({
@@ -99,7 +99,7 @@ export async function travel(ctx: SkillContext, x: number, y: number, z: number,
   if (!bot.pathfinder) return result(false, 'The pathfinder is not loaded.', 'unknown');
   updatePathfinderMovements(ctx.bot);
 
-  const watchdog = new ProgressWatchdog(STALL_MS, distanceLeft(ctx.bot, x, y, z));
+  const watchdog = new ProgressWatchdog(stallMs, distanceLeft(ctx.bot, x, y, z));
   const measure = () => distanceLeft(ctx.bot, x, y, z);
   let replans = 0;
   let emptyLegs = 0;
@@ -123,7 +123,7 @@ export async function travel(ctx: SkillContext, x: number, y: number, z: number,
     }
     const r = await runGoal(ctx, goal, watchdog, measure);
     if (r.aborted) return result(false, 'Cancelled while walking.', 'interrupted');
-    if (r.stalled) return result(false, `No progress toward the target for ${Math.round(STALL_MS / 1000)} s; ${measure().toFixed(1)} blocks left.`, 'no_progress');
+    if (r.stalled) return result(false, `No progress toward the target for ${Math.round(stallMs / 1000)} s; ${measure().toFixed(1)} blocks left.`, 'no_progress');
     if (r.error) {
       if (/No path/i.test(r.error)) return result(false, `The pathfinder found no path (${r.error}).`, 'unreachable');
       if (/too long|timeout|timed out/i.test(r.error) && replans++ < 2) {
@@ -160,6 +160,8 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
 
 /** Hop length and most hops per try for hopToward. */
 const HOP = 14;
+/** How long a hop may make no progress before the next detour is tried. */
+const HOP_STALL_MS = 6000;
 /** How far to the side a detour around something on the line goes. */
 const DETOUR = 8;
 const MAX_HOPS = 12;
@@ -244,7 +246,8 @@ async function hopToward(ctx: SkillContext, target: { x: number; y: number; z: n
     const hx = Math.floor(p.x + (target.x - p.x) * k);
     const hz = Math.floor(p.z + (target.z - p.z) * k);
     const hy = flat <= HOP ? target.y : standY(bot, hx, hz, Math.floor(p.y)) ?? Math.floor(p.y);
-    last = await travel(ctx, hx + 0.5, hy, hz + 0.5, flat <= HOP ? range : 3);
+    // A short stall limit: stood 15 s against a tower, the bot was caught in dragon breath twice.
+    last = await travel(ctx, hx + 0.5, hy, hz + 0.5, flat <= HOP ? range : 3, HOP_STALL_MS);
     if (!last.ok) {
       notes.push(`hop ${i + 1} to ${hx} ${hy} ${hz} failed: ${last.message}`);
       // Something stands on the line (an obsidian tower lies straight between the arrival platform and the centre):
@@ -257,7 +260,7 @@ async function hopToward(ctx: SkillContext, target: { x: number; y: number; z: n
         const dx = Math.floor(q.x + ux * 6 - uz * DETOUR * side);
         const dz = Math.floor(q.z + uz * 6 + ux * DETOUR * side);
         const dy = standY(bot, dx, dz, Math.floor(q.y)) ?? Math.floor(q.y);
-        const r = await travel(ctx, dx + 0.5, dy, dz + 0.5, 3);
+        const r = await travel(ctx, dx + 0.5, dy, dz + 0.5, 3, HOP_STALL_MS);
         notes.push(`detour ${side > 0 ? 'left' : 'right'} to ${dx} ${dy} ${dz}: ${r.ok ? 'ok' : r.message}`);
         if (r.ok) {
           around = true;

@@ -15,10 +15,10 @@ describe('dragon breath guard', () => {
   });
 
   it('steps straight away from the hazard on solid ground, and turns aside rather than walk into the void', () => {
-    const away = escapeHeading((() => solid) as any, { x: 0, y: 64, z: 0 }, { x: 2, z: 0 })!;
+    const away = escapeHeading(((_x: number, y: number) => (y < 64 ? solid : air)) as any, { x: 0, y: 64, z: 0 }, { x: 2, z: 0 })!;
     expect(away.x).toBeCloseTo(-1);
     expect(away.z).toBeCloseTo(0);
-    const turned = escapeHeading(((x: number) => (x < 0 ? air : solid)) as any, { x: 0.5, y: 64, z: 0.5 }, { x: 2.5, z: 0.5 })!;
+    const turned = escapeHeading(((x: number, y: number) => (x < 0 || y >= 64 ? air : solid)) as any, { x: 0.5, y: 64, z: 0.5 }, { x: 2.5, z: 0.5 })!;
     expect(turned.x).toBeGreaterThanOrEqual(-0.01);
     expect(escapeHeading((() => air) as any, { x: 0, y: 64, z: 0 }, { x: 2, z: 0 })).toBeNull();
   });
@@ -31,5 +31,14 @@ describe('fire guard', () => {
     const out = fireExit(fireAt as any, { x: 0.5, y: 64, z: 0.5 })!;
     expect(Math.abs(out.x) + Math.abs(out.z)).toBeCloseTo(1);
     expect(fireExit(((x: number, y: number) => (y === 63 ? solid : air)) as any, { x: 0.5, y: 64, z: 0.5 })).toBeNull();
+  });
+});
+
+describe('breath guard escape into walls', () => {
+  it('turns aside from a wall straight behind the bot', () => {
+    // Floor at y 63 everywhere; a wall at x = -1 (feet and head) to the west.
+    const world = (x: number, y: number) => (y === 63 ? solid : x === -1 && (y === 64 || y === 65) ? solid : air);
+    const out = escapeHeading(world as any, { x: 0.5, y: 64, z: 0.5 }, { x: 2.5, z: 0.5 })!;
+    expect(out.x).toBeGreaterThan(-0.5);
   });
 });

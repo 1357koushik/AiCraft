@@ -53,7 +53,15 @@ export function escapeHeading(blockAt: BlockAt, me: { x: number; y: number; z: n
     const dx = ax * Math.cos(r) - az * Math.sin(r);
     const dz = ax * Math.sin(r) + az * Math.cos(r);
     let safe = true;
-    for (const step of [1, 2, 3]) if (noFloorColumn(blockAt, me.x + dx * step, me.y, me.z + dz * step)) safe = false;
+    for (const step of [1, 2, 3]) {
+      const x = me.x + dx * step;
+      const z = me.z + dz * step;
+      if (noFloorColumn(blockAt, x, me.y, z)) safe = false;
+      // A wall at the feet or the head (a tower) is no way out either: the bot stood running into one in the breath.
+      const feet: any = blockAt(Math.floor(x), Math.floor(me.y), Math.floor(z));
+      const head: any = blockAt(Math.floor(x), Math.floor(me.y) + 1, Math.floor(z));
+      if (step === 1 && (feet?.boundingBox === 'block' || head?.boundingBox === 'block')) safe = false;
+    }
     if (safe) return { x: dx, z: dz };
   }
   return null;
