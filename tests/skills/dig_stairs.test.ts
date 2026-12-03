@@ -65,3 +65,17 @@ describe('tunnel steps', () => {
     expect(tunnelHeadings({ x: 0, z: 0 }, 10.5, -100.5)[0]).toEqual({ dx: 0, dz: -1 });
   });
 });
+
+describe('dry stands', () => {
+  it('finds the nearest dry place away from a pool', async () => {
+    const { dryStands } = await import('../../src/skills/dig_stairs.js');
+    // Floor at y 9, open above; a pool fills x 0..3 at y 10.
+    const blockAt = (x: number, y: number) =>
+      y <= 9 ? { name: 'stone', boundingBox: 'block' } : y === 10 && x >= 0 && x <= 3 ? { name: 'water', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' };
+    const stands = dryStands(blockAt, { x: 1, y: 10, z: 0 }, 6);
+    expect(stands.length).toBeGreaterThan(0);
+    const first = stands[0];
+    // Not in the pool nor next to it.
+    expect(first.x < -1 || first.x > 4).toBe(true);
+  });
+});

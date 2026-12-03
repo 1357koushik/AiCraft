@@ -15,7 +15,7 @@ import { goTo, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
-import { digStairsUp, skyAbove, tunnelToward } from './dig_stairs.js';
+import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -133,6 +133,7 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
         const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
         if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'not_found_nearby' || r.cause === 'no_progress') && bot.game?.dimension?.includes('overworld') !== false && !skyAbove(blockAtC, feet())) {
+          await leaveWater(job.ctx);
           for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
             if (skyAbove(blockAtC, feet()) || job.ctx.signal.aborted) break;
             const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
@@ -408,6 +409,8 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   // An ore in sight the pathfinder finds no way to (stage 3 on seed 7: iron 20 blocks off, "no path"): tunnel straight
   // to it, then mine again.
   if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'no_progress')) {
+    // Off wet ground first: every digger refuses to cut beside water.
+    if (!(await leaveWater(job.ctx))) job.evidence.push('could not get clear of the water around the bot');
     const ore = bot.findBlock({ matching: (x: any) => way.blocks.includes(x.name), maxDistance: 32 });
     if (ore) {
       const t = await tunnelToward(job.ctx, { x: ore.position.x, y: ore.position.y, z: ore.position.z }, 2, 64);

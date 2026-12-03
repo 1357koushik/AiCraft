@@ -2,7 +2,8 @@ import { Vec3 } from 'vec3';
 import { runSkill, SkillContext } from './contract.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
-import { sleep } from './world.js';
+import { goTo, sleep } from './world.js';
+import { goals } from 'mineflayer-pathfinder';
 import { pickBridgeBlock } from './void_bridge.js';
 
 /**
@@ -187,6 +188,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
   let prev: Cell | null = null;
   let lastUnsafe = '';
+  let leftWater = false;
   for (let steps = 0; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     const at = feet();
@@ -207,6 +209,13 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
         break;
       }
       if (plan) break;
+    }
+    if (!plan && !leftWater && /water|lava/.test(lastUnsafe)) {
+      leftWater = true;
+      if (await leaveWater(ctx)) {
+        steps--;
+        continue;
+      }
     }
     if (!plan) return { steps, stop: 'unsafe', detail: lastUnsafe };
     for (const c of plan.clear) {
@@ -260,4 +269,50 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     prev = at;
   }
   return { steps: maxSteps, stop: 'limit' };
+}
+
+/** True when a liquid touches the cell or any of its six neighbours. */
+function wetAt(blockAt: BlockAtFn, c: Cell): boolean {
+  for (const [ox, oy, oz] of [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
+    const b = blockAt(c.x + ox, c.y + oy, c.z + oz);
+    if (b && LIQUID.test(b.name)) return true;
+  }
+  return false;
+}
+
+/**
+ * Dry places to stand within `radius` of `feet`, nearest first: solid floor, two open cells, no liquid beside either.
+ * Every digger refuses to cut next to water; stage 3 on seed 7 began in the cave pool stage 2 filled its bucket from, and
+ * its tunnel, stairs and branch-mining all stopped at their first step.
+ */
+export function dryStands(blockAt: BlockAtFn, feet: Cell, radius = 8): Cell[] {
+  const out: Array<Cell & { d: number }> = [];
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dz = -radius; dz <= radius; dz++)
+      for (let dy = -2; dy <= 3; dy++) {
+        const c = { x: feet.x + dx, y: feet.y + dy, z: feet.z + dz };
+        const floor = blockAt(c.x, c.y - 1, c.z);
+        const a = blockAt(c.x, c.y, c.z);
+        const h = blockAt(c.x, c.y + 1, c.z);
+        if (!isSolid(floor) || isSolid(a) || isSolid(h) || !a || !h) continue;
+        if (LIQUID.test(floor!.name) || wetAt(blockAt, c) || wetAt(blockAt, { ...c, y: c.y + 1 })) continue;
+        out.push({ ...c, d: Math.hypot(dx, dz) + Math.abs(dy) });
+      }
+  return out.sort((p, q) => p.d - q.d).map(({ x, y, z }) => ({ x, y, z }));
+}
+
+/** Moves the bot off liquid-touching ground to the nearest dry stand (digging if it must); true when dry. */
+export async function leaveWater(ctx: SkillContext, radius = 8): Promise<boolean> {
+  const bot = ctx.bot;
+  const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+  const dry = () => !wetAt(blockAt, feet()) && !wetAt(blockAt, { ...feet(), y: feet().y + 1 });
+  if (dry()) return true;
+  for (const c of dryStands(blockAt, feet(), radius).slice(0, 5)) {
+    if (ctx.signal.aborted) return false;
+    const target = new Vec3(c.x + 0.5, c.y, c.z + 0.5);
+    await goTo(ctx, new goals.GoalBlock(c.x, c.y, c.z), () => bot.entity.position.distanceTo(target), 8000, true);
+    if (dry()) return true;
+  }
+  return dry();
 }
