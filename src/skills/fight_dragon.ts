@@ -23,6 +23,40 @@ const Args = z.object({
 });
 type DragonArgs = z.infer<typeof Args>;
 
+/** At or below this health the bot backs off a perched dragon and heals. */
+const RETREAT_HEALTH = 10;
+
+/** The dragon's health from its metadata (living entities keep it at index 9), or null when not known. */
+export function dragonHealth(dragon: any): number | null {
+  const h = dragon?.metadata?.[9];
+  return typeof h === 'number' ? Math.round(h) : null;
+}
+
+/** Walks a few blocks straight away from `from` and eats a golden apple (or other food when there is none). */
+async function retreatAndHeal(ctx: SkillContext, from: Vec3, evidence: string[]): Promise<void> {
+  const bot = ctx.bot;
+  const away = bot.entity.position.minus(from);
+  const n = Math.hypot(away.x, away.z) || 1;
+  if (!dropAhead(bot, away.x, away.z)) {
+    await bot.lookAt(bot.entity.position.offset((away.x / n) * 4, 1.6, (away.z / n) * 4), true);
+    bot.setControlState('forward', true);
+    bot.setControlState('sprint', true);
+    const until = Date.now() + 1800;
+    while (Date.now() < until && !ctx.signal.aborted && !dropAhead(bot, away.x, away.z)) await sleep(100);
+    bot.clearControlStates();
+  }
+  const food = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple') ?? bot.inventory.items().find((i) => i.name === 'cooked_beef' || i.name === 'bread');
+  if (food) {
+    try {
+      await bot.equip(food, 'hand');
+      await bot.consume();
+      evidence.push(`backed off the perched dragon at ${bot.health.toFixed(0)} health and ate ${food.name}`);
+    } catch {
+      // full, or interrupted: go on
+    }
+  }
+}
+
 /** How close to the centre (0, 0) go_to takes the bot from the arrival platform. */
 const ISLAND_RANGE = 30;
 
@@ -401,7 +435,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       }
       if (isDragonPerched(dragon.position, fountainY ?? 64)) {
         const d = dragon.position.distanceTo(bot.entity.position);
-        note('perched', `dragon perched at ${dragon.position.floored()}, ${d.toFixed(1)} blocks away`);
+        note('perched', `dragon perched at ${dragon.position.floored()}, ${d.toFixed(1)} blocks away; dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
+        // Its head bites whoever stands at it: the fourth live fight lost 19 health in 5 s swinging there. Back off
+        // and eat a golden apple (absorption, regeneration) before going in again.
+        if (bot.health <= RETREAT_HEALTH) {
+          await retreatAndHeal(ctx, dragon.position, evidence);
+          continue;
+        }
         if (d > 4.2) {
           await travel(ctx, 0, Math.round(dragon.position.y), 0, 3);
         } else {
