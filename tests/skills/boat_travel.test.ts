@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
-import { heldBoatName, isBoatItem, shouldUseBoat, waterStretchAhead } from '../../src/skills/boat.js';
+import { heldBoatName, isBoatItem, nearestShore, overWater, shouldUseBoat, waterStretchAhead } from '../../src/skills/boat.js';
 import { exploreForSkill, searchWaypoints } from '../../src/skills/explore_for.js';
 
 describe('boat crossing helpers', () => {
@@ -28,6 +28,29 @@ describe('boat crossing helpers', () => {
     };
     expect(waterStretchAhead(bot, 20, 0, 12)).toBe(7);
     expect(waterStretchAhead(bot, -20, 0, 12)).toBe(0);
+  });
+
+  it('finds the nearest land from open water, preferring the heading', () => {
+    // Sea everywhere at y 62 (the boat floats at y 62.5); a beach at x >= 20 and another at x <= -12.
+    const land = (x: number) => x >= 20 || x <= -12;
+    const bot: any = {
+      entity: { position: new Vec3(0.5, 62.5, 0.5) },
+      blockAt: (p: Vec3) => ({
+        name: land(p.x) && p.y <= 62 ? 'sand' : p.y <= 62 ? 'water' : 'air',
+        boundingBox: land(p.x) && p.y <= 62 ? 'block' : 'empty',
+      }),
+    };
+    expect(overWater(bot)).toBe(true);
+    // Heading +x: the beach ahead (20 blocks) beats the one behind (13 blocks, but a half turn costs 16).
+    const ahead = nearestShore(bot, 1, 0)!;
+    expect(Math.floor(ahead.x)).toBe(20);
+    // Heading -x: the near beach behind it is now ahead.
+    expect(Math.floor(nearestShore(bot, -1, 0)!.x)).toBe(-12);
+    // Nothing within reach.
+    expect(nearestShore(bot, 1, 0, 8)).toBeNull();
+    // Standing on the beach: not over water.
+    bot.entity.position = new Vec3(25.5, 63, 0.5);
+    expect(overWater(bot)).toBe(false);
   });
 });
 

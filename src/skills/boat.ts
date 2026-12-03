@@ -76,14 +76,52 @@ function nearestBoatEntity(bot: Bot, near: Vec3, maxDist = 5): any | null {
   return best;
 }
 
+/** Land a boat can be beached on: at the column (x, z), the block level with the boat is not water and stands on solid ground. */
+function landAt(bot: Bot, x: number, y: number, z: number): boolean {
+  const at = bot.blockAt(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)));
+  const down = bot.blockAt(new Vec3(Math.floor(x), Math.floor(y) - 1, Math.floor(z)));
+  return Boolean(at && !isWaterBlock(at) && down && down.boundingBox === 'block' && !isWaterBlock(down));
+}
+
 function shoreReached(bot: Bot, dx: number, dz: number): boolean {
   const me = bot.entity.position;
   const len = Math.hypot(dx, dz) || 1;
-  const ux = dx / len;
-  const uz = dz / len;
-  const ahead = bot.blockAt(new Vec3(Math.floor(me.x + ux * 2), Math.floor(me.y), Math.floor(me.z + uz * 2)));
-  const aheadDown = bot.blockAt(new Vec3(Math.floor(me.x + ux * 2), Math.floor(me.y) - 1, Math.floor(me.z + uz * 2)));
-  return Boolean(ahead && !isWaterBlock(ahead) && aheadDown && aheadDown.boundingBox === 'block' && !isWaterBlock(aheadDown));
+  return landAt(bot, me.x + (dx / len) * 2, me.y, me.z + (dz / len) * 2);
+}
+
+/** Whether the bot (in a boat or swimming) is over water rather than beside land it can step onto. */
+export function overWater(bot: Bot): boolean {
+  const me = bot.entity.position;
+  const under = bot.blockAt(new Vec3(Math.floor(me.x), Math.floor(me.y) - 1, Math.floor(me.z)));
+  const at = bot.blockAt(new Vec3(Math.floor(me.x), Math.floor(me.y), Math.floor(me.z)));
+  return isWaterBlock(under) || isWaterBlock(at);
+}
+
+/**
+ * The nearest land within `maxDist` blocks, looking every 15 degrees, with the heading (dx, dz) preferred: a turn
+ * away from it costs up to 16 extra blocks. A crossing that reached its waypoint in open sea rows there before getting
+ * out; getting out mid-sea lost seed 20261109's only boat and stranded its stronghold search 300 blocks short.
+ */
+export function nearestShore(bot: Bot, dx: number, dz: number, maxDist = 48): { x: number; z: number; dist: number } | null {
+  const me = bot.entity.position;
+  const heading = Math.atan2(dz, dx);
+  let best: { x: number; z: number; dist: number; cost: number } | null = null;
+  for (let a = 0; a < 24; a++) {
+    const ang = (a * Math.PI) / 12;
+    const ux = Math.cos(ang);
+    const uz = Math.sin(ang);
+    let turn = Math.abs(ang - heading) % (2 * Math.PI);
+    if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    for (let d = 1; d <= maxDist; d++) {
+      const x = me.x + ux * d;
+      const z = me.z + uz * d;
+      if (!landAt(bot, x, me.y, z)) continue;
+      const cost = d + (turn / Math.PI) * 16;
+      if (!best || cost < best.cost) best = { x, z, dist: d, cost };
+      break;
+    }
+  }
+  return best ? { x: best.x, z: best.z, dist: best.dist } : null;
 }
 
 /**
@@ -152,9 +190,13 @@ export async function crossWaterByBoat(
   try {
     await bot.mount(boat);
     ctx.log(`[boat] mounted ${boat.name} to cross water toward ${Math.floor(targetX)} ${Math.floor(targetZ)}`);
-    const until = Date.now() + 45000;
+    // Rows for as long as it keeps moving (a boat covers about 8 blocks a second; 45 s ran out mid-ocean).
+    const until = Date.now() + 180000;
     let lastPos = bot.entity.position.clone();
     let stuckTicks = 0;
+    let shore: { x: number; z: number } | null = null;
+    let shoreUntil = 0;
+    let detours = 0;
     while (Date.now() < until && !ctx.signal.aborted) {
       if (body.reflexActive) {
         await body.waitForRelease(ctx.signal);
@@ -165,10 +207,28 @@ export async function crossWaterByBoat(
         break;
       }
       const me = bot.entity.position;
-      const dx = targetX - me.x;
-      const dz = targetZ - me.z;
+      let dx = targetX - me.x;
+      let dz = targetZ - me.z;
       const flat = Math.hypot(dx, dz);
-      if (flat <= range + 2 || shoreReached(bot, dx, dz)) break;
+      if (shore) {
+        // Making for land before getting out.
+        dx = shore.x - me.x;
+        dz = shore.z - me.z;
+        if (shoreReached(bot, dx, dz) || Math.hypot(dx, dz) < 1.5 || !overWater(bot) || Date.now() > shoreUntil) break;
+      } else if (shoreReached(bot, dx, dz)) {
+        break;
+      } else if (flat <= range + 2) {
+        if (!overWater(bot)) break;
+        const s = nearestShore(bot, dx, dz);
+        if (!s) {
+          ctx.log('[boat] reached the waypoint in open water, no land within 48 blocks; getting out here');
+          break;
+        }
+        ctx.log(`[boat] reached the waypoint in open water; rowing ${s.dist} blocks to land at ${Math.floor(s.x)} ${Math.floor(s.z)} before getting out`);
+        shore = s;
+        shoreUntil = Date.now() + 30000;
+        continue;
+      }
 
       const yaw = Math.atan2(-dx, -dz);
       await bot.look(yaw, 0, true);
@@ -181,7 +241,17 @@ export async function crossWaterByBoat(
       const moved = bot.entity.position.distanceTo(lastPos);
       lastPos = bot.entity.position.clone();
       if (moved < 0.05) {
-        if (++stuckTicks >= 16) break;
+        if (++stuckTicks >= 16) {
+          // Bumped into a bank too high to step onto, or caught on something: make for the nearest land instead of
+          // getting out into the water (twice at most).
+          stuckTicks = 0;
+          const s = overWater(bot) && detours < 2 ? nearestShore(bot, dx, dz) : null;
+          if (!s) break;
+          detours++;
+          ctx.log(`[boat] stuck on the water; rowing to land at ${Math.floor(s.x)} ${Math.floor(s.z)}`);
+          shore = s;
+          shoreUntil = Date.now() + 30000;
+        }
       } else {
         stuckTicks = 0;
       }
