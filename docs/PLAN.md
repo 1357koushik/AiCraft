@@ -63,6 +63,26 @@ After each of these rounds a new fresh audit runs; the work stops only when one 
 - **First kill, not yet a judged pass.** Run plan_20261203_065516_beat_game_from_end (seed 20261109): with swings aimed at the head part from beside it (the body takes a quarter, which one surviving crystal heals as fast), the bot took the dragon from 87 to 0 health, and the server granted it Free the End (`end/kill_dragon`, in the run's timeline). The fight loop then sat in an await and never reported the win, so the run had no verdict; the win is now watched apart from the loop. A server-side diagnostic found what throws the bot 40-76 blocks up: the dragon's wing pushes pile up on the server and arrive as one velocity (logged at 3.9 sideways, 2.2 up) when it flies or lands close, so the bot now steps out of its dive path, waits for it to sit, and keeps hitting the head while beside it. Judged kills on three seeds are still to come.
 - **First judged kill: `beat_game_from_end` PASS on seed 42** (plan_20261203_085328, commit 9cf5e20, clean tree, 575 s, 0 deaths): the server confirmed `end/kill_dragon` and `killed:ender_dragon`, and the skill ended on the exit portal. How it fights now: crystals shot from at least 10 blocks off their towers (lobbed after misses, from other sides after that), the dragon shot only in flight from a post 20 blocks out (a perched dragon ignores arrows, and beside it the wings throw the bot), reflexes that dodge breath, fireballs and the dragon's dives, golden apples at low health. The prepared kit is now enchanted (Protection IV armour, Feather Falling IV boots, Power V bows), given, not earned: with plain diamond gear most fights died to falls from the dragon's throws. Then **seed 7 (plan_20261203_085303) and seed 20261109 (plan_20261203_090024) passed too: `beat_game_from_end` 3 of 3, all with 0 deaths.**
 
+## Independent audit 2 (2026-12-03) and the plan from it
+
+A second fresh agent, given only the folder and the goal, judged the repository at 7eb9d49. Its verdict: **not met.** Proven: the dragon killed on all three seeds by the server's judge, but from the prepared `end_arrival` world with a given enchanted kit; from a fresh spawn nothing past iron ingots. It also found:
+
+- The `end_arrival` checkpoint carries `doMobSpawning=false` from the run it was saved from, so the three dragon passes ran without mob spawning, while the scenario said endermen spawn as usual.
+- The stronghold check (`nearStructure`) is horizontal distance to the stronghold's recorded position; standing on the surface above one passes.
+- Any command can be declared as a world event, so a `give` or `effect` there would not make a run ASSISTED.
+- Inventory checks count given items (scenarios that also check stats are safe).
+- README and STATUS quote last batches in places, and STATUS contradicts itself on the dragon and stronghold.
+- Seed 42's stronghold never passed; the bot's own ladder has not started past stage 1; the full gate has run on one seed only; no brain-driven endgame.
+
+| Step | What | How it is proven |
+| --- | --- | --- |
+| `audit2-a` Judge | Every judged run records the game rules it ran under (doMobSpawning, doDaylightCycle, keepInventory, doFireTick) read by RCON after setup, and a checkpoint start resets them to the defaults before its setup runs, so a scenario sets explicitly what it changes. The stronghold check requires the bot to end within 3 blocks of a stronghold block (stone brick family or a portal frame), read by `execute if block` around it. A declared event that gives items or effects counts as an assist unless the scenario marks it `testInput: true`. | Unit tests; the three dragon runs re-judged honestly by re-running them. |
+| `audit2-b` Dragon with spawning | `beat_game_from_end` re-run on three seeds with mob spawning on (endermen in the End). | 3 of 3. |
+| `audit2-c` Stronghold seed 42 | The boat fix (bot.vehicle was never cleared on dismount) and the tighter check. | `locate_stronghold` 3 of 3 under the new check. |
+| `audit2-d` Docs | README and STATUS numbers from `npm run records`; stale and contradictory lines removed. | Read against the records. |
+| `audit2-e` Ladder | The bot's own stages with nothing given: stage 1 iron, stage 2 diamonds and iron armour and a water bucket, stage 3 the Nether (obsidian cast with water on lava, flint and steel, the portal), stage 4 a fortress and blaze rods, stage 5 pearls, stage 6 eyes, the stronghold and the End portal, stage 7 the dragon with earned gear (enchanting included). | Each stage 3 of 3, each from the checkpoint the stage before saved. |
+| `audit2-f` Gate | `npm run matrix -- --suite full --seeds 20261109,7,42 --include-long`. | The folder cited in STATUS. |
+
 ## Steps by wave
 
 Live time is the estimated server time for the step's own runs. `Needs` lists steps that must land first.
