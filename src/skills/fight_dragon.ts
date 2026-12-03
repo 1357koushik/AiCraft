@@ -24,6 +24,26 @@ const Args = z.object({
 });
 type DragonArgs = z.infer<typeof Args>;
 
+/** At or below this health the bot eats a golden apple wherever it is in the fight (out of the breath). */
+const HEAL_HEALTH = 12;
+
+/** The nearest breath cloud the bot is within (its radius plus `margin`) of, or null. */
+function nearestCloud(bot: Bot, margin: number): any | null {
+  const me = bot.entity.position;
+  let best: any = null;
+  let bestD = Infinity;
+  for (const e of Object.values(bot.entities ?? {}) as any[]) {
+    if (e?.name !== 'area_effect_cloud' || !e.position) continue;
+    const r = typeof e.metadata?.[8] === 'number' ? e.metadata[8] : 3;
+    const d = Math.hypot(e.position.x - me.x, e.position.z - me.z);
+    if (d <= r + margin && Math.abs(e.position.y - me.y) <= 4 && d < bestD) {
+      best = e;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 /** At or below this health the bot backs off a perched dragon and heals. */
 const RETREAT_HEALTH = 10;
 
@@ -341,6 +361,22 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         await sleep(100);
         continue;
       }
+      // Low and out of the breath: eat a golden apple now (absorption, regeneration), at any point in the fight. Four
+      // went unused in a fight that died at 1.5 health.
+      if (bot.health <= HEAL_HEALTH && !nearestCloud(bot, 1)) {
+        const apple = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple');
+        if (apple) {
+          try {
+            await bot.equip(apple, 'hand');
+            await bot.consume();
+            evidence.push(`ate ${apple.name} at ${bot.health.toFixed(0)} health`);
+            ctx.log(`[fight_dragon] ate ${apple.name}`);
+          } catch {
+            // interrupted: try again next pass
+          }
+          continue;
+        }
+      }
       // 1. Dodge dragon breath clouds immediately.
       const breath = nearestBreathCloud(bot);
       if (breath) {
@@ -426,6 +462,14 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
               return { status: 'failed', cause: 'unreachable', message: `Could not get from the platform onto the island in ${islandTries} tries.`, fix: 'bring more blocks to bridge with, or go_to 0 64 0 first', evidence };
             }
             await toIsland();
+            continue;
+          }
+          // Never walk into breath: the eighth live fight was stepped out of a cloud, walked straight back into it to
+          // get at the next tower, and died there. Keep off while one is near and shoot from where the bot stands.
+          const near = nearestCloud(bot, 4);
+          if (near) {
+            note('cloud_near', 'dragon breath nearby: keeping off it');
+            await retreatFrom(ctx, near.position, 1000);
             continue;
           }
           await travel(ctx, crystal.position.x, Math.round(bot.entity.position.y), crystal.position.z, 12);

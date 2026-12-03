@@ -89,6 +89,27 @@ function shoreReached(bot: Bot, dx: number, dz: number): boolean {
  * Places a held boat on water, rows toward `(targetX, targetZ)` until reaching shore, range, or `shouldStop()`,
  * then dismounts and recovers the boat if safe. Returns whether boat travel ran and moved the bot across water.
  */
+/**
+ * Gets out of a vehicle. mineflayer's dismount sends "jump", which 1.21.2+ servers ignore: there, getting out is the
+ * sneak key. A live run sat in its boat for 20 minutes after a crossing. Holds sneak until the bot is out.
+ */
+export async function leaveVehicle(bot: any, log: (l: string) => void = () => undefined): Promise<boolean> {
+  if (!bot.vehicle) return true;
+  try {
+    bot.dismount();
+  } catch {
+    // not mounted after all
+  }
+  for (let i = 0; i < 3 && bot.vehicle; i++) {
+    bot.setControlState('sneak', true);
+    await sleep(400);
+    bot.setControlState('sneak', false);
+    await sleep(200);
+  }
+  if (bot.vehicle) log('[boat] could not get out of the vehicle');
+  return !bot.vehicle;
+}
+
 export async function crossWaterByBoat(
   ctx: SkillContext,
   targetX: number,
@@ -150,6 +171,9 @@ export async function crossWaterByBoat(
 
       const yaw = Math.atan2(-dx, -dz);
       await bot.look(yaw, 0, true);
+      // On 1.21.2+ the client's movement keys are the vehicle input (player_input, sent every tick from the control
+      // states), so moveVehicle alone was overwritten at once and the boat never moved: hold forward as well.
+      bot.setControlState('forward', true);
       bot.moveVehicle(0, 1);
       await sleep(150);
 
@@ -164,12 +188,13 @@ export async function crossWaterByBoat(
   } catch {
     // dismount in finally
   } finally {
+    bot.setControlState('forward', false);
     try {
       bot.moveVehicle(0, 0);
-      if (bot.vehicle) await bot.dismount();
     } catch {
       // ignore
     }
+    await leaveVehicle(bot, ctx.log);
   }
 
   // Recover the boat item if it is right next to us and safe.
