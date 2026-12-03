@@ -119,6 +119,9 @@ export function placesCount(p: PlacesMemory): number {
   return Object.keys(d.named).length + sum(d.resources) + sum(d.structures) + Object.keys(d.containers ?? {}).length;
 }
 
+/** How long after the time limit a run that does not stop is judged without waiting for it. */
+export const HARD_STOP_GRACE_MS = 60000;
+
 export interface BodyOutput {
   /** Why the run ended, shown in the verdict ("plan completed: ...", "brain done: ..."). */
   endReason: string;
@@ -409,7 +412,19 @@ export async function runJudged(
     // example one that quits following) is still judged over the whole script.
     const ownerRun = owner && spec.owner?.script?.length ? owner.run(spec.owner.script, abort.signal, runLog) : Promise.resolve();
     try {
-      out = await body({ bot: b, signal: abort.signal, log: runLog, runDir, onBotChange, restartBot });
+      // Past the time limit the body is cancelled; one stuck on an await that never resolves (a dig or block placement
+      // waiting on an update) ran on 20 minutes over, holding its slot. A minute after the limit, judge without it.
+      let overrun: NodeJS.Timeout | undefined;
+      const hardStop = new Promise<BodyOutput>((resolve) => {
+        abort.signal.addEventListener('abort', () => {
+          overrun = setTimeout(() => {
+            runLog(`[harness] the run did not stop within ${HARD_STOP_GRACE_MS / 1000} s of its time limit; judging it as it stands`);
+            resolve({ endReason: 'time limit: the run did not stop when cancelled', unfinished: 'the run hung past its time limit' });
+          }, HARD_STOP_GRACE_MS);
+        }, { once: true });
+      });
+      out = await Promise.race([body({ bot: b, signal: abort.signal, log: runLog, runDir, onBotChange, restartBot }), hardStop]);
+      clearTimeout(overrun);
       await ownerRun;
     } finally {
       clearTimeout(deadline);
