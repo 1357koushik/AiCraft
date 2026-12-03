@@ -230,7 +230,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       while (Date.now() < until && fireExit(blockAt, bot.entity.position)) await new Promise((r) => setTimeout(r, 50));
     } finally {
       bot.clearControlStates();
-      body.release();
+      body.release('fire');
       running = false;
     }
   };
@@ -255,7 +255,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       // the next tick tries again
     } finally {
       lastPutOut = Date.now();
-      body.release();
+      body.release('fire');
       running = false;
     }
   };
@@ -287,7 +287,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       }
     } finally {
       bot.clearControlStates();
-      body.release();
+      body.release('breath');
       running = false;
     }
   };
@@ -363,7 +363,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       }
     } finally {
       bot.clearControlStates();
-      body.release();
+      body.release('breath');
       running = false;
     }
   };

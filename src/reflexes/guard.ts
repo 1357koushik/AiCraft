@@ -556,7 +556,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       onEvent({ reflex: reason, detail: `error: ${(err as Error).message}` });
     } finally {
       bot.clearControlStates();
-      body.release();
+      body.release(reason);
       busy = false;
       onEvent({ reflex: reason, detail: 'released' });
     }

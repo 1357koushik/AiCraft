@@ -112,10 +112,10 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
           const ok = await scoopBack(bot, waterAt);
           onEvent({ reflex: 'fall', detail: ok ? 'landed; scooped the water back up' : `landed; could not scoop the water back up${waterAt ? ` at ${waterAt.x} ${waterAt.y} ${waterAt.z}` : ''}` });
         } finally {
-          body.release();
+          body.release('fall');
           busy = false;
         }
-      } else if (armed) body.release();
+      } else if (armed) body.release('fall');
       reset();
       return;
     }

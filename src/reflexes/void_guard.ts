@@ -121,7 +121,7 @@ export function installVoidGuard(bot: Bot, onEvent: (e: { reflex: string; detail
       onEvent({ reflex: 'void', detail: `error: ${(err as Error).message}` });
     } finally {
       bot.setControlState('sneak', false);
-      body.release();
+      body.release('void');
       placing = false;
     }
   };

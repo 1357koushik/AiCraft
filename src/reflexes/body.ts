@@ -8,7 +8,11 @@ import { EventEmitter } from 'events';
  * This is the "pause and resume" from ROADMAP.md Phase 1. One bot per process, so one instance.
  */
 class BodyControl extends EventEmitter {
-  private holder: string | null = null;
+  /**
+   * Every reflex holding the body, in the order they took it. One reflex finishing used to free a body another still
+   * held: a breath step-out ending mid-fall let the dragon fight swing, swapping the sword in for the clutch's bucket.
+   */
+  private holders: string[] = [];
   private releasedAt = 0;
   /** The skill running now (set by runSkill), so a reflex can leave some work to it: guard handles creepers. */
   activeSkill: string | null = null;
@@ -23,11 +27,12 @@ class BodyControl extends EventEmitter {
   bridging = false;
 
   get reflexActive(): boolean {
-    return this.holder !== null;
+    return this.holders.length > 0;
   }
 
+  /** The reflex that took the body last, or null. */
   get reason(): string | null {
-    return this.holder;
+    return this.holders[this.holders.length - 1] ?? null;
   }
 
   /** True if a reflex let go within the last `ms`; a goto that failed just now was probably stopped by it. */
@@ -36,20 +41,24 @@ class BodyControl extends EventEmitter {
   }
 
   takeover(reason: string): void {
-    this.holder = reason;
+    this.holders.push(reason);
     this.emit('takeover', reason);
   }
 
-  release(): void {
-    if (this.holder === null) return;
-    this.holder = null;
+  /** Lets go of one hold: `reason`'s when given, else the latest. The body is free once no reflex holds it. */
+  release(reason?: string): void {
+    if (!this.holders.length) return;
+    const i = reason === undefined ? this.holders.length - 1 : this.holders.lastIndexOf(reason);
+    if (i < 0) return;
+    this.holders.splice(i, 1);
+    if (this.holders.length) return;
     this.releasedAt = Date.now();
     this.emit('release');
   }
 
   /** Resolves when no reflex holds the body (immediately if none does), or when `signal` aborts. */
   waitForRelease(signal?: AbortSignal): Promise<void> {
-    if (this.holder === null) return Promise.resolve();
+    if (!this.holders.length) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
         this.off('release', done);
