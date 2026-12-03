@@ -227,7 +227,20 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     }
     const dest = new Vec3(plan.floor.x + 0.5, plan.floor.y + 1, plan.floor.z + 0.5);
     const up = plan.floor.y + 1 > at.y;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      // Gravel or sand may have dropped into the cut since it was dug (157 blocks in, a seed 20261109 tunnel stalled so).
+      if (attempt >= 2) {
+        for (const c of plan.clear) {
+          const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
+          if (!b || !isSolid(b as any)) continue;
+          try {
+            await equipFastest(bot, b);
+            await bot.dig(b, true);
+          } catch {
+            // tried below
+          }
+        }
+      }
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
       bot.setControlState('forward', true);
       if (up) bot.setControlState('jump', true);

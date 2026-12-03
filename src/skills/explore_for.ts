@@ -6,7 +6,7 @@ import { runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contrac
 import { descendSkill } from './descend.js';
 import { goTo, setWalkFloor, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
-import { digStairsUp, skyAbove } from './dig_stairs.js';
+import { digStairsUp, skyAbove, tunnelToward } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 
 /**
@@ -310,6 +310,12 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
         if (!r.ok && bot.entity.position.distanceTo(before) < 1 && !ctx.signal.aborted) {
           await stepOffByHand(bot, wx, wz);
           ctx.log(`[explore_for] stepped off by hand to ${bot.entity.position.floored()}`);
+          // Still where it was: dig a short tunnel toward the waypoint without the pathfinder (seed 42's stronghold
+          // search stood in a notch on a hillside for its whole run, every path "stuck").
+          if (bot.entity.position.distanceTo(before) < 1.5 && !ctx.signal.aborted) {
+            const t = await tunnelToward(ctx, { x: Math.floor(wx), y: Math.floor(bot.entity.position.y), z: Math.floor(wz) }, 2, 12);
+            ctx.log(`[explore_for] dug ${t.steps} blocks toward ${Math.floor(wx)} ${Math.floor(wz)} by hand: ${t.stop}${t.detail ? ` (${t.detail})` : ''}`);
+          }
         }
       }
     } finally {

@@ -6,14 +6,14 @@
   "timeoutSec": 3000,
   "setup": [],
   "plan": {
-    "notes": "Diamonds at depth, iron for armour, a bucket filled at water, all by obtain.",
+    "notes": "The bucket filled at water first (it breaks falls on the way down: a run without it was knocked into a ravine and died), then diamonds at depth and iron for armour, all by obtain.",
     "steps": [
+      { "skill": "obtain", "args": { "item": "water_bucket", "count": 1 } },
       { "skill": "obtain", "args": { "item": "diamond_pickaxe", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_chestplate", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_leggings", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_helmet", "count": 1 } },
-      { "skill": "obtain", "args": { "item": "iron_boots", "count": 1 } },
-      { "skill": "obtain", "args": { "item": "water_bucket", "count": 1 } }
+      { "skill": "obtain", "args": { "item": "iron_boots", "count": 1 } }
     ]
   },
   "expect": {

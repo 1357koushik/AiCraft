@@ -429,8 +429,9 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     }
     job.ctx.log(`[obtain] ${near}: ${r.cause}; branch-mining a fresh stretch and trying again`);
     // Only an ore close by ends the branch: the far ones in sight are the ones that could not be reached.
-    await branchMineForOre(job.ctx, way.blocks, 48, 12);
-    const again = way.blocks.find((b) => bot.findBlock({ matching: (x: any) => x.name === b, maxDistance: 12 })) ?? nearBlock();
+    // An ore within 4: the ores further off in sight may be the unreachable ones (stage 3 on seed 7 stopped at once on one).
+    await branchMineForOre(job.ctx, way.blocks, 48, 4);
+    const again = way.blocks.find((b) => bot.findBlock({ matching: (x: any) => x.name === b, maxDistance: 4 })) ?? nearBlock();
     if (again) r = await step(job, `${need} ${item}`, mineSkill, { block: again, count: need, maxDistance: 64 });
   }
   if (r.status === 'failed') throw new ObtainStop(`Mining ${near} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
