@@ -10,6 +10,9 @@ import { useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget } from './descend.js';
 import { exploreForSkill } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
+import { Vec3 } from 'vec3';
+import { goTo, sleep } from './world.js';
+import { goals } from 'mineflayer-pathfinder';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -120,6 +123,14 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         continue;
       }
 
+      // A water or lava bucket: an empty bucket filled at a source block (no recipe makes one).
+      const fluid = FILLS[item];
+      if (fluid) {
+        if (held(bot, ['bucket']) < 1) await acquire(job, 'bucket', 1);
+        await viaFilling(job, item, fluid);
+        continue;
+      }
+
       const target1 = alternatives?.length ? chooseOption(bot, alternatives) : item;
       const ways = waysToGet(target1);
       const craft = ways.find((w) => w.kind === 'craft' && !w.inputs.some((i) => names.includes(i.item)));
@@ -150,6 +161,44 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   } finally {
     job.stack.pop();
   }
+}
+
+/** Buckets filled at a source block, by the fluid they take. */
+export const FILLS: Record<string, string> = { water_bucket: 'water', lava_bucket: 'lava' };
+
+/** A source block (level 0) of `fluid` within `radius`, nearest first, or null. */
+function findSource(bot: Bot, fluid: string, radius: number): Vec3 | null {
+  const id = (bot.registry as any).blocksByName?.[fluid]?.id;
+  if (id === undefined) return null;
+  const me = bot.entity.position;
+  const found = (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 32 }) as Vec3[]).sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+  return found[0] ?? null;
+}
+
+/** Fills one empty bucket at the nearest `fluid` source: walks within reach, looks at it, uses the bucket. */
+async function viaFilling(job: Job, item: string, fluid: string): Promise<void> {
+  const bot = job.ctx.bot;
+  let src = findSource(bot, fluid, 48);
+  if (!src) {
+    const found = await step(job, `find ${fluid}`, exploreForSkill, { target: fluid });
+    src = findSource(bot, fluid, 48);
+    if (!src) throw new ObtainStop(`No ${fluid} source within reach to fill a bucket${found.status === 'failed' ? `: ${found.message}` : ''}.`, 'not_found_nearby', found.fix);
+  }
+  const before = held(bot, [item]);
+  const centre = src.offset(0.5, 0.5, 0.5);
+  // Stand beside it, never in it (lava), and close enough to reach.
+  const res = await goTo(job.ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 3), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre), 15000, true);
+  if (bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 4.4) throw new ObtainStop(`Could not get within reach of the ${fluid} at ${src}: ${res.reason}.`, 'unreachable');
+  const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
+  if (!bucket) throw new ObtainStop('No empty bucket to fill.', 'missing_item');
+  await bot.equip(bucket, 'hand');
+  for (let i = 0; i < 3 && held(bot, [item]) <= before; i++) {
+    await bot.lookAt(centre, true);
+    bot.activateItem();
+    await sleep(300);
+  }
+  if (held(bot, [item]) <= before) throw new ObtainStop(`Used the bucket on the ${fluid} at ${src}, but no ${item} came of it.`, 'server_rejected');
+  job.ctx.log(`[obtain] filled a bucket with ${fluid} at ${src}`);
 }
 
 async function viaCrafting(job: Job, item: string, need: number, way: { station: string; makes: number; inputs: { item: string; count: number; options?: string[] }[] }): Promise<void> {
