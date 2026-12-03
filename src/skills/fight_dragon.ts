@@ -24,6 +24,10 @@ const Args = z.object({
 });
 type DragonArgs = z.infer<typeof Args>;
 
+/** Damage in one perch after which the bot gets clear of the dragon's take-off, and how far clear. */
+const PERCH_DAMAGE = 40;
+const TAKEOFF_CLEAR = 12;
+
 /** At or below this health the bot eats a golden apple wherever it is in the fight (out of the breath). */
 const HEAL_HEALTH = 12;
 
@@ -321,6 +325,8 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const deadline = Date.now() + args.timeoutSec * 1000;
     let crystalsBroken = 0;
     let swings = 0;
+    /** The dragon's health when its current perch began (null while it flies). */
+    let perchStartHealth: number | null = null;
     // Shots at each crystal that did not break it. A caged crystal (iron bars) stops arrows: after MAX_CRYSTAL_SHOTS
     // it is left standing, since the dragon dies without it, at worst healing a little near that tower.
     const crystalShots = new Map<number, number>();
@@ -517,9 +523,23 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         await sleep(500);
         continue;
       }
+      if (!isDragonPerched(dragon.position, fountainY ?? 64)) perchStartHealth = null;
       if (isDragonPerched(dragon.position, fountainY ?? 64)) {
         const d = dragon.position.distanceTo(bot.entity.position);
         note('perched', `dragon perched at ${dragon.position.floored()}, ${d.toFixed(1)} blocks away; dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
+        // A perched dragon takes off after about 50 damage, and whoever stands in its wings goes up with it: three live
+        // fights were carried 40-65 blocks up and fell. Once it has taken PERCH_DAMAGE since landing, or starts to rise,
+        // get clear and let it go.
+        const hp = dragonHealth(dragon);
+        if (perchStartHealth === null && hp !== null) perchStartHealth = hp;
+        const rising = ((dragon as any).velocity?.y ?? 0) > 0.05;
+        if ((hp !== null && perchStartHealth !== null && perchStartHealth - hp >= PERCH_DAMAGE) || rising) {
+          if (d < TAKEOFF_CLEAR) {
+            note('takeoff', `the dragon is about to take off (health ${hp ?? '?'}, ${rising ? 'rising' : `took ${perchStartHealth! - (hp ?? 0)} this perch`}): getting clear`);
+            await retreatFrom(ctx, dragon.position, 1500);
+          } else await sleep(200);
+          continue;
+        }
         // Its head bites whoever stands at it: the fourth live fight lost 19 health in 5 s swinging there. Back off
         // and eat a golden apple (absorption, regeneration) before going in again.
         if (bot.health <= RETREAT_HEALTH) {
