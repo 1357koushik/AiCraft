@@ -1,0 +1,21 @@
+{
+  "id": "stage4_fortress",
+  "description": "audit2-e stage 4, from the stage_nether checkpoint (the bot standing in the Nether by the portal it built, everything earned from a fresh spawn, nothing given): find a Nether fortress and kill blazes there for 8 blaze rods. Saved as the stage_fortress checkpoint for stage 5.",
+  "seed": "20261109",
+  "checkpoint": "stage_nether/{seed}",
+  "timeoutSec": 3600,
+  "setup": [],
+  "plan": {
+    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating.",
+    "steps": [
+      { "skill": "explore_for", "args": { "target": "fortress", "maxDistance": 1024 } },
+      { "skill": "obtain", "args": { "item": "blaze_rod", "count": 8 } }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_nether",
+    "inventory": { "blaze_rod": ">=8" },
+    "stats": { "picked_up:blaze_rod": ">=8" },
+    "maxDeaths": 0
+  }
+}
