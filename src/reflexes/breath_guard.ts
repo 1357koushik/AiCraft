@@ -153,6 +153,38 @@ export function swoopingDragon(bot: Bot): { x: number; y: number; z: number } | 
   return null;
 }
 
+/**
+ * A flying, unperched dragon closing on the bot within DIVE_WATCH blocks at about its height, as the sideways heading out
+ * of its path (the side with floor, nearer first); null otherwise. `seen` keeps its last position.
+ */
+export function diveAcross(bot: Bot, seen: { pos: Vec3 | null }): { x: number; z: number } | null {
+  const me = bot.entity.position;
+  const e: any = Object.values(bot.entities ?? {}).find((x: any) => x?.name === 'ender_dragon' && x.position);
+  if (!e) {
+    seen.pos = null;
+    return null;
+  }
+  const prev = seen.pos;
+  seen.pos = e.position.clone();
+  const p = e.position;
+  if (!prev || (Math.hypot(p.x, p.z) <= 8 && p.y <= 72)) return null;
+  const flat = Math.hypot(p.x - me.x, p.z - me.z);
+  if (flat > DIVE_WATCH || p.y - me.y < -4 || p.y - me.y > 12 || flat >= Math.hypot(prev.x - me.x, prev.z - me.z)) return null;
+  const vx = p.x - prev.x;
+  const vz = p.z - prev.z;
+  const n = Math.hypot(vx, vz);
+  if (n < 0.05) return null;
+  const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const px = -vz / n;
+  const pz = vx / n;
+  const side = (me.x - p.x) * px + (me.z - p.z) * pz >= 0 ? 1 : -1;
+  for (const s of [side, -side]) if (![1, 2, 3].some((k) => noFloorColumn(blockAt, me.x + px * s * k, me.y, me.z + pz * s * k))) return { x: px * s, z: pz * s };
+  return null;
+}
+
+/** How far out (flat) a diving dragon is watched. */
+const DIVE_WATCH = 22;
+
 /** How close (flat) a flying dragon may come before the bot gets clear of it. */
 const SWOOP_CLEAR = 10;
 
@@ -230,6 +262,8 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   let lastPutOut = 0;
   /** Last seen positions of dragon fireballs, to tell where each is heading. */
   const fireballSeen = new Map<number, Vec3>();
+  /** The dragon's last seen position, to tell where it is heading. */
+  const dragonSeen: { pos: Vec3 | null } = { pos: null };
   const sidestep = async (dir: { x: number; z: number }) => {
     running = true;
     body.takeover('breath');
@@ -272,6 +306,13 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     if (incoming) return sidestep(incoming);
     // A dragon flying low past the bot throws it: its wing pushes pile up on the server and arrive as one big velocity
     // (logged at 3.9 sideways and 2.2 up with the dragon 2-4 blocks off, then a fatal fall). Keep clear of a flying one.
+    // React while it is still coming, across its path: getting clear only once it was within 10 blocks was 0.7 s too
+    // late (the push came at 3.5 blocks).
+    const across = diveAcross(bot, dragonSeen);
+    if (across) {
+      onEvent({ reflex: 'breath', detail: 'the dragon is diving this way: stepping out of its path' });
+      return sidestep(across);
+    }
     const swoop = swoopingDragon(bot);
     if (swoop) {
       const away = escapeHeading(blockAt, me, swoop);
