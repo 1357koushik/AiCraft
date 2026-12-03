@@ -323,11 +323,19 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
   const before = held(bot, [item]);
   const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const eye = () => bot.entity.position.offset(0, 1.62, 0);
-  for (const src of sources.slice(0, 6)) {
+  for (const src of sources.slice(0, 12)) {
     const surface = src.offset(0.5, 0.9, 0.5);
     // Stand beside it, never in it (lava), and close enough to reach.
     await goTo(job.ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 2), () => eye().distanceTo(surface), 15000, true);
-    if (eye().distanceTo(surface) > 4.4) continue;
+    // No path: dig a way to it (stage 2 on seed 7 could walk to none of six sources and said nothing of why).
+    if (eye().distanceTo(surface) > 4.4 && fluid === 'water') {
+      const t = await tunnelToward(job.ctx, { x: src.x, y: src.y + 1, z: src.z }, 2, 24);
+      job.evidence.push(`no path to the ${fluid} at ${src}; dug toward it: ${t.stop} after ${t.steps} steps`);
+    }
+    if (eye().distanceTo(surface) > 4.4) {
+      job.evidence.push(`could not get within reach of the ${fluid} at ${src} (${eye().distanceTo(surface).toFixed(1)} blocks off)`);
+      continue;
+    }
     // Aim at a part of it the line from the eye reaches before any rock: underground, the surface's middle was often
     // behind a ledge.
     let aim = fluidAimPoint(blockAt, eye(), src, fluid);
@@ -372,7 +380,7 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
     }
     job.evidence.push(`the bucket did not fill at the ${fluid} at ${src} (eye ${eye().floored()}, aimed at ${aim.x.toFixed(2)} ${aim.y.toFixed(2)} ${aim.z.toFixed(2)}, block there now ${bot.blockAt(src)?.name}); trying another`);
   }
-  throw new ObtainStop(`Used the bucket on up to six ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
+  throw new ObtainStop(`Tried up to twelve ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
 }
 
 /** True when `item` comes from an ore that is dug deep (diamond, redstone), directly or by smelting its raw form. */

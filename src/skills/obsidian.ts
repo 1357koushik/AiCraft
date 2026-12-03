@@ -3,6 +3,10 @@ import { goals } from 'mineflayer-pathfinder';
 import { SkillContext } from './contract.js';
 import { goTo, sleep } from './world.js';
 import { pickUpDrops } from './collect_drops.js';
+import { runSkill } from './contract.js';
+import { placeSkill } from './place.js';
+import { bagCounts } from './store.js';
+import { pickBridgeBlock } from './void_bridge.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 
 /**
@@ -57,6 +61,39 @@ export function findPitCell(bot: any): Vec3 | null {
       return isSolid(w) && !FLAMMABLE.test(w.name);
     });
     if (walls) return pit;
+  }
+  return null;
+}
+
+/**
+ * A pit made where none is ready: a solid block beside the feet with air over it, its missing sides and floor filled
+ * from the blocks carried (at most four). Stage 3 on seed 20261109 stood where no cell beside it had all four walls.
+ */
+async function buildPitCell(ctx: SkillContext, evidence: string[]): Promise<Vec3 | null> {
+  const bot: any = ctx.bot;
+  const feet = bot.entity.position.floored();
+  const filler = () => pickBridgeBlock(bagCounts(bot));
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const pit = feet.offset(dx, -1, dz);
+    const b = bot.blockAt(pit);
+    if (!isSolid(b) || FLAMMABLE.test(b.name) || /obsidian|bedrock|chest|furnace/.test(b.name)) continue;
+    if (bot.blockAt(pit.offset(0, 1, 0))?.name !== 'air') continue;
+    const around = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]].map(([x, y, z]) => pit.offset(x, y, z));
+    // The cell under the bot's feet is one wall; it must already hold.
+    const missing = around.filter((c) => !(isSolid(bot.blockAt(c)) && !FLAMMABLE.test(bot.blockAt(c).name)));
+    if (missing.some((c) => c.x === feet.x && c.z === feet.z && c.y === feet.y - 1)) continue;
+    if (missing.length > 4 || (missing.length && (!filler() || (bagCounts(bot)[filler()!] ?? 0) < missing.length))) continue;
+    let ok = true;
+    for (const c of missing) {
+      const r = await runSkill(placeSkill, ctx, { item: filler()!, x: c.x, y: c.y, z: c.z });
+      if (r.status !== 'done') {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    evidence.push(`built a pit at ${pit} (${missing.length} block(s) placed round it)`);
+    return pit;
   }
   return null;
 }
@@ -137,7 +174,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     }
 
     // 2. A pit: dig a solid block beside the bot whose sides and floor hold.
-    const pit = findPitCell(bot);
+    const pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
     if (!pit) return { made: made(), stop: 'no_pit', detail: 'no solid ground beside the bot to dig a pit in' };
     const pitBlock = bot.blockAt(pit);
     try {
