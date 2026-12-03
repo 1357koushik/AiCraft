@@ -1,6 +1,6 @@
 {
   "id": "beat_game_from_end",
-  "description": "audit1-e: from the end_arrival checkpoint (the bot just came through the portal onto the obsidian platform, empty-handed), given diamond armor, sword and pickaxe (on seed 20261109 the arrival platform is sealed in end stone and must be dug out of), two bows, arrows, blocks and food: kill the Ender Dragon. Endermen spawn as usual and nothing protects the bot from their stare. A prepared start: the gear is given, not earned.",
+  "description": "audit1-e: from the end_arrival checkpoint (the bot just came through the portal onto the obsidian platform, empty-handed), given diamond armor, sword and pickaxe (on seed 20261109 the arrival platform is sealed in end stone and must be dug out of), two bows, five stacks of arrows (a bow-only fight on seed 42 ran 192 down to 22 with the dragon at 91), blocks and food: kill the Ender Dragon. Endermen spawn as usual and nothing protects the bot from their stare. A prepared start: the gear is given, not earned.",
   "seed": "20261109",
   "checkpoint": "end_arrival/{seed}",
   "timeoutSec": 2400,
@@ -12,7 +12,7 @@
     "give dragonai diamond_pickaxe 1",
     "give dragonai diamond_sword 1",
     "give dragonai bow 2",
-    "give dragonai arrow 192",
+    "give dragonai arrow 320",
     "give dragonai cobblestone 128",
     "give dragonai cooked_beef 32",
     "give dragonai golden_apple 4",
