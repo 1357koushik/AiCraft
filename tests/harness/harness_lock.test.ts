@@ -41,6 +41,20 @@ describe('lock liveness', () => {
     fs.writeFileSync(path.join(slotDir(root, 0), '.harness.lock'), '4242');
     expect(readLock(path.join(slotDir(root, 0), '.harness.lock'))).toMatchObject({ pid: 4242, heartbeatAt: 0 });
   });
+
+  it('counts a lock caught mid-rewrite (empty or cut short) as held while fresh', () => {
+    fs.mkdirSync(slotDir(root, 0), { recursive: true });
+    const file = path.join(slotDir(root, 0), '.harness.lock');
+    for (const text of ['', '{"pid": 42, "startedAt"']) {
+      fs.writeFileSync(file, text);
+      const info = readLock(file)!;
+      expect(info.unreadable).toBe(true);
+      expect(lockLive(info, Date.now(), 120000, () => false)).toBe(true);
+      expect(lockLive(info, Date.now() + 200000, 120000, () => false)).toBe(false);
+    }
+    fs.rmSync(file);
+    expect(readLock(file)).toBeNull();
+  });
 });
 
 describe('chooseSlot', () => {

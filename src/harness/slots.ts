@@ -20,6 +20,8 @@ export interface LockInfo {
   startedAt: number;
   heartbeatAt: number;
   cmd: string;
+  /** The file exists but could not be read whole: its holder was rewriting it. Counts as held while fresh. */
+  unreadable?: true;
 }
 
 export interface SlotConfig {
@@ -57,20 +59,31 @@ export function slotPorts(n: number): { port: number; rconPort: number } {
   return { port: 25565 + 20 * n, rconPort: 25575 + 20 * n };
 }
 
-/** The lock in a slot folder, or null. A lock from before this format (a bare pid) is read with no heartbeat. */
+/**
+ * The lock in a slot folder, or null when there is none. A lock from before this format (a bare pid) is read with no
+ * heartbeat. A lock file that exists but is empty or cut short is the holder mid-rewrite (its heartbeat rewrites it every
+ * 10 s): read as null, a queued run took a live slot and stopped the server under the run holding it.
+ */
 export function readLock(file: string): LockInfo | null {
   let text: string;
+  const unreadable = (): LockInfo | null => {
+    try {
+      return { pid: -1, startedAt: 0, heartbeatAt: fs.statSync(file).mtimeMs, cmd: '(being written)', unreadable: true };
+    } catch {
+      return null;
+    }
+  };
   try {
     text = fs.readFileSync(file, 'utf8').trim();
-  } catch {
-    return null;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : unreadable();
   }
   if (/^\d+$/.test(text)) return { pid: Number(text), startedAt: 0, heartbeatAt: 0, cmd: '(old lock format)' };
   try {
     const j = JSON.parse(text);
-    return typeof j.pid === 'number' ? { pid: j.pid, startedAt: j.startedAt ?? 0, heartbeatAt: j.heartbeatAt ?? 0, cmd: j.cmd ?? '' } : null;
+    return typeof j.pid === 'number' ? { pid: j.pid, startedAt: j.startedAt ?? 0, heartbeatAt: j.heartbeatAt ?? 0, cmd: j.cmd ?? '' } : unreadable();
   } catch {
-    return null;
+    return unreadable();
   }
 }
 
@@ -85,7 +98,9 @@ export function pidAlive(pid: number): boolean {
 
 /** A lock counts while its holder is alive and its heartbeat is fresh. An old-format lock counts while its pid lives. */
 export function lockLive(info: LockInfo | null, now: number, staleMs: number, alive: (pid: number) => boolean): boolean {
-  if (!info || !alive(info.pid)) return false;
+  if (!info) return false;
+  if (info.unreadable) return now - info.heartbeatAt <= staleMs;
+  if (!alive(info.pid)) return false;
   return info.heartbeatAt === 0 || now - info.heartbeatAt <= staleMs;
 }
 
