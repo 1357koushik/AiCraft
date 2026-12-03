@@ -564,6 +564,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
   const tick = () => {
     if (busy || !bot.entity) return;
+    // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
+    // eat reflex took over five times during one fall, swapping food in for the water bucket, and the clutch failed.
+    if (body.reflexActive && ['fall', 'breath', 'void', 'fire'].includes(body.reason ?? '')) return;
     const pos = bot.entity.position;
     const feet = bot.blockAt(pos);
     const head = bot.blockAt(pos.offset(0, 1, 0));
@@ -616,7 +619,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Low on health with the nearest mob still a few blocks off: eat first, then deal with it (fleeing never heals).
     const nearestD = threat ? threat.position.distanceTo(pos) : recentAttacker ? recentAttacker.position.distanceTo(pos) : null;
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
-    if (shouldEatUnderPressure(bot.health, bot.food, nearestD) && !nearDragon(bot)) {
+    if (shouldEatUnderPressure(bot.health, bot.food, nearestD) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
       if (food) {
         void act('eat', async () => {
@@ -657,7 +660,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
-    if (shouldEat(bot.health, bot.food, Boolean(threat)) && !nearDragon(bot)) {
+    if (shouldEat(bot.health, bot.food, Boolean(threat)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {
