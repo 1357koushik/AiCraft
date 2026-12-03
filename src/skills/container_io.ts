@@ -38,21 +38,27 @@ export async function openContainer(bot: Bot, block: any): Promise<any> {
     bot.closeWindow(bot.currentWindow);
     await settleInventory(bot);
   }
-  const opened = new Promise<any>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      bot.removeListener('windowOpen', onOpen);
-      reject(new ContainerError(`${block.name} at ${block.position} did not open within 5 s (something may sit on top of it, or it is locked).`, 'blocked', 'clear the block above the container'));
-    }, 5000);
-    const onOpen = (w: any) => {
-      clearTimeout(timer);
-      resolve(w);
-    };
-    bot.once('windowOpen', onOpen);
-  });
-  opened.catch(() => undefined);
-  bot.setControlState('sneak', false);
-  await bot.activateBlock(block).catch(() => undefined);
-  const win = await opened;
+  // Up to three clicks, each looking at the block first: one lost click (a reflex turning the head, the bot facing
+  // away) failed stage 2 on seed 7 at its furnace.
+  let win: any = null;
+  for (let attempt = 0; attempt < 3 && !win; attempt++) {
+    const opened = new Promise<any>((resolve) => {
+      const timer = setTimeout(() => {
+        bot.removeListener('windowOpen', onOpen);
+        resolve(null);
+      }, attempt < 2 ? 2500 : 5000);
+      const onOpen = (w: any) => {
+        clearTimeout(timer);
+        resolve(w);
+      };
+      bot.once('windowOpen', onOpen);
+    });
+    bot.setControlState('sneak', false);
+    if (block?.position) await bot.lookAt(block.position.offset(0.5, 0.5, 0.5), true).catch(() => undefined);
+    await bot.activateBlock(block).catch(() => undefined);
+    win = await opened;
+  }
+  if (!win) throw new ContainerError(`${block.name} at ${block.position} did not open after 3 tries (something may sit on top of it, or it is locked).`, 'blocked', 'clear the block above the container');
   await settleInventory(bot);
   // closeContainer records the contents against this block in the places memory.
   if (win && block?.position) Object.defineProperty(win, '__containerAt', { value: { pos: block.position, block: block.name }, enumerable: false, configurable: true });
