@@ -267,6 +267,11 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     if (inEnd && !args.crystalsOnly && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10) await toIsland();
 
     while (Date.now() < deadline && !ctx.signal.aborted) {
+      // Died (respawned in the overworld) or otherwise out of the End: the fight is over, and lost.
+      if (inEnd && !String((bot as any).game?.dimension ?? '').includes('the_end')) {
+        evidence.push(`crystals broken: ${crystalsBroken}`);
+        return { status: 'failed', cause: 'unknown', message: `Left the End mid-fight (died or was sent back) after breaking ${crystalsBroken} crystal(s).`, evidence };
+      }
       // 1. Dodge dragon breath clouds immediately.
       const breath = nearestBreathCloud(bot);
       if (breath) {

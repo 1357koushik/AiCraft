@@ -7,6 +7,7 @@ import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
 import { installVoidGuard } from './void_guard.js';
 import { installBreathGuard } from './breath_guard.js';
+import { installFallGuard } from './fall_guard.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 
 /**
@@ -650,9 +651,12 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   const stopVoid = installVoidGuard(bot, onEvent);
   // Then dragon breath, which armour does not stop (the End only).
   const stopBreath = installBreathGuard(bot, onEvent);
+  // And a long fall (a dragon's fling): water bucket clutch.
+  const stopFall = installFallGuard(bot, onEvent);
   return () => {
     stopVoid();
     stopBreath();
+    stopFall();
     stopArmor();
     ProgressWatchdog.isPaused = () => false;
     clearInterval(timer);
