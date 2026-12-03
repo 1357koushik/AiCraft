@@ -18,6 +18,7 @@ export type BlockInfo = { name: string; boundingBox?: string } | null;
 export type BlockAtFn = (x: number, y: number, z: number) => BlockInfo;
 
 const LIQUID = /^(water|lava|flowing_water|flowing_lava|bubble_column)$/;
+const LAVA = /^(lava|flowing_lava)$/;
 const FALLING = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel)$|concrete_powder$/;
 const UNBREAKABLE = /^(bedrock|barrier|end_portal_frame|end_portal|nether_portal|end_gateway|obsidian|crying_obsidian|reinforced_deepslate)$/;
 /** Open air this many blocks above the head counts as out. */
@@ -152,10 +153,13 @@ export function tunnelStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: nu
   for (const c of clear) {
     const b = blockAt(c.x, c.y, c.z);
     if (b && UNBREAKABLE.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
-    if (b && LIQUID.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
+    if (b && LAVA.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
+    // Lava anywhere beside a cell to open is refused; water only from above (it would pour in and flood the tunnel).
+    // Water beside or below just wets the floor: refusing it left stage 3 on seed 7 sealed in a flooded pocket, unable to
+    // take a single step.
     for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
       const nb = blockAt(c.x + ox, c.y + oy, c.z + oz);
-      if (nb && LIQUID.test(nb.name)) return { unsafe: `${nb.name} next to ${c.x} ${c.y} ${c.z}` };
+      if (nb && (LAVA.test(nb.name) || (oy === 1 && LIQUID.test(nb.name)))) return { unsafe: `${nb.name} next to ${c.x} ${c.y} ${c.z}` };
     }
     const above = blockAt(c.x, c.y + 1, c.z);
     if (above && FALLING.test(above.name) && isSolid(b)) return { unsafe: `${above.name} would fall from ${c.x} ${c.y + 1} ${c.z}` };

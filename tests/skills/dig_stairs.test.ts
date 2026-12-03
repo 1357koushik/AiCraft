@@ -49,7 +49,7 @@ describe('skyAbove', () => {
 });
 
 describe('tunnel steps', () => {
-  it('clears two cells level, three going down, and refuses next to water', async () => {
+  it('clears two cells level, three going down, and refuses lava beside or water above', async () => {
     const { tunnelStep, tunnelHeadings } = await import('../../src/skills/dig_stairs.js');
     const rock = () => ({ name: 'stone', boundingBox: 'block' });
     const level = tunnelStep(rock, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, 0) as any;
@@ -58,8 +58,13 @@ describe('tunnel steps', () => {
     const down = tunnelStep(rock, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, -1) as any;
     expect(down.clear).toHaveLength(3);
     expect(down.floor).toEqual({ x: 1, y: 18, z: 0 });
-    const wet = (x: number, y: number) => (x === 2 && y === 21 ? { name: 'water', boundingBox: 'empty' } : rock());
-    expect('unsafe' in tunnelStep(wet, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, 0)).toBe(true);
+    // Water beside the cut is fine (it wets the floor); water over it or lava beside it is not.
+    const wetSide = (x: number, y: number) => (x === 2 && y === 21 ? { name: 'water', boundingBox: 'empty' } : rock());
+    expect('unsafe' in tunnelStep(wetSide, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, 0)).toBe(false);
+    const wetAbove = (x: number, y: number) => (x === 1 && y === 22 ? { name: 'water', boundingBox: 'empty' } : rock());
+    expect('unsafe' in tunnelStep(wetAbove, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, 0)).toBe(true);
+    const lavaSide = (x: number, y: number) => (x === 2 && y === 20 ? { name: 'lava', boundingBox: 'empty' } : rock());
+    expect('unsafe' in tunnelStep(lavaSide, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, 0)).toBe(true);
     // Headings: the longer axis first.
     expect(tunnelHeadings({ x: 0, z: 0 }, 100.5, 10.5)[0]).toEqual({ dx: 1, dz: 0 });
     expect(tunnelHeadings({ x: 0, z: 0 }, 10.5, -100.5)[0]).toEqual({ dx: 0, dz: -1 });
