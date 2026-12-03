@@ -8,6 +8,40 @@ import { bagCounts } from './store.js';
 import { goTo, sleep } from './world.js';
 import { pickUpDrops } from './collect_drops.js';
 import { digForStronghold, walkXZ, Walk } from './explore_for.js';
+import { descendSkill } from './descend.js';
+import { runSkill } from './contract.js';
+
+type ColumnBlockAt = (x: number, y: number, z: number) => { name: string; boundingBox?: string } | null;
+const NOT_GROUND = /water|lava|leaves|ice|kelp|seagrass/;
+
+/**
+ * The nearest dry land within `maxDist` blocks (flat) of (x, z): a column whose top block between y 60 and 90 is solid,
+ * not water, ice or leaves, with two blocks of air over it. Null when the loaded world shows none.
+ */
+export function nearestLand(blockAt: ColumnBlockAt, x: number, z: number, maxDist = 96): { x: number; y: number; z: number } | null {
+  for (let r = 4; r <= maxDist; r += 4) {
+    let best: { x: number; y: number; z: number; d: number } | null = null;
+    for (let a = 0; a < 36; a++) {
+      const cx = Math.floor(x + Math.cos((a * Math.PI) / 18) * r);
+      const cz = Math.floor(z + Math.sin((a * Math.PI) / 18) * r);
+      for (let y = 90; y >= 60; y--) {
+        const b = blockAt(cx, y, cz);
+        if (!b) break;
+        if (b.boundingBox !== 'block' && !/water|lava/.test(b.name)) continue;
+        if (b.boundingBox === 'block' && !NOT_GROUND.test(b.name) && blockAt(cx, y + 1, cz)?.boundingBox !== 'block' && blockAt(cx, y + 2, cz)?.boundingBox !== 'block' && !/water|lava/.test(blockAt(cx, y + 1, cz)?.name ?? '')) {
+          const d = Math.hypot(cx - x, cz - z);
+          if (!best || d < best.d) best = { x: cx, y: y + 1, z: cz, d };
+        }
+        break;
+      }
+    }
+    if (best) return { x: best.x, y: best.y, z: best.z };
+  }
+  return null;
+}
+
+/** How close to a seen stronghold block counts as reached (the judge looks for one within 4 blocks of the bot). */
+const REACHED = 3.5;
 import { getPlaces } from '../memory/places.js';
 
 /**
@@ -321,9 +355,42 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
     if (sign) {
       // Seen is not reached: go to it, digging where needed (the judge checks for stronghold blocks right around the
       // bot, not only the structure's position on the map).
-      const reach = await goTo(ctx, new goals.GoalNear(sign.position.x, sign.position.y, sign.position.z, 2), () => bot.entity.position.distanceTo(sign.position), 30000, true);
-      evidence.push(`went to the ${sign.name}: ${reach.ok ? 'reached' : reach.reason}, ${bot.entity.position.distanceTo(sign.position).toFixed(1)} blocks from it`);
+      const toSign = () => bot.entity.position.distanceTo(sign.position);
+      const reach = await goTo(ctx, new goals.GoalNear(sign.position.x, sign.position.y, sign.position.z, 2), toSign, 30000, true);
+      evidence.push(`went to the ${sign.name}: ${reach.ok ? 'reached' : reach.reason}, ${toSign().toFixed(1)} blocks from it`);
+      if (toSign() > REACHED && !ctx.signal.aborted) {
+        // Seen from the sea, 60 blocks under it (seed 20261109's lies under the ocean): no path goes down through the
+        // water. Go ashore, dig down to its level and tunnel across.
+        const land = nearestLand((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, bot.entity.position.x, bot.entity.position.z);
+        if (land) {
+          const ashore = await walkXZ(ctx, walk, land.x + 0.5, land.z + 0.5, 2, () => false);
+          evidence.push(`went ashore at ${land.x} ${land.y} ${land.z} to dig down: ${ashore}`);
+          if (Math.floor(bot.entity.position.y) > sign.position.y + 1) {
+            const down = await runSkill(descendSkill, ctx, { y: sign.position.y });
+            evidence.push(`dug down to y ${sign.position.y}: ${down.status}${down.cause ? ` (${down.cause})` : ''}`);
+          }
+          // Tunnel across in legs (one long dig path takes the pathfinder too long to plan).
+          for (let leg = 0; leg < 16 && toSign() > REACHED && !ctx.signal.aborted; leg++) {
+            const me = bot.entity.position;
+            const d = Math.hypot(sign.position.x - me.x, sign.position.z - me.z);
+            const step = Math.min(16, d);
+            const wx = d < 1 ? sign.position.x : me.x + ((sign.position.x - me.x) / d) * step;
+            const wz = d < 1 ? sign.position.z : me.z + ((sign.position.z - me.z) / d) * step;
+            const before = toSign();
+            const r = await goTo(ctx, new goals.GoalNear(Math.floor(wx), sign.position.y, Math.floor(wz), 2), () => Math.hypot(bot.entity.position.x - wx, bot.entity.position.z - wz), 15000, true);
+            if (!r.ok && toSign() > before - 1) {
+              evidence.push(`tunnel leg ${leg} stopped (${r.reason}) ${toSign().toFixed(1)} blocks from the ${sign.name}`);
+              break;
+            }
+          }
+          evidence.push(`after tunnelling: ${toSign().toFixed(1)} blocks from the ${sign.name}`);
+        } else evidence.push('no dry land in sight to dig down from');
+      }
       const p = sign.position;
+      if (toSign() > REACHED) {
+        places.setNamed('stronghold', p);
+        return { status: 'partial', cause: 'unreachable', message: `Saw the stronghold (${sign.name} at ${p.x} ${p.y} ${p.z}, remembered as "stronghold") but could not get to it: ${toSign().toFixed(0)} blocks off. ${eyeNote}.`, fix: 'dig down from nearby land and tunnel to it', evidence };
+      }
       places.see('stronghold', p, sign.name, true);
       places.setNamed('stronghold', p);
       evidence.push(`saw ${sign.name} at ${p.x} ${p.y} ${p.z}`);
