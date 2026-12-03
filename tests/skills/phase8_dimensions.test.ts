@@ -211,5 +211,5 @@ describe('locate_stronghold helpers', () => {
     expect(r.status).toBe('done');
     expect(r.message).toMatch(/dug down at the remembered estimate/);
     expect(r.message).toContain('642 22 -318');
-  });
+  }, 15000); // real-time eye flights: about 4.5 s, too near the 5 s default under a full run
 });

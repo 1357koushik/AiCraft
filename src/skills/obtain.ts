@@ -15,7 +15,7 @@ import { goTo, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
-import { digStairsUp, skyAbove } from './dig_stairs.js';
+import { digStairsUp, skyAbove, tunnelToward } from './dig_stairs.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -405,6 +405,18 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     r = await step(job, `${left} ${item}`, mineSkill, { block: nearBlock() ?? near, count: item === 'flint' ? left * 8 : left, maxDistance: 64 });
   }
   if (held(bot, [item]) - startHeld >= need) return;
+  // An ore in sight the pathfinder finds no way to (stage 3 on seed 7: iron 20 blocks off, "no path"): tunnel straight
+  // to it, then mine again.
+  if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'no_progress')) {
+    const ore = bot.findBlock({ matching: (x: any) => way.blocks.includes(x.name), maxDistance: 32 });
+    if (ore) {
+      const t = await tunnelToward(job.ctx, { x: ore.position.x, y: ore.position.y, z: ore.position.z }, 2, 64);
+      job.evidence.push(`tunnelled toward the ${ore.name} at ${ore.position}: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}`);
+      const left = need - (held(bot, [item]) - startHeld);
+      if (left > 0) r = await step(job, `${left} ${item}`, mineSkill, { block: ore.name, count: item === 'flint' ? left * 8 : left, maxDistance: 64 });
+      if (held(bot, [item]) - startHeld >= need) return;
+    }
+  }
   // Deep down, ores out of reach or too slow to get to: branch-mine a fresh stretch and try once more.
   // Any ore, not just the deep ones: out of reach, go down to where it is common and branch-mine there.
   const deepest = oreRetryY(way.blocks[0]);
