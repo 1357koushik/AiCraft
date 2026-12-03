@@ -80,6 +80,7 @@ export async function runPlanSpec(spec: PlanSpec, opts: { registry?: SkillRegist
       const p: PlanRunResult = planResult;
       return {
         endReason: `plan ${p.outcome}: ${p.message}`,
+        unfinished: p.outcome === 'completed' ? undefined : `plan ${p.outcome}: ${p.message}`,
         summaryMarkdown: [
           '',
           '## Steps',

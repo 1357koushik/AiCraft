@@ -1,6 +1,6 @@
 {
   "id": "beat_game_from_end",
-  "description": "audit1-e: from the end_arrival checkpoint (the bot just came through the portal onto the obsidian platform, empty-handed), given diamond armor and sword, two bows, arrows, blocks and food: kill the Ender Dragon. Endermen spawn as usual and nothing protects the bot from their stare. A prepared start: the gear is given, not earned.",
+  "description": "audit1-e: from the end_arrival checkpoint (the bot just came through the portal onto the obsidian platform, empty-handed), given diamond armor, sword and pickaxe (on seed 20261109 the arrival platform is sealed in end stone and must be dug out of), two bows, arrows, blocks and food: kill the Ender Dragon. Endermen spawn as usual and nothing protects the bot from their stare. A prepared start: the gear is given, not earned.",
   "seed": "20261109",
   "checkpoint": "end_arrival/{seed}",
   "timeoutSec": 1200,
@@ -9,6 +9,7 @@
     "item replace entity dragonai armor.chest with diamond_chestplate",
     "item replace entity dragonai armor.legs with diamond_leggings",
     "item replace entity dragonai armor.feet with diamond_boots",
+    "give dragonai diamond_pickaxe 1",
     "give dragonai diamond_sword 1",
     "give dragonai bow 2",
     "give dragonai arrow 192",
@@ -20,12 +21,21 @@
   "plan": {
     "notes": "Bridge from the platform to the island if needed, destroy the end crystals, shoot the dragon while it flies and strike it when it perches, until it dies.",
     "steps": [
-      { "skill": "fight_dragon", "args": { "timeoutSec": 900 } }
+      {
+        "skill": "fight_dragon",
+        "args": {
+          "timeoutSec": 900
+        }
+      }
     ]
   },
   "expect": {
-    "stats": { "killed:ender_dragon": ">=1" },
-    "advancements": ["end/kill_dragon"],
+    "stats": {
+      "killed:ender_dragon": ">=1"
+    },
+    "advancements": [
+      "end/kill_dragon"
+    ],
     "maxDeaths": 0
   }
 }

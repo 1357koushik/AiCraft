@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { formatRecords, parseRunId, summarizeRecords } from '../../src/harness/records.js';
+import { formatRecords, parseRunId, summarizeRecords, recordedStatus } from '../../src/harness/records.js';
+import { failUnfinished } from '../../src/harness/judged_run.js';
 
 describe('lifetime records', () => {
   it('reads scenario and kind from a run folder name', () => {
@@ -13,5 +14,20 @@ describe('lifetime records', () => {
     const rows = summarizeRecords([r('7', 'FAIL', 1), r('7', 'PASS', 2), r('42', 'PASS', 3), r('42', 'PASS', 4)]);
     expect(rows).toEqual([{ scenario: 'guard_night', runs: 4, pass: 3, bySeed: { '42': '2/2', '7': '1/2' }, recent: 'FPPP' }]);
     expect(formatRecords(rows)).toMatch(/\| guard_night \| 3\/4 \| - \| 1\/2 \| 2\/2 \| FPPP \|/);
+  });
+});
+
+describe('runs that did not finish', () => {
+  it('counts a plan PASS whose plan stopped as a FAIL, and leaves finished runs and other verdicts alone', () => {
+    expect(recordedStatus('PASS', { outcome: 'stopped' })).toBe('FAIL');
+    expect(recordedStatus('PASS', { outcome: 'completed' })).toBe('PASS');
+    expect(recordedStatus('PASS', null)).toBe('PASS');
+    expect(recordedStatus('FAIL', { outcome: 'stopped' })).toBe('FAIL');
+  });
+
+  it('turns a PASS verdict into a FAIL when the run did not finish', () => {
+    expect(failUnfinished({ status: 'PASS', reason: 'All expectations confirmed by the server.' }, 'plan stopped: Stopped at step 1 (go_to)')).toMatchObject({ status: 'FAIL' });
+    expect(failUnfinished({ status: 'PASS', reason: 'ok' }, undefined).status).toBe('PASS');
+    expect(failUnfinished({ status: 'ERROR', reason: 'x' }, 'plan stopped').status).toBe('ERROR');
   });
 });

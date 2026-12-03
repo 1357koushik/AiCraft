@@ -79,6 +79,16 @@ function inventoryOnly(bot: Bot): boolean {
   return !w || w === (bot.inventory as any);
 }
 
+const SLOT_INDEX: Partial<Record<EquipSlot, number>> = { head: 5, torso: 6, legs: 7, feet: 8, 'off-hand': 45 };
+
+/** True when `item` is in the equipment slot after a few ticks for the server to answer. */
+async function wornNow(bot: Bot, slot: EquipSlot, item: string): Promise<boolean> {
+  const i = SLOT_INDEX[slot];
+  if (i === undefined) return true;
+  await bot.waitForTicks(4).catch(() => undefined);
+  return ((bot.inventory as any).slots?.[i]?.name ?? null) === item;
+}
+
 /** One upkeep pass. Returns what it put on and what it failed to. Exported for tests and for one-off calls. */
 export async function armorUpkeepOnce(bot: Bot, log: (line: string) => void = () => undefined): Promise<{ done: string[]; failed: string[] }> {
   const result = { done: [] as string[], failed: [] as string[] };
@@ -91,7 +101,13 @@ export async function armorUpkeepOnce(bot: Bot, log: (line: string) => void = ()
   if (!slots[45] && held.includes('shield')) jobs.push({ slot: 'off-hand', item: 'shield', text: 'shield' });
   for (const job of jobs) {
     if (!quiet()) break; // a reflex or a window appeared: stop swapping
-    const err = await equipItem(bot, job.item, job.slot);
+    let err = await equipItem(bot, job.item, job.slot);
+    // Four pieces clicked on in a row once left only the helmet on the server, while each equip had reported success:
+    // confirm the piece is in its slot a few ticks later, and click it on once more if not.
+    if (!err && !(await wornNow(bot, job.slot, job.item))) {
+      err = await equipItem(bot, job.item, job.slot);
+      if (!err && !(await wornNow(bot, job.slot, job.item))) err = 'the server did not keep it on';
+    }
     if (err) {
       log(`[armor] could not put on ${job.text}: ${err}`);
       result.failed.push(job.text);

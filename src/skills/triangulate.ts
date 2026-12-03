@@ -45,6 +45,10 @@ export interface EyeSample {
 
 /** Longest walk toward the estimate before throwing again. */
 export const MAX_LEG = 200;
+/** How long a dropped eye takes to fall from where its flight ended and settle on the ground. */
+const EYE_SETTLE_MS = 2000;
+/** A leg that moved less than this gets a detour, not another throw from the same spot. */
+export const MIN_LEG_MOVE = 24;
 /** An eye breaks on one throw in five. */
 export const EYE_LOSS = 0.2;
 /** An eye's flight wobbles; a fitted direction is trusted to about this many degrees. */
@@ -172,8 +176,12 @@ async function throwAndTrackEye(ctx: SkillContext): Promise<Throw | null> {
     await sleep(100);
   }
   const end = samples[samples.length - 1] ?? null;
-  // A surviving eye drops as an item where it ended: pick it up again.
-  if (end) await pickUpDrops(ctx, { radius: 8, wanted: (n) => n === 'ender_eye', around: new Vec3(end.x, end.y, end.z), windowMs: 8000 }).catch(() => undefined);
+  // A surviving eye drops as an item where it ended, in the air: let it fall and settle, then pick it up again. Going
+  // for it at once chased the spot in the air, and the live run lost all 14 of its eyes that way.
+  if (end) {
+    await sleep(EYE_SETTLE_MS);
+    await pickUpDrops(ctx, { radius: 12, wanted: (n) => n === 'ender_eye', around: new Vec3(end.x, end.y - 6, end.z), windowMs: 10000 }).catch(() => undefined);
+  }
   return { ray: fitEyeRay(samples), dropped: eyeDropped(samples), end };
 }
 
@@ -249,9 +257,21 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
       const dist = Math.hypot(estimate.x - me.x, estimate.z - me.z);
       evidence.push(`estimate ${estimate.x} ${estimate.z}, give or take ${Number.isFinite(radius) ? radius.toFixed(0) : '?'} blocks, ${dist.toFixed(0)} blocks away`);
       const to = nextLeg(me, estimate);
+      const from = { x: me.x, z: me.z };
       const end = await walkXZ(ctx, walk, to.x, to.z, 8, () => false);
       if (end === 'aborted') return interrupted();
       if (end !== 'arrived') evidence.push(`leg ended ${end}`);
+      // A leg that got nowhere: throwing again from the same spot tells nothing new and costs an eye. Detour sideways.
+      if (end !== 'arrived' && Math.hypot(bot.entity.position.x - from.x, bot.entity.position.z - from.z) < MIN_LEG_MOVE) {
+        const side = leg % 2 === 0 ? 1 : -1;
+        const dx = to.x - from.x;
+        const dz = to.z - from.z;
+        const n = Math.hypot(dx, dz) || 1;
+        const detour = await walkXZ(ctx, walk, from.x - (dz / n) * 48 * side, from.z + (dx / n) * 48 * side, 8, () => false);
+        if (detour === 'aborted') return interrupted();
+        evidence.push(`leg got nowhere; detoured ${side > 0 ? 'left' : 'right'} (${detour})`);
+        continue;
+      }
       if (dist <= MAX_LEG && end === 'arrived' && eyes(bot) < 1) break;
       const t = await throwOnce();
       if (ctx.signal.aborted) return interrupted();

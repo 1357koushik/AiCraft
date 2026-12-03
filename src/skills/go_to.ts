@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { digStairsUp, openAbove } from './dig_stairs.js';
 import type { Bot } from 'mineflayer';
 import { goals } from 'mineflayer-pathfinder';
 import { updatePathfinderMovements } from '../actions/techniques.js';
@@ -69,6 +70,13 @@ async function runGoal(ctx: SkillContext, goal: any, watchdog: ProgressWatchdog,
     if (ctx.signal.aborted || watchdog.stuck) {
       bot.pathfinder.stop();
       await Promise.race([done, new Promise((r) => setTimeout(r, 1000))]);
+      // stop() only raises a flag the pathfinder acts on at its next reset: left set, it made the next walk end at once
+      // with "Path was stopped" (every hop after a stall in the End failed that way). Clear it.
+      try {
+        bot.pathfinder.setGoal(null);
+      } catch {
+        // ignore
+      }
       return { error: null, stalled: !ctx.signal.aborted, aborted: ctx.signal.aborted };
     }
   }
@@ -139,6 +147,10 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
   return p ? { x: p.x, y: p.y, z: p.z } : null;
 }
 
+/** Hop length and most hops per try for hopToward. */
+const HOP = 14;
+const MAX_HOPS = 12;
+
 const inEnd = (bot: Bot) => String((bot as any).game?.dimension ?? '').includes('the_end');
 
 /**
@@ -193,6 +205,42 @@ async function walkOrBridge(ctx: SkillContext, target: { x: number; y: number; z
   return travel(ctx, target.x, target.y, target.z, range);
 }
 
+/** The standing height at a column (one above its highest solid block), or null when the column is not loaded. */
+function standY(bot: Bot, x: number, z: number, fromY: number): number | null {
+  for (let y = Math.min(fromY + 24, 255); y >= fromY - 24; y--) {
+    const b: any = bot.blockAt(new Vec3(x, y, z));
+    if (!b) return null;
+    if (b.boundingBox === 'block') return y + 1;
+  }
+  return null;
+}
+
+/**
+ * Short hops toward `target`, each to the ground HOP blocks along the line. One long path over the End's broken
+ * terrain made the pathfinder think past its limit and stop (the dragon fight stalled 37 blocks short of the centre);
+ * a hop is a small search. Stops at the first hop that fails, or when within `range`.
+ */
+async function hopToward(ctx: SkillContext, target: { x: number; y: number; z: number }, range: number, notes: string[]): Promise<TravelResult | null> {
+  const bot = ctx.bot;
+  let last: TravelResult | null = null;
+  for (let i = 0; i < MAX_HOPS && !ctx.signal.aborted; i++) {
+    const p = bot.entity.position;
+    const flat = Math.hypot(target.x - p.x, target.z - p.z);
+    if (flat <= range) break;
+    const k = Math.min(1, HOP / flat);
+    const hx = Math.floor(p.x + (target.x - p.x) * k);
+    const hz = Math.floor(p.z + (target.z - p.z) * k);
+    const hy = flat <= HOP ? target.y : standY(bot, hx, hz, Math.floor(p.y)) ?? Math.floor(p.y);
+    last = await travel(ctx, hx + 0.5, hy, hz + 0.5, flat <= HOP ? range : 3);
+    if (!last.ok) {
+      notes.push(`hop ${i + 1} to ${hx} ${hy} ${hz} failed: ${last.message}`);
+      return last;
+    }
+  }
+  if (last) notes.push(`hopped to ${fmt(bot.entity.position)}`);
+  return last;
+}
+
 export const goToSkill: SkillDefinition<GoToArgs> = {
   name: 'go_to',
   summary: 'go_to {x, y, z, range?=1} or {place, range?}: walk (pathfinding around obstacles, any distance) to within `range` blocks of a point, or of a place named with remember_place.',
@@ -211,6 +259,12 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
   async run(ctx, args): Promise<SkillOutcome> {
     const target = targetOf(args)!;
     const bridged: string[] = [];
+    // Shut in under the End's stone at the start (the arrival platform is sealed on some seeds): climb out first. Left
+    // to itself, the pathfinder tunnelled 100 blocks sideways at under a block a second.
+    if (inEnd(ctx.bot) && !openAbove((x, y, z) => ctx.bot.blockAt(new Vec3(x, y, z)) as any, ctx.bot.entity.position.floored())) {
+      const up = await digStairsUp(ctx, target);
+      bridged.push(`dug ${up.steps} stair(s) up first (${up.stop}${up.detail ? `: ${up.detail}` : ''})`);
+    }
     let t = await walkOrBridge(ctx, target, args.range, bridged);
     // A walk can end at the next gap (the platform, then a dip between islands): bridge and walk again, a few times.
     // A walk can end at the next gap or ledge (the platform, a cliff above it): cross it and walk on, a few times.
@@ -218,6 +272,28 @@ export const goToSkill: SkillDefinition<GoToArgs> = {
       if (needsCrossing(ctx.bot, target)) {
         t = await walkOrBridge(ctx, target, args.range, bridged);
         continue;
+      }
+      // A long path over broken ground can be past what the pathfinder will think through: try short hops first.
+      const hopStart = ctx.bot.entity.position.clone();
+      const hop = await hopToward(ctx, target, args.range, bridged);
+      if (hop?.ok && distanceLeft(ctx.bot, target.x, target.y, target.z) <= args.range + 1) {
+        t = hop;
+        break;
+      }
+      if (hopStart.distanceTo(ctx.bot.entity.position) >= 4) {
+        t = await travel(ctx, target.x, target.y, target.z, args.range);
+        continue;
+      }
+      // Shut in under solid ground (the platform sealed in end stone, or a tunnel the pathfinder dug and left): dig a
+      // staircase up and out toward the target, then walk on.
+      const feet = ctx.bot.entity.position.floored();
+      if (!openAbove((x, y, z) => ctx.bot.blockAt(new Vec3(x, y, z)) as any, feet)) {
+        const up = await digStairsUp(ctx, target);
+        bridged.push(`dug ${up.steps} stair(s) up (${up.stop}${up.detail ? `: ${up.detail}` : ''})`);
+        if (up.steps > 0) {
+          t = await travel(ctx, target.x, target.y, target.z, args.range);
+          continue;
+        }
       }
       // The pathfinder gave up with no gap in sight (it will not plan across even 3 blocks of void, so it stops on the
       // slope short of one): walk the straight line to the gap, cross it, and walk on (phase8_end_walk, seed 42).

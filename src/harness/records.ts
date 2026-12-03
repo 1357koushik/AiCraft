@@ -22,6 +22,22 @@ export function parseRunId(runId: string): { kind: string; scenario: string } | 
   return m ? { kind: m[1], scenario: m[2].replace(/^companion_/, '') } : null;
 }
 
+function readJson(file: string): any {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The status a run counts as. A plan PASS whose plan stopped at a failed step counts as FAIL: before verdicts
+ * refused it (2026-12-03), 39 such runs were judged PASS because their end checks happened to hold.
+ */
+export function recordedStatus(status: string, steps: { outcome?: string } | null): string {
+  return status === 'PASS' && steps?.outcome && steps.outcome !== 'completed' ? 'FAIL' : status;
+}
+
 /** Reads every run folder under `runsDir` that has a verdict. */
 export function readRunRecords(runsDir: string): RunRecord[] {
   const out: RunRecord[] = [];
@@ -49,7 +65,7 @@ export function readRunRecords(runsDir: string): RunRecord[] {
         }
       }
     }
-    out.push({ scenario: id.scenario, kind: id.kind, seed: seed ?? 'random', status: verdict.status, runId, commit: verdict.commit });
+    out.push({ scenario: id.scenario, kind: id.kind, seed: seed ?? 'random', status: recordedStatus(verdict.status, readJson(path.join(dir, 'steps.json'))), runId, commit: verdict.commit });
   }
   return out.sort((a, b) => a.runId.slice(a.kind.length + 1).localeCompare(b.runId.slice(b.kind.length + 1)));
 }

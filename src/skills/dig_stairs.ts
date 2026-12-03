@@ -1,0 +1,129 @@
+import { Vec3 } from 'vec3';
+import { runSkill, SkillContext } from './contract.js';
+import { placeSkill } from './place.js';
+import { bagCounts } from './store.js';
+import { sleep } from './world.js';
+import { pickBridgeBlock } from './void_bridge.js';
+
+/**
+ * Digging a staircase up and out, toward a point. The pathfinder will not plan a way up through solid ground (the
+ * search is too big: in the End the arrival platform sits sealed in end stone on seed 20261109, and after tunnelling
+ * part of the way the dragon fight stalled 6 blocks under the surface). Each step clears the head room above the bot
+ * and the two cells one up and one across, then climbs onto the step.
+ */
+
+export type Cell = { x: number; y: number; z: number };
+export type BlockInfo = { name: string; boundingBox?: string } | null;
+type BlockAtFn = (x: number, y: number, z: number) => BlockInfo;
+
+const LIQUID = /^(water|lava|flowing_water|flowing_lava|bubble_column)$/;
+const FALLING = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel)$|concrete_powder$/;
+const UNBREAKABLE = /^(bedrock|barrier|end_portal_frame|end_portal|nether_portal|end_gateway|obsidian|crying_obsidian|reinforced_deepslate)$/;
+/** Open air this many blocks above the head counts as out. */
+export const OPEN_ABOVE = 6;
+
+const isSolid = (b: BlockInfo) => Boolean(b && b.boundingBox === 'block');
+
+/** True when nothing solid stands in the OPEN_ABOVE blocks over the head (feet at `y`). */
+export function openAbove(blockAt: BlockAtFn, at: Cell): boolean {
+  for (let dy = 2; dy < 2 + OPEN_ABOVE; dy++) if (isSolid(blockAt(at.x, at.y + dy, at.z))) return false;
+  return true;
+}
+
+/** The horizontal step toward `to`: one of the four directions, along the longer axis. */
+export function stepToward(from: { x: number; z: number }, to: { x: number; z: number }): { dx: number; dz: number } {
+  const ax = to.x - from.x;
+  const az = to.z - from.z;
+  if (Math.abs(ax) >= Math.abs(az)) return { dx: Math.sign(ax) || 1, dz: 0 };
+  return { dx: 0, dz: Math.sign(az) };
+}
+
+/**
+ * The cells to clear for one step up from feet `at` in direction (dx, dz): the head room over the bot, then the feet
+ * and head cells of the step. Null with a reason when the step is unsafe: a liquid next to a cell to open, a falling
+ * block above one, or a block that cannot be broken.
+ */
+export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }): { clear: Cell[]; floor: Cell } | { unsafe: string } {
+  const n = { x: at.x + d.dx, z: at.z + d.dz };
+  const clear: Cell[] = [
+    { x: at.x, y: at.y + 2, z: at.z },
+    { x: n.x, y: at.y + 1, z: n.z },
+    { x: n.x, y: at.y + 2, z: n.z },
+    { x: n.x, y: at.y + 3, z: n.z },
+  ];
+  for (const c of clear) {
+    const b = blockAt(c.x, c.y, c.z);
+    if (b && UNBREAKABLE.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
+    for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+      const nb = blockAt(c.x + ox, c.y + oy, c.z + oz);
+      if (nb && LIQUID.test(nb.name)) return { unsafe: `${nb.name} next to ${c.x} ${c.y} ${c.z}` };
+    }
+    const above = blockAt(c.x, c.y + 1, c.z);
+    if (above && FALLING.test(above.name) && isSolid(b)) return { unsafe: `${above.name} would fall from ${c.x} ${c.y + 1} ${c.z}` };
+  }
+  return { clear, floor: { x: n.x, y: at.y, z: n.z } };
+}
+
+/** Holds whatever digs `block` fastest (a pickaxe for end stone), or keeps the hand. */
+async function equipFastest(bot: any, block: any): Promise<void> {
+  let best: any = null;
+  let bestTime = typeof block.digTime === 'function' ? block.digTime(null, false, false, false, [], {}) : Infinity;
+  for (const item of bot.inventory.items()) {
+    const t = block.digTime(item.type, false, false, false, [], {});
+    if (t < bestTime) {
+      best = item;
+      bestTime = t;
+    }
+  }
+  if (best && bot.heldItem?.type !== best.type) await bot.equip(best, 'hand').catch(() => undefined);
+}
+
+/** Digs a staircase up toward `toward` until open air is above the head, at most `maxSteps` steps. */
+export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+  const bot = ctx.bot;
+  const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+  let steps = 0;
+  for (; steps < maxSteps; steps++) {
+    if (ctx.signal.aborted) return { steps, stop: 'aborted' };
+    const at = feet();
+    if (openAbove(blockAt, at)) return { steps, stop: 'open' };
+    const plan = stairStep(blockAt, at, stepToward(at, toward));
+    if ('unsafe' in plan) return { steps, stop: 'unsafe', detail: plan.unsafe };
+    for (const c of plan.clear) {
+      const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
+      if (!b || !isSolid(b as any)) continue;
+      try {
+        await equipFastest(bot, b);
+        await bot.dig(b, true);
+      } catch (err) {
+        return { steps, stop: 'stuck', detail: `could not dig ${b.name} at ${c.x} ${c.y} ${c.z}: ${(err as Error).message}` };
+      }
+    }
+    // The step itself must hold the bot: fill it when it is open (a cave below).
+    if (!isSolid(blockAt(plan.floor.x, plan.floor.y, plan.floor.z))) {
+      const block = pickBridgeBlock(bagCounts(bot));
+      if (!block) return { steps, stop: 'stuck', detail: 'the step is open and there is no block to fill it' };
+      const r = await runSkill(placeSkill, ctx, { item: block, x: plan.floor.x, y: plan.floor.y, z: plan.floor.z });
+      if (r.status !== 'done') return { steps, stop: 'stuck', detail: `could not fill the step: ${r.message}` };
+    }
+    // Climb onto the step (a second jump when the first one bumped the edge).
+    const dest = new Vec3(plan.floor.x + 0.5, plan.floor.y + 1, plan.floor.z + 0.5);
+    for (let attempt = 0; attempt < 2 && feet().y < at.y + 1 && !ctx.signal.aborted; attempt++) {
+      await bot.lookAt(dest.offset(0, 1.6, 0), true);
+      bot.setControlState('forward', true);
+      bot.setControlState('jump', true);
+      const until = Date.now() + 1500;
+      while (Date.now() < until && !ctx.signal.aborted) {
+        const p = bot.entity.position;
+        if (Math.floor(p.y + 0.01) >= dest.y && Math.hypot(p.x - dest.x, p.z - dest.z) < 0.4) break;
+        await sleep(50);
+      }
+      bot.clearControlStates();
+      await sleep(150);
+    }
+    const now = feet();
+    if (now.y < at.y + 1) return { steps, stop: 'stuck', detail: `did not climb onto the step at ${plan.floor.x} ${plan.floor.y + 1} ${plan.floor.z}` };
+  }
+  return { steps, stop: 'limit' };
+}

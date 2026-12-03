@@ -250,6 +250,12 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
     try {
       // canDig false: exploring never tunnels, it goes around.
       r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 15000, false, 8000, true);
+      // Unless there is no way around: out of a pit or a ravine, digging is the only way (the live stronghold search
+      // stood at the bottom of one for six minutes, throwing eye after eye).
+      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly) {
+        ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
+        r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);
+      }
     } finally {
       ctx.signal.removeEventListener('abort', onParent);
     }

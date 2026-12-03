@@ -111,6 +111,18 @@ export interface BodyOutput {
   endReason: string;
   /** Extra markdown appended to verdict.md. */
   summaryMarkdown?: string;
+  /**
+   * Set when the agent's own run did not finish (a plan stopped at a failed step). Such a run is never a PASS, even
+   * when the end checks hold: phase8_end_walk passed 7 times on seed 20261109 with the bot never leaving the
+   * platform, because its only position check was "end near the platform".
+   */
+  unfinished?: string;
+}
+
+/** A PASS whose run did not finish becomes a FAIL; any other verdict is kept. */
+export function failUnfinished<V extends { status: string; reason: string }>(verdict: V, unfinished: string | undefined): V {
+  if (!unfinished || verdict.status !== 'PASS') return verdict;
+  return { ...verdict, status: 'FAIL', reason: `${unfinished}; the end checks held, but a run that did not finish is not a pass` };
 }
 
 export interface JudgedOutput {
@@ -378,7 +390,7 @@ export async function runJudged(
     summary = out.summaryMarkdown ?? '';
     // Let the last pickups land before the final read; a bot that died or disconnected must not turn a FAIL into an ERROR.
     await Promise.race([bot.waitForTicks(20).catch(() => undefined), new Promise((r) => setTimeout(r, 2000))]);
-    verdict = await session.finish(out.endReason);
+    verdict = failUnfinished(await session.finish(out.endReason), out.unfinished);
   } catch (err) {
     const message = (err as Error).message;
     log(`[${spec.kind}] error: ${message}`);

@@ -165,6 +165,8 @@ function check(ctx: { bot: Bot }, args: HuntArgs): Precondition {
   const me = bot.entity.position;
   const c = pickTargets(Object.values(bot.entities), s.species, me, me, args.spare, new Map(), Date.now(), new Set(), bot);
   if (c.targets.length) return { ok: true };
+  // Pearls and rods come from mobs that keep spawning: none in sight yet is a wait (SPAWN_WAIT_MS), not a refusal.
+  if (args.item && s.species.length && s.species.every((m) => (DROP_MOBS as readonly string[]).includes(m))) return { ok: true };
   const what = s.species.join(' or ');
   if (c.spared > 0) {
     return { ok: false, cause: 'blocked', message: `Only ${c.spared} ${what} within ${SEARCH_RADIUS} blocks and ${args.spare} must be spared.`, fix: `set spare lower to take them, or find another herd of ${what}` };
@@ -371,6 +373,10 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     const what = species.join(' or ');
     const sparing = sparedSeen > 0;
     if (totalKills() > 0 && args.item && got <= 0) {
+      // A mob drop is a chance per kill (a pearl or a rod is 0 or 1): no drop from a few kills is bad luck, not an error.
+      if (mobDrops) {
+        return finish({ status: 'failed', cause: 'not_found_nearby', message: `Killed ${killText()}, and none of them dropped ${args.item} (each drops at most one, about half the time); no more ${species.join(' or ')} came within ${SEARCH_RADIUS} blocks.`, fix: `hunt more ${species.join(' or ')} where they spawn` });
+      }
       return finish({ status: 'failed', cause: 'server_rejected', message: `Killed ${killText()} but ${args.item} did not enter the inventory.`, fix: 'collect_drops near where the animals died, then check the inventory' });
     }
     return finish({

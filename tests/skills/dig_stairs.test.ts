@@ -1,0 +1,40 @@
+import { describe, it, expect } from 'vitest';
+import { openAbove, stairStep, stepToward } from '../../src/skills/dig_stairs.js';
+
+type B = { name: string; boundingBox: string } | null;
+const stone: B = { name: 'end_stone', boundingBox: 'block' };
+const air: B = { name: 'air', boundingBox: 'empty' };
+/** A world of solid end stone with the given cells set. */
+const world = (cells: Record<string, B>) => (x: number, y: number, z: number): B => cells[`${x},${y},${z}`] ?? stone;
+const pocket = { '0,0,0': air, '0,1,0': air };
+
+describe('digging a staircase up and out', () => {
+  it('steps along the longer axis toward the target', () => {
+    expect(stepToward({ x: 36, z: 2 }, { x: 0, z: 0 })).toEqual({ dx: -1, dz: 0 });
+    expect(stepToward({ x: 0, z: 0 }, { x: 3, z: -40 })).toEqual({ dx: 0, dz: -1 });
+  });
+
+  it('sees open air above only when nothing solid is over the head', () => {
+    expect(openAbove(world(pocket), { x: 0, y: 0, z: 0 })).toBe(false);
+    const sky: Record<string, B> = { ...pocket };
+    for (let y = 2; y < 9; y++) sky[`0,${y},0`] = air;
+    expect(openAbove(world(sky), { x: 0, y: 0, z: 0 })).toBe(true);
+  });
+
+  it('clears the head room and the step cells, and stands on the block below the step', () => {
+    const step = stairStep(world(pocket), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 });
+    expect('clear' in step && step.clear).toEqual([
+      { x: 0, y: 2, z: 0 },
+      { x: -1, y: 1, z: 0 },
+      { x: -1, y: 2, z: 0 },
+      { x: -1, y: 3, z: 0 },
+    ]);
+    expect('floor' in step && step.floor).toEqual({ x: -1, y: 0, z: 0 });
+  });
+
+  it('refuses to open a cell beside lava or water, under gravel, or into obsidian', () => {
+    expect(stairStep(world({ ...pocket, '-2,1,0': { name: 'lava', boundingBox: 'empty' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/lava/) });
+    expect(stairStep(world({ ...pocket, '-1,4,0': { name: 'gravel', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/gravel/) });
+    expect(stairStep(world({ ...pocket, '-1,2,0': { name: 'obsidian', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/obsidian/) });
+  });
+});

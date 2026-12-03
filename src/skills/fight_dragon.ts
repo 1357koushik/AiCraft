@@ -26,6 +26,9 @@ type DragonArgs = z.infer<typeof Args>;
 /** How close to the centre (0, 0) go_to takes the bot from the arrival platform. */
 const ISLAND_RANGE = 30;
 
+/** Tries at walking from the arrival platform onto the island before the fight gives up. */
+const MAX_ISLAND_TRIES = 4;
+
 /** Bow shots at one End crystal before it is left alone (a caged one stops arrows). */
 export const MAX_CRYSTAL_SHOTS = 5;
 
@@ -126,9 +129,15 @@ export function fountainTopY(blockAt: (p: Vec3) => any): number | null {
   return null;
 }
 
-/** What to hit when the dragon perches: its main entity (the parts share its health). */
-export function dragonMeleeTarget(dragon: any): any {
-  return dragon;
+/**
+ * What to hit when the dragon perches. A hit on the main entity counts as a body hit, which the game cuts to about a
+ * quarter (damage / 4 + 1). The head takes full damage: it is a part entity the server never announces, numbered
+ * right after the dragon (parts are id + 1 .. id + 8, head first), and it accepts a hit when within reach. Swings
+ * alternate head and body, so a head out of reach still leaves every other swing landing on the body.
+ */
+export function dragonMeleeTarget(dragon: any, swing = 0): any {
+  if (swing % 2 === 1 || typeof dragon?.id !== 'number') return dragon;
+  return { id: dragon.id + 1, name: 'ender_dragon_head', position: dragon.position, height: 1, isValid: dragon.isValid };
 }
 
 function isCrystalGone(bot: Bot, crystal: any): boolean {
@@ -225,6 +234,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const evidence: string[] = [];
     const deadline = Date.now() + args.timeoutSec * 1000;
     let crystalsBroken = 0;
+    let swings = 0;
     // Shots at each crystal that did not break it. A caged crystal (iron bars) stops arrows: after MAX_CRYSTAL_SHOTS
     // it is left standing, since the dragon dies without it, at worst healing a little near that tower.
     const crystalShots = new Map<number, number>();
@@ -243,10 +253,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const inEnd = String((bot as any).game?.dimension ?? '').includes('the_end');
     // From the arrival platform, the island is across the void: go_to bridges and walks it (phase8_end_walk), which
     // the plain travel below cannot. The first live run stood on the platform for 15 minutes without it.
+    let islandTries = 0;
+    const offIsland = () => inEnd && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10;
     const toIsland = async () => {
+      islandTries++;
       const r = await runSkill(goToSkill, ctx, { x: 0, y: 64, z: 0, range: ISLAND_RANGE });
       evidence.push(`go_to the island: ${r.status}: ${r.message}`);
-      ctx.log(`[fight_dragon] go_to the island: ${r.status}: ${r.message}`);
+      ctx.log(`[fight_dragon] go_to the island: ${r.status}: ${r.message} | ${(r.evidence ?? []).join('; ')}`);
       return r.status === 'done';
     };
     if (inEnd && !args.crystalsOnly && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10) await toIsland();
@@ -326,6 +339,14 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
 
       if (crystal) {
         if (hasBowAndArrows(bot)) {
+          // Off the island the pathfinder cannot plan across the void to a tower: get onto the island first.
+          if (offIsland() && !args.crystalsOnly) {
+            if (islandTries >= MAX_ISLAND_TRIES) {
+              return { status: 'failed', cause: 'unreachable', message: `Could not get from the platform onto the island in ${islandTries} tries.`, fix: 'bring more blocks to bridge with, or go_to 0 64 0 first', evidence };
+            }
+            await toIsland();
+            continue;
+          }
           await travel(ctx, crystal.position.x, Math.round(bot.entity.position.y), crystal.position.z, 12);
           continue;
         }
@@ -372,7 +393,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           await travel(ctx, 0, Math.round(dragon.position.y), 0, 3);
         } else {
           await bestWeaponInHand(bot);
-          await meleeStrike(bot, dragonMeleeTarget(dragon), { crit: canJumpCrit(bot), sprintReset: true });
+          await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true });
           await sleep(650);
         }
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 28) {
