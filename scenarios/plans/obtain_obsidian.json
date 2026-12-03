@@ -1,0 +1,29 @@
+{
+  "id": "obtain_obsidian",
+  "seed": "20261109",
+  "timeoutSec": 600,
+  "setup": [
+    "time set day",
+    "gamerule doMobSpawning false",
+    "forceload add 90 90 120 120",
+    "fill 90 119 90 116 119 116 stone",
+    "fill 90 120 90 116 120 116 stone",
+    "fill 90 121 90 116 130 116 air",
+    "fill 108 120 100 110 120 102 lava",
+    "tp dragonai 100.5 121 100.5",
+    "give dragonai diamond_pickaxe 1",
+    "give dragonai bucket 1",
+    "give dragonai water_bucket 1"
+  ],
+  "plan": {
+    "notes": "audit2-e, a prepared arena for the Nether stage: with a diamond pickaxe, a bucket and a water bucket on flat stone beside a 3x3 lava pool, obtain 3 obsidian. obtain must cast it: lava carried to a pit dug in the stone, water poured beside it, the water taken back, the obsidian mined.",
+    "steps": [
+      { "skill": "obtain", "args": { "item": "obsidian", "count": 3 } }
+    ]
+  },
+  "expect": {
+    "inventory": { "obsidian": ">=3", "water_bucket": ">=1" },
+    "stats": { "mined:obsidian": ">=3" },
+    "maxDeaths": 0
+  }
+}

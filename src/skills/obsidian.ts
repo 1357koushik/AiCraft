@@ -1,0 +1,135 @@
+import { Vec3 } from 'vec3';
+import { goals } from 'mineflayer-pathfinder';
+import { SkillContext } from './contract.js';
+import { goTo, sleep } from './world.js';
+import { pickUpDrops } from './collect_drops.js';
+
+/**
+ * Obsidian without a pickaxe-and-lava-lake gamble: carry lava to dry ground in a bucket, pour it into a one-block pit,
+ * pour water beside the pit so it runs in and turns the lava to obsidian, take the water back, and mine the obsidian.
+ * Natural obsidian sits by lava, which `mine` refuses as a hazard, and no recipe makes it; the ladder from a fresh spawn
+ * needs ten for a Nether portal. Needs a diamond pickaxe, an empty bucket and a water bucket.
+ */
+
+const count = (bot: any, name: string) => bot.inventory.items().filter((i: any) => i.name === name).reduce((a: number, i: any) => a + i.count, 0);
+const isSolid = (b: any) => Boolean(b && b.boundingBox === 'block');
+const FLAMMABLE = /(_log|_planks|_leaves|_wool|grass|hay|bookshelf|tnt|vine|_carpet)$/;
+
+/** The nearest still lava block within `radius` that the bot can stand next to on solid ground, or null. */
+export function findLavaSource(bot: any, radius: number): Vec3 | null {
+  const id = bot.registry.blocksByName.lava?.id;
+  if (id === undefined) return null;
+  const me = bot.entity.position;
+  const found = (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 64 }) as Vec3[])
+    .filter((p) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => isSolid(bot.blockAt(p.offset(dx, 0, dz))) && !bot.blockAt(p.offset(dx, 1, dz))?.name?.includes('lava')))
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+  return found[0] ?? null;
+}
+
+/**
+ * A pit cell for the casting: a solid, non-flammable block on the ground next to the bot (not under it) whose four
+ * sides and floor are solid, so the lava poured into it cannot run, and with air above it. Null when none is near.
+ */
+export function findPitCell(bot: any): Vec3 | null {
+  const feet = bot.entity.position.floored();
+  for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 1], [-2, 1], [1, 2], [1, -2]]) {
+    const pit = feet.offset(dx, -1, dz);
+    const b = bot.blockAt(pit);
+    if (!isSolid(b) || FLAMMABLE.test(b.name) || /obsidian|bedrock|chest|furnace/.test(b.name)) continue;
+    if (bot.blockAt(pit.offset(0, 1, 0))?.name !== 'air') continue;
+    if (!isSolid(bot.blockAt(pit.offset(0, -1, 0)))) continue;
+    const walls = [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([wx, wz]) => {
+      const w = bot.blockAt(pit.offset(wx, 0, wz));
+      return isSolid(w) && !FLAMMABLE.test(w.name);
+    });
+    if (walls) return pit;
+  }
+  return null;
+}
+
+async function useBucketOn(bot: any, item: string, at: Vec3): Promise<boolean> {
+  const it = bot.inventory.items().find((i: any) => i.name === item);
+  if (!it) return false;
+  await bot.equip(it, 'hand');
+  await bot.lookAt(at, true);
+  bot.activateItem();
+  await sleep(350);
+  return true;
+}
+
+export interface CastResult {
+  made: number;
+  stop: 'done' | 'no_lava' | 'no_pit' | 'no_tools' | 'failed' | 'aborted';
+  detail?: string;
+}
+
+/** Casts and mines obsidian until `want` more are held, or a step cannot be done. */
+export async function castObsidian(ctx: SkillContext, want: number, evidence: string[]): Promise<CastResult> {
+  const bot: any = ctx.bot;
+  const start = count(bot, 'obsidian');
+  const made = () => count(bot, 'obsidian') - start;
+  for (let round = 0; made() < want && round < want * 3; round++) {
+    if (ctx.signal.aborted) return { made: made(), stop: 'aborted' };
+    if (!count(bot, 'water_bucket') || (!count(bot, 'bucket') && !count(bot, 'lava_bucket'))) return { made: made(), stop: 'no_tools', detail: 'needs a water bucket and an empty bucket' };
+    if (!bot.inventory.items().some((i: any) => /^(diamond|netherite)_pickaxe$/.test(i.name))) return { made: made(), stop: 'no_tools', detail: 'needs a diamond pickaxe' };
+
+    // 1. A bucket of lava.
+    if (!count(bot, 'lava_bucket')) {
+      const src = findLavaSource(bot, 64);
+      if (!src) return { made: made(), stop: 'no_lava' };
+      const centre = src.offset(0.5, 0.5, 0.5);
+      await goTo(ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 3), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre), 15000, true);
+      if (bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 4.4) return { made: made(), stop: 'failed', detail: `could not get within reach of the lava at ${src}` };
+      await useBucketOn(bot, 'bucket', centre);
+      if (!count(bot, 'lava_bucket')) return { made: made(), stop: 'failed', detail: `used the bucket on the lava at ${src} but got no lava` };
+      evidence.push(`filled a bucket with lava at ${src}`);
+      // Step back from the lava before working.
+      const away = bot.entity.position.minus(src);
+      const n = Math.hypot(away.x, away.z) || 1;
+      await goTo(ctx, new goals.GoalNear(Math.floor(bot.entity.position.x + (away.x / n) * 5), Math.floor(bot.entity.position.y), Math.floor(bot.entity.position.z + (away.z / n) * 5), 2), () => 0, 8000, true);
+    }
+
+    // 2. A pit: dig a solid block beside the bot whose sides and floor hold.
+    const pit = findPitCell(bot);
+    if (!pit) return { made: made(), stop: 'no_pit', detail: 'no solid ground beside the bot to dig a pit in' };
+    const pitBlock = bot.blockAt(pit);
+    try {
+      await bot.dig(pitBlock, true);
+    } catch (err) {
+      return { made: made(), stop: 'failed', detail: `could not dig the pit at ${pit}: ${(err as Error).message}` };
+    }
+    await pickUpDrops(ctx, { radius: 3, around: pit.offset(0.5, 0.5, 0.5), windowMs: 1500 }).catch(() => undefined);
+
+    // 3. Lava into the pit: aim at the top of its floor.
+    await useBucketOn(bot, 'lava_bucket', pit.offset(0.5, 0.05, 0.5));
+    await sleep(300);
+    if (!bot.blockAt(pit)?.name?.includes('lava')) return { made: made(), stop: 'failed', detail: `the lava did not go into the pit at ${pit}` };
+
+    // 4. Water on the ground beside the pit (the side away from the bot): it runs into the pit and the lava hardens.
+    const me = bot.entity.position;
+    const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => pit.offset(dx, 0, dz)).sort((a, b) => b.distanceTo(me) - a.distanceTo(me));
+    const side = sides.find((c) => isSolid(bot.blockAt(c)) && bot.blockAt(c.offset(0, 1, 0))?.name === 'air') ?? sides[0];
+    await useBucketOn(bot, 'water_bucket', side.offset(0.5, 1.0, 0.5));
+    await sleep(1200);
+    const hardened = bot.blockAt(pit)?.name === 'obsidian';
+    // Take the water back (its source sits on top of that side block).
+    await useBucketOn(bot, 'bucket', side.offset(0.5, 1.2, 0.5));
+    if (!count(bot, 'water_bucket')) {
+      const w = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 4 }) as Vec3[])[0];
+      if (w) await useBucketOn(bot, 'bucket', w.offset(0.5, 0.5, 0.5));
+    }
+    if (!hardened) return { made: made(), stop: 'failed', detail: `the water did not turn the lava in the pit at ${pit} to obsidian` };
+    evidence.push(`cast obsidian at ${pit}`);
+
+    // 5. Mine it and pick it up.
+    const pick = bot.inventory.items().find((i: any) => /^(netherite|diamond)_pickaxe$/.test(i.name));
+    await bot.equip(pick, 'hand');
+    try {
+      await bot.dig(bot.blockAt(pit), true);
+    } catch (err) {
+      return { made: made(), stop: 'failed', detail: `could not mine the obsidian at ${pit}: ${(err as Error).message}` };
+    }
+    await pickUpDrops(ctx, { radius: 3, around: pit.offset(0.5, 0.5, 0.5), wanted: (n) => n === 'obsidian', windowMs: 3000 }).catch(() => undefined);
+  }
+  return { made: made(), stop: made() >= want ? 'done' : 'failed' };
+}

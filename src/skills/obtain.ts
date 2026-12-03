@@ -13,6 +13,7 @@ import { mobsDropping, huntSkill } from './hunt.js';
 import { Vec3 } from 'vec3';
 import { goTo, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
+import { castObsidian } from './obsidian.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -130,6 +131,23 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
           r = await step(job, `${need} ${item}`, chopTreeSkill, chopArgs);
         }
         if (r.status === 'failed') throw new ObtainStop(`Could not chop logs: ${r.message}`, r.cause ?? 'unknown', r.fix);
+        continue;
+      }
+
+      // Obsidian: cast from lava and water (natural obsidian lies by lava, which mine refuses, and no recipe makes it).
+      if (item === 'obsidian') {
+        if (!held(bot, ['diamond_pickaxe', 'netherite_pickaxe'])) await acquire(job, 'diamond_pickaxe', 1);
+        if (!held(bot, ['water_bucket'])) await acquire(job, 'water_bucket', 1);
+        if (!held(bot, ['bucket', 'lava_bucket'])) await acquire(job, 'bucket', 1);
+        const r = await castObsidian(job.ctx, need, job.evidence);
+        job.ctx.log(`[obtain] cast ${r.made} obsidian (${r.stop}${r.detail ? `: ${r.detail}` : ''})`);
+        if (r.stop === 'no_lava') {
+          // Lava is common deep down: go to the lava lakes' level and try again.
+          const down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54 });
+          if (down.status !== 'done') throw new ObtainStop(`No lava within reach to cast obsidian, and digging down failed: ${down.message}`, 'not_found_nearby');
+          continue;
+        }
+        if (r.made === 0 && r.stop !== 'done') throw new ObtainStop(`Could not cast obsidian: ${r.stop}${r.detail ? ` (${r.detail})` : ''}.`, r.stop === 'no_tools' ? 'missing_item' : 'no_progress');
         continue;
       }
 
@@ -302,7 +320,9 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     if (!near && found.status === 'failed') throw new ObtainStop(`No ${way.blocks[0]} within reach and the search failed: ${found.message}`, found.cause ?? 'not_found_nearby', found.fix);
   }
   near ??= way.blocks[0];
-  let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: need, maxDistance: 64 });
+  // A chance drop (flint from gravel, about one in ten): break several blocks for each one wanted.
+  const blocks = item === 'flint' ? need * 8 : need;
+  let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: blocks, maxDistance: 64 });
   // Deep down, ores out of reach or too slow to get to: branch-mine a fresh stretch and try once more.
   const deepest = deepTargetY(way.blocks[0]);
   if (r.status === 'failed' && (r.cause === 'no_progress' || r.cause === 'unreachable' || r.cause === 'not_found_nearby') && deepest !== null) {
