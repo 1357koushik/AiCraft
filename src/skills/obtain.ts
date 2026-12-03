@@ -331,7 +331,12 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   const stationNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === station, maxDistance: 32 }));
   if (!stationNear && held(bot, [station]) === 0) await acquire(job, station, 1);
   const input = held(bot, [way.input]) >= need ? way.input : inputs.find((i) => held(bot, [i]) > 0) ?? way.input;
-  const r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
+  let r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
+  // The station in sight is out of reach: make one to set down where the bot stands, and smelt there.
+  if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'no_progress') && /Could not reach/.test(r.message ?? '') && held(bot, [station]) === 0) {
+    await acquire(job, station, 1);
+    r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
+  }
   if (r.status === 'failed') throw new ObtainStop(`Smelting ${input} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
 }
 

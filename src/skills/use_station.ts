@@ -356,7 +356,17 @@ async function acquire(ctx: SkillContext, args: UseStationArgs, evidence: string
   if (bot.entity.position.distanceTo(block.position.offset(0.5, 0.5, 0.5)) > REACH) {
     const t = await travel(ctx, block.position.x, block.position.y, block.position.z, 3);
     evidence.push(`walked ${t.start} -> ${t.end}`);
-    if (!t.ok) return fail(t.cause === 'interrupted' ? 'interrupted' : (t.cause ?? 'unreachable'), `Could not reach the ${args.station}: ${t.message}`);
+    if (!t.ok) {
+      // Out of reach (seed 42's stage 1 could not walk back to its furnace 11 blocks off): set down one held here.
+      if (t.cause !== 'interrupted' && args.x === undefined && hasItem(bot, args.station)) {
+        const here = await placeStation(ctx, args.station, evidence);
+        if (here) {
+          evidence.push(`could not reach the ${args.station} at ${block.position} (${t.message}); used one placed here instead`);
+          return { block: here, placed: { x: here.position.x, y: here.position.y, z: here.position.z, block: args.station } };
+        }
+      }
+      return fail(t.cause === 'interrupted' ? 'interrupted' : (t.cause ?? 'unreachable'), `Could not reach the ${args.station}: ${t.message}`);
+    }
   }
   return { block, placed };
 }
