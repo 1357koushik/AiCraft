@@ -8,7 +8,7 @@ import { mineSkill } from './mine.js';
 import { chopTreeSkill } from './chop_tree.js';
 import { useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY } from './descend.js';
-import { exploreForSkill } from './explore_for.js';
+import { exploreForSkill, walkXZ } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
 import { Vec3 } from 'vec3';
 import { goTo, sleep } from './world.js';
@@ -233,6 +233,55 @@ export function foodFor(bot: any): string {
     if (!best || d < best.d) best = { item, d };
   }
   return best?.item ?? 'cooked_beef';
+}
+
+/** The raw meat each farm animal drops, and every cooked meat. */
+const RAW_FROM: Record<string, string> = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
+export const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken'];
+
+/** How many of each farm animal kind are within `radius` of the bot. */
+export function herdsNear(bot: any, radius: number): Record<string, number> {
+  const me = bot.entity?.position;
+  const out: Record<string, number> = {};
+  for (const e of Object.values(bot.entities ?? {}) as any[]) {
+    if (!e?.name || !RAW_FROM[e.name] || !e.position || !me || e.position.distanceTo(me) > radius) continue;
+    out[e.name] = (out[e.name] ?? 0) + 1;
+  }
+  return out;
+}
+
+/**
+ * `count` more cooked meat of any kind: hunt the biggest herd in sight (one of its kind left alive), cook what was
+ * caught, and walk out 64 blocks at a time when nothing can be spared. One kind with two spared fell short on every seed
+ * (3 sheep, 4 sheep, no pigs).
+ */
+async function acquireFood(job: Job, count: number): Promise<void> {
+  const bot = job.ctx.bot;
+  const target = held(bot, COOKED_MEATS) + count;
+  let walks = 0;
+  for (let round = 0; round < 12 && held(bot, COOKED_MEATS) < target; round++) {
+    if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
+    // Cook any raw meat already held first.
+    for (const [kind, rawName] of Object.entries(RAW_FROM)) {
+      const rawHeld = held(bot, [rawName]);
+      if (rawHeld > 0) await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, COOKED_MEATS)));
+    }
+    const left = target - held(bot, COOKED_MEATS);
+    if (left <= 0) break;
+    const best = Object.entries(herdsNear(bot, 64)).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1])[0];
+    if (!best) {
+      if (walks >= 6) break;
+      const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96]][walks++];
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(herdsNear(bot, 48)).some((n) => n > 1));
+      job.evidence.push(`no farm animals to spare in sight; walked out ${dx} ${dz}: ${w}`);
+      continue;
+    }
+    const [kind, n] = best;
+    const take = Math.min(left, n - 1);
+    const r = await step(job, `${take} ${RAW_FROM[kind]}`, huntSkill, { animal: kind, item: RAW_FROM[kind], count: take, spare: 1 });
+    if (r.status === 'failed' && held(bot, [RAW_FROM[kind]]) === 0) job.evidence.push(`hunting ${kind} failed: ${r.message}`);
+  }
+  if (held(bot, COOKED_MEATS) < target) throw new ObtainStop(`Could only make ${count - (target - held(bot, COOKED_MEATS))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
 }
 
 /** Buckets filled at a source block, by the fluid they take. */
@@ -485,9 +534,19 @@ export const obtainSkill: SkillDefinition<ObtainArgs> = {
   },
   async run(ctx, args): Promise<SkillOutcome> {
     const job: Job = { ctx, steps: 0, evidence: [], stack: [] };
-    // "food": the cooked meat of the nearest farm animal, so a plan works whatever animals a seed has about.
-    const a = args.item === 'food' ? { ...args, item: foodFor(ctx.bot) } : args;
-    if (args.item === 'food') job.evidence.push(`food: ${a.item} (from the nearest farm animal)`);
+    // "food": cooked meat of any kind, from whatever farm animals the seed has about.
+    if (args.item === 'food') {
+      const before = held(ctx.bot, COOKED_MEATS);
+      try {
+        await acquireFood(job, args.count);
+      } catch (err) {
+        const got = held(ctx.bot, COOKED_MEATS) - before;
+        if (err instanceof ObtainStop) return { status: got > 0 ? 'partial' : err.cause === 'interrupted' ? 'interrupted' : 'failed', cause: err.cause, message: `${err.message} (got ${got} of ${args.count} cooked meat)`, fix: err.fix, evidence: job.evidence };
+        throw err;
+      }
+      return { status: 'done', message: `Obtained ${held(ctx.bot, COOKED_MEATS) - before} cooked meat in ${job.steps} steps.`, evidence: job.evidence };
+    }
+    const a = args;
     const before = held(ctx.bot, [a.item]);
     try {
       await acquire(job, a.item, a.count);
