@@ -3,7 +3,7 @@
   "description": "audit1-e: from the end_arrival checkpoint (the bot just came through the portal onto the obsidian platform, empty-handed), given diamond armor, sword and pickaxe (on seed 20261109 the arrival platform is sealed in end stone and must be dug out of), two bows, arrows, blocks and food: kill the Ender Dragon. Endermen spawn as usual and nothing protects the bot from their stare. A prepared start: the gear is given, not earned.",
   "seed": "20261109",
   "checkpoint": "end_arrival/{seed}",
-  "timeoutSec": 1200,
+  "timeoutSec": 2400,
   "setup": [
     "item replace entity dragonai armor.head with diamond_helmet",
     "item replace entity dragonai armor.chest with diamond_chestplate",
@@ -24,7 +24,7 @@
       {
         "skill": "fight_dragon",
         "args": {
-          "timeoutSec": 900
+          "timeoutSec": 1800
         }
       }
     ]

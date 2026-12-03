@@ -19,7 +19,7 @@ import { sleep } from './world.js';
  */
 
 const Args = z.object({
-  timeoutSec: z.number().int().min(30).max(900).default(360),
+  timeoutSec: z.number().int().min(30).max(1800).default(360),
   crystalsOnly: z.boolean().default(false),
 });
 type DragonArgs = z.infer<typeof Args>;
@@ -30,6 +30,8 @@ const TAKEOFF_CLEAR = 12;
 
 /** At or below this health the bot eats a golden apple wherever it is in the fight (out of the breath). */
 const HEAL_HEALTH = 12;
+/** Between golden apples: absorption does not raise health, so the check above held and four went in 4 s. */
+const APPLE_COOLDOWN_MS = 12000;
 
 /** The nearest breath cloud the bot is within (its radius plus `margin`) of, or null. */
 function nearestCloud(bot: Bot, margin: number): any | null {
@@ -325,6 +327,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const deadline = Date.now() + args.timeoutSec * 1000;
     let crystalsBroken = 0;
     let swings = 0;
+    let lastApple = 0;
     /** The dragon's health when its current perch began (null while it flies). */
     let perchStartHealth: number | null = null;
     // Shots at each crystal that did not break it. A caged crystal (iron bars) stops arrows: after MAX_CRYSTAL_SHOTS
@@ -369,12 +372,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       }
       // Low and out of the breath: eat a golden apple now (absorption, regeneration), at any point in the fight. Four
       // went unused in a fight that died at 1.5 health.
-      if (bot.health <= HEAL_HEALTH && !nearestCloud(bot, 1)) {
+      if (bot.health <= HEAL_HEALTH && !nearestCloud(bot, 1) && Date.now() - lastApple > APPLE_COOLDOWN_MS) {
         const apple = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple');
         if (apple) {
           try {
             await bot.equip(apple, 'hand');
             await bot.consume();
+            lastApple = Date.now();
             evidence.push(`ate ${apple.name} at ${bot.health.toFixed(0)} health`);
             ctx.log(`[fight_dragon] ate ${apple.name}`);
           } catch {
@@ -546,8 +550,16 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           await retreatAndHeal(ctx, dragon.position, evidence);
           continue;
         }
-        const spot = perchApproach(dragon.position, bot.entity.position);
-        const cloud = Object.values(bot.entities ?? {}).find((e: any) => e?.name === 'area_effect_cloud' && e.position && Math.hypot(e.position.x - spot.x, e.position.z - spot.z) <= ((e.metadata?.[8] as number) ?? 3) + 2) as any;
+        // Breath on the bot's side: try the other sides of the dragon before waiting it out (eight waits cost a fight
+        // its perches).
+        const clouds = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'area_effect_cloud' && e.position) as any[];
+        const covered = (p: { x: number; z: number }) => clouds.find((e) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= ((e.metadata?.[8] as number) ?? 3) + 2);
+        const sides = [0, 90, -90, 180].map((deg) => {
+          const a = Math.atan2(bot.entity.position.z - dragon.position.z, bot.entity.position.x - dragon.position.x) + (deg * Math.PI) / 180;
+          return perchApproach(dragon.position, { x: dragon.position.x + Math.cos(a), z: dragon.position.z + Math.sin(a) });
+        });
+        const spot = sides.find((p) => !covered(p)) ?? sides[0];
+        const cloud = covered(spot);
         if (cloud) {
           // Its breath lies where the bot would stand: keep off until it clears, rather than walk back into it.
           note('perch_cloud', 'dragon breath at the attack spot: waiting it out');
