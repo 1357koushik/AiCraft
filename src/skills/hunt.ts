@@ -140,7 +140,9 @@ export function pickTargets(entities: Iterable<any>, species: readonly string[],
     if (e.position.distanceTo(spot) <= SPARE_RADIUS) alive[e.name] = (alive[e.name] ?? 0) + 1;
     if (e.position.distanceTo(me) <= SEARCH_RADIUS && (ignored.get(e.id) ?? 0) <= now) all.push(e);
   }
-  const targets = all.filter((e) => isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+  // With nothing to spare every one in range is a target: the spared ones are counted within SPARE_RADIUS only, so an
+  // animal 32 to 48 blocks off counted none alive and was never taken, even at spare 0 ("only 3 sheep ... 0 spared").
+  const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
   return { targets, alive, spared: all.length - targets.length };
 }
 

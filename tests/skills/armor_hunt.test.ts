@@ -279,3 +279,14 @@ describe('equipment expectation', () => {
     expect(() => validateExpectations({ equipment: { hat: 'iron_helmet' } as any })).toThrow(/slot/);
   });
 });
+
+describe('hunt with nothing spared', () => {
+  it('takes an animal 32 to 48 blocks off when spare is 0', async () => {
+    const { pickTargets } = await import('../../src/skills/hunt.js');
+    const { Vec3 } = await import('vec3');
+    const me = new Vec3(0, 64, 0);
+    const sheep = [{ id: 1, name: 'sheep', type: 'animal', position: new Vec3(40, 64, 0), isValid: true }];
+    expect(pickTargets(sheep, ['sheep'], me, me, 0, new Map(), 0, new Set()).targets.length).toBe(1);
+    expect(pickTargets(sheep, ['sheep'], me, me, 1, new Map(), 0, new Set()).targets.length).toBe(0);
+  });
+});
