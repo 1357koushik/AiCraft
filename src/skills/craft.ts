@@ -5,7 +5,7 @@ import { getAllRecipesForItem } from '../actions/crafting.js';
 import { craftReliably, CraftError } from '../actions/reliable_craft.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { resolveTag } from '../knowledge/vanilla.js';
-import { goTo, GoalReachBlock, eyeDistance } from './world.js';
+import { goTo, GoalReachBlock, eyeDistance, sleep } from './world.js';
 
 /**
  * craft: make `count` more of one item from ingredients the bot already holds.
@@ -206,7 +206,16 @@ export const craftSkill: SkillDefinition<CraftArgs> = {
     }
 
     try {
-      await craftReliably(bot, choice.recipe, choice.executions, table, ctx.signal);
+      try {
+        await craftReliably(bot, choice.recipe, choice.executions, table, ctx.signal);
+      } catch (first) {
+        // The window can lag the inventory: items picked up just before opening it are held but not yet in its slots
+        // (stage 1 on seed 42 mined its cobblestone and then "missed" it). When the inventory has them, try once more.
+        if (!(first instanceof CraftError) || first.cause !== 'missing_item' || !evaluate(bot, args).ok) throw first;
+        evidence.push(`the window missed an ingredient the inventory holds; trying again`);
+        await sleep(600);
+        await craftReliably(bot, choice.recipe, choice.executions, table, ctx.signal);
+      }
     } catch (err) {
       const cause = err instanceof CraftError ? err.cause : 'unknown';
       if (err instanceof CraftError) evidence.push(...err.evidence);
