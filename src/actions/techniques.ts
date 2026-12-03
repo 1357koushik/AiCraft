@@ -1494,6 +1494,12 @@ export async function techniqueBuildShelter(
  * Scans horizontal and vertical offsets around bot feet; verifies target space is air/passable
  * and block below is solid non-hazard, sorting by proximity.
  */
+/** True when the 0.6 x 1.8 player box at `pos` overlaps the block cell at `cell`. */
+export function cellTouchesBody(pos: { x: number; y: number; z: number }, cell: { x: number; y: number; z: number }): boolean {
+  const eps = 1e-6;
+  return pos.x + 0.3 > cell.x + eps && pos.x - 0.3 < cell.x + 1 - eps && pos.z + 0.3 > cell.z + eps && pos.z - 0.3 < cell.z + 1 - eps && pos.y + 1.8 > cell.y + eps && pos.y < cell.y + 1 - eps;
+}
+
 export function findSafePlacementSpot(bot: Bot): { placePos: Vec3; refBlock: any; placeVector: Vec3 } | null {
   if (!bot.entity || !bot.blockAt) return null;
   const feetPos = bot.entity.position.floored();
@@ -1557,6 +1563,11 @@ export function findSafePlacementSpot(bot: Bot): { placePos: Vec3; refBlock: any
     const centerTarget = targetPos.offset(0.5, 0.5, 0.5);
     const reachDist = bot.entity.position.distanceTo(centerTarget);
     if (reachDist > 4.2 || reachDist < 0.8) {
+      continue;
+    }
+    // The bot's own box (0.6 wide, 1.8 tall) must not reach into the cell: standing on a cell edge, the server refuses
+    // the placement, and stage 1 on seed 42 failed twice to place its furnace in a shaft so.
+    if (cellTouchesBody(bot.entity.position, targetPos)) {
       continue;
     }
 

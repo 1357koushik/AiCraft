@@ -63,6 +63,8 @@ async function step(job: Job, label: string, def: SkillDefinition, args: Record<
   job.ctx.log(`[obtain] ${'  '.repeat(job.stack.length)}${label}: ${def.name} ${JSON.stringify(args)}`);
   const r = await runSkill(def, job.ctx, args);
   job.evidence.push(`${def.name} ${JSON.stringify(args)} -> ${r.status}${r.cause ? ` (${r.cause})` : ''}`);
+  // A failed step's own last few evidence lines, so a failure deep in a chain can be read from the plan's report.
+  if (r.status === 'failed' || r.status === 'partial') for (const e of (r.evidence ?? []).slice(-4)) job.evidence.push(`  ${def.name}: ${e}`);
   if (r.status === 'interrupted') throw new ObtainStop('Cancelled.', 'interrupted');
   return r;
 }
