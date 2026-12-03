@@ -44,7 +44,7 @@ The project is in Phase 9 (Hardening). Checks below run on fixed world seeds (20
 | 5 | Staying alive: nights, food, armor, death recovery, branch mining, combat LOS | done (`guard_night` 2/3, diamond armor 1/1 live seed) |
 | 6 | Building, parametric designs, library smelters, farms, golems, storage sorting | implemented; core and smelter hut plans 3/3 live (`>2,000`-block resume unit-tested) |
 | 7 | Trading, enchanting, anvil, loom, brewing, taming, milking, shearing, fishing | implemented; core station, anvil/loom/brewing and animal plans 3/3 live |
-| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | portals, bartering and crystal arena 3/3 live in prepared arenas; stronghold triangulation unit-tested only; the dragon kill has not been run live |
+| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | **the Ender Dragon killed on all three seeds** (`beat_game_from_end`, server-judged, 0 deaths) from the End arrival with a given enchanted kit; the stronghold found live from the world spawn on two of three seeds; portals and bartering in prepared arenas. Not yet from a fresh spawn |
 | 9 | Hardening: regression matrix with failure labels, script typecheck, live bugfixes | active (`quick` matrix 14/14 on seed 20261109; 67 test files / 802 tests green) |
 
 ### Results checked by the server
