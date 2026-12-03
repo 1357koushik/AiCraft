@@ -3,6 +3,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { equipItem } from './equip.js';
+import { BlockAtFn, equipFastest } from './dig_stairs.js';
 import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
@@ -70,6 +71,64 @@ function portalPlanWithSupports(base: { x: number; y: number; z: number }, obsid
   ];
 }
 
+const AIRISH = /^(air|cave_air|void_air)$/;
+const LIQUID = /^(water|lava|flowing_water|flowing_lava|bubble_column)$/;
+const FALLING_BLOCK = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel)$|concrete_powder$/;
+const UNBREAKABLE = /^(bedrock|barrier|end_portal_frame|reinforced_deepslate|nether_portal|end_portal)$/;
+/** The most blocks a portal site may need dug out. */
+const MAX_SITE_DIG = 12;
+
+/**
+ * How many blocks must be dug for a portal (4 wide along X, 5 tall) at `base`, or null when the spot will not do:
+ * no solid ground under its bottom row, a liquid in or beside it, sand or gravel that would fall into it, an
+ * unbreakable block, or the bot standing inside it. Blocks already obsidian where the frame needs it are not counted.
+ */
+export function portalSiteDig(blockAt: BlockAtFn, base: { x: number; y: number; z: number }, feet: { x: number; y: number; z: number }): number | null {
+  const frame = new Set(netherPortalFrame(base).map((c) => `${c.x},${c.y},${c.z}`));
+  let dig = 0;
+  for (let i = 0; i < 4; i++) {
+    const below = blockAt(base.x + i, base.y - 1, base.z);
+    if (!below || below.boundingBox !== 'block' || LIQUID.test(below.name)) return null;
+    const over = blockAt(base.x + i, base.y + 5, base.z);
+    if (over && FALLING_BLOCK.test(over.name)) return null;
+    for (let j = 0; j < 5; j++) {
+      const x = base.x + i;
+      const y = base.y + j;
+      if (x === feet.x && base.z === feet.z && (y === feet.y || y === feet.y + 1)) return null;
+      const c = blockAt(x, y, base.z);
+      if (!c) return null;
+      if (LIQUID.test(c.name) || UNBREAKABLE.test(c.name) || FALLING_BLOCK.test(c.name)) return null;
+      for (const dz of [-1, 1]) {
+        const side = blockAt(x, y, base.z + dz);
+        if (side && LIQUID.test(side.name)) return null;
+      }
+      if (AIRISH.test(c.name)) continue;
+      if (c.name === 'obsidian' && frame.has(`${x},${y},${base.z}`)) continue;
+      dig++;
+    }
+  }
+  return dig;
+}
+
+/**
+ * A portal base within `radius` blocks of the bot's feet (and up to two blocks up or down) needing the least digging,
+ * nearer spots breaking ties; null when none needs at most MAX_SITE_DIG. Built blindly two blocks east of the bot, a
+ * frame on a hillside or underground hit the terrain on its first block.
+ */
+export function findPortalSite(blockAt: BlockAtFn, feet: { x: number; y: number; z: number }, radius = 6): { base: { x: number; y: number; z: number }; dig: number } | null {
+  let best: { base: { x: number; y: number; z: number }; dig: number; cost: number } | null = null;
+  for (let dx = -radius - 3; dx <= radius; dx++)
+    for (let dz = -radius; dz <= radius; dz++)
+      for (const dy of [0, -1, 1, -2, 2]) {
+        const base = { x: feet.x + dx, y: feet.y + dy, z: feet.z + dz };
+        const dig = portalSiteDig(blockAt, base, feet);
+        if (dig === null || dig > MAX_SITE_DIG) continue;
+        const cost = dig * 3 + Math.hypot(dx + 1.5, dz) + Math.abs(dy);
+        if (!best || cost < best.cost) best = { base, dig, cost };
+      }
+  return best ? { base: best.base, dig: best.dig } : null;
+}
+
 function findBlockNamed(bot: Bot, name: string, maxDistance = 32): any | null {
   const id = (bot.registry as any).blocksByName?.[name]?.id;
   if (id === undefined) return null;
@@ -122,7 +181,30 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
 
     if (args.action === 'build_nether') {
       const me = bot.entity.position.floored();
-      const base = { x: args.x ?? me.x + 2, y: args.y ?? me.y, z: args.z ?? me.z };
+      const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+      let base = { x: args.x ?? me.x + 2, y: args.y ?? me.y, z: args.z ?? me.z };
+      if (args.x === undefined || args.y === undefined || args.z === undefined) {
+        const site = findPortalSite(blockAt, me);
+        if (!site) return { status: 'failed', cause: 'blocked', message: 'No spot within 6 blocks for a portal: no solid floor, or liquid or falling blocks in the way.', fix: 'move to flatter, drier ground and try again', evidence };
+        base = site.base;
+        evidence.push(`portal site at ${base.x} ${base.y} ${base.z} (${site.dig} block(s) to dig)`);
+      }
+      // Clear the frame's 4x5 area, top down, keeping obsidian already where the frame needs it.
+      const frameCells = new Set(netherPortalFrame(base).map((c) => `${c.x},${c.y},${c.z}`));
+      for (let j = 4; j >= 0; j--)
+        for (let i = 0; i < 4; i++) {
+          if (ctx.signal.aborted) return { status: 'interrupted', cause: 'interrupted', message: 'Portal build cancelled.', evidence };
+          const cell = new Vec3(base.x + i, base.y + j, base.z);
+          const b = bot.blockAt(cell);
+          if (!b || AIRISH.test(b.name) || (b.name === 'obsidian' && frameCells.has(`${cell.x},${cell.y},${cell.z}`))) continue;
+          if (bot.entity.position.offset(0, 1.62, 0).distanceTo(cell.offset(0.5, 0.5, 0.5)) > 4.3) await travel(ctx, cell.x, base.y, cell.z - 1, 3);
+          try {
+            await equipFastest(bot, b);
+            await bot.dig(b, true);
+          } catch (err) {
+            return { status: 'failed', cause: 'blocked', message: `Could not clear ${b.name} at ${cell.x} ${cell.y} ${cell.z} for the portal: ${(err as Error).message}`, evidence };
+          }
+        }
       const frame = portalPlanWithSupports(base, bagCounts(bot).obsidian ?? 0, findScaffold(bot));
       for (const b of frame) {
         if (bot.blockAt(new Vec3(b.x, b.y, b.z))?.name === b.block) continue;

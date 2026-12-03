@@ -1,0 +1,22 @@
+{
+  "id": "stage3_nether",
+  "description": "audit2-e stage 3, from the stage_diamond checkpoint (what stages 1 and 2 earned from a fresh spawn, nothing given): ten obsidian cast from lava with the water bucket, flint and steel, a Nether portal built and lit, and the bot through it into the Nether. Saved as the stage_nether checkpoint for stage 4.",
+  "seed": "20261109",
+  "checkpoint": "stage_diamond/{seed}",
+  "timeoutSec": 3600,
+  "setup": [],
+  "plan": {
+    "notes": "Obsidian by casting (lava in a pit, water beside it), flint from gravel, iron from the stage before or mined, then the portal.",
+    "steps": [
+      { "skill": "obtain", "args": { "item": "obsidian", "count": 10 } },
+      { "skill": "obtain", "args": { "item": "flint_and_steel", "count": 1 } },
+      { "skill": "portal", "args": { "action": "build_nether" } },
+      { "skill": "portal", "args": { "action": "enter_nether" } }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_nether",
+    "advancements": ["story/enter_the_nether"],
+    "maxDeaths": 0
+  }
+}

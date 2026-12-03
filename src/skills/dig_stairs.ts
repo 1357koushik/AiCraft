@@ -14,7 +14,7 @@ import { pickBridgeBlock } from './void_bridge.js';
 
 export type Cell = { x: number; y: number; z: number };
 export type BlockInfo = { name: string; boundingBox?: string } | null;
-type BlockAtFn = (x: number, y: number, z: number) => BlockInfo;
+export type BlockAtFn = (x: number, y: number, z: number) => BlockInfo;
 
 const LIQUID = /^(water|lava|flowing_water|flowing_lava|bubble_column)$/;
 const FALLING = /^(sand|red_sand|gravel|suspicious_sand|suspicious_gravel)$|concrete_powder$/;
@@ -65,7 +65,7 @@ export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: num
 }
 
 /** Holds whatever digs `block` fastest (a pickaxe for end stone), or keeps the hand. */
-async function equipFastest(bot: any, block: any): Promise<void> {
+export async function equipFastest(bot: any, block: any): Promise<void> {
   let best: any = null;
   let bestTime = typeof block.digTime === 'function' ? block.digTime(null, false, false, false, [], {}) : Infinity;
   for (const item of bot.inventory.items()) {
