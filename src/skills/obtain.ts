@@ -259,6 +259,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const bot = job.ctx.bot;
   const target = held(bot, COOKED_MEATS) + count;
   let walks = 0;
+  const exhausted = new Set<string>();
   for (let round = 0; round < 12 && held(bot, COOKED_MEATS) < target; round++) {
     if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
     // Cook any raw meat already held first.
@@ -268,18 +269,24 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     }
     const left = target - held(bot, COOKED_MEATS);
     if (left <= 0) break;
-    const best = Object.entries(herdsNear(bot, 64)).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1])[0];
+    const best = Object.entries(herdsNear(bot, 64)).filter(([k, n]) => n > 1 && !exhausted.has(k)).sort((a, b) => b[1] - a[1])[0];
     if (!best) {
       if (walks >= 6) break;
       const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96]][walks++];
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(herdsNear(bot, 48)).some((n) => n > 1));
       job.evidence.push(`no farm animals to spare in sight; walked out ${dx} ${dz}: ${w}`);
+      exhausted.clear();
       continue;
     }
     const [kind, n] = best;
-    const take = Math.min(left, n - 1);
-    const r = await step(job, `${take} ${RAW_FROM[kind]}`, huntSkill, { animal: kind, item: RAW_FROM[kind], count: take, spare: 1 });
-    if (r.status === 'failed' && held(bot, [RAW_FROM[kind]]) === 0) job.evidence.push(`hunting ${kind} failed: ${r.message}`);
+    // Kills, not items: asked for 7 mutton from 4 sheep with one spared, hunt refused before starting, every round.
+    const kills = Math.min(left, n - 1);
+    const rawBefore = held(bot, [RAW_FROM[kind]]);
+    const r = await step(job, `${kills} ${kind}`, huntSkill, { animal: kind, count: kills, spare: 1 });
+    if (held(bot, [RAW_FROM[kind]]) <= rawBefore) {
+      exhausted.add(kind);
+      job.evidence.push(`hunting ${kind} gave no ${RAW_FROM[kind]}: ${r.message}`);
+    }
   }
   if (held(bot, COOKED_MEATS) < target) throw new ObtainStop(`Could only make ${count - (target - held(bot, COOKED_MEATS))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
 }
