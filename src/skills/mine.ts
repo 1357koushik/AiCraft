@@ -235,6 +235,10 @@ export const mineSkill: SkillDefinition<MineArgs> = {
           }
         }
 
+        // Getting within reach is progress too: a far ore deep underground can take more than the watchdog's minute
+        // to reach, and the seed 42 diamond run stopped at 4 of 24 on that.
+        watchdog.touch();
+
         // Re-read the block right before acting: it may have changed while we walked.
         const live = bot.blockAt(target);
         if (!live || !kindNames.has(live.name)) {

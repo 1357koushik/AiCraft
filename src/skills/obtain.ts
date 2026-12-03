@@ -243,7 +243,14 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     if (!near && found.status === 'failed') throw new ObtainStop(`No ${way.blocks[0]} within reach and the search failed: ${found.message}`, found.cause ?? 'not_found_nearby', found.fix);
   }
   near ??= way.blocks[0];
-  const r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: need, maxDistance: 64 });
+  let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: need, maxDistance: 64 });
+  // Deep down, ores out of reach or too slow to get to: branch-mine a fresh stretch and try once more.
+  if (r.status === 'failed' && (r.cause === 'no_progress' || r.cause === 'unreachable' || r.cause === 'not_found_nearby') && deepTargetY(way.blocks[0]) !== null && Math.floor(bot.entity.position.y) <= 0) {
+    job.ctx.log(`[obtain] ${near}: ${r.cause}; branch-mining a fresh stretch and trying again`);
+    await branchMineForOre(job.ctx, way.blocks, 48);
+    const again = nearBlock();
+    if (again) r = await step(job, `${need} ${item}`, mineSkill, { block: again, count: need, maxDistance: 64 });
+  }
   if (r.status === 'failed') throw new ObtainStop(`Mining ${near} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
 }
 
