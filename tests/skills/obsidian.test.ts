@@ -10,11 +10,11 @@ function botIn(world: (p: Vec3) => any, feet = new Vec3(0, 64, 0)) {
 }
 
 describe('casting obsidian', () => {
-  it('picks a pit two blocks out in solid, non-flammable ground with air above', () => {
+  it('picks a pit right beside the feet in solid, non-flammable ground with air above', () => {
     const ground = (p: Vec3) => (p.y <= 63 ? solid() : air);
     const pit = findPitCell(botIn(ground))!;
     expect(pit.y).toBe(63);
-    expect(Math.abs(pit.x) + Math.abs(pit.z)).toBeGreaterThanOrEqual(2);
+    expect(Math.abs(pit.x) + Math.abs(pit.z)).toBe(1);
   });
 
   it('refuses ground that would let the lava run or burn', () => {

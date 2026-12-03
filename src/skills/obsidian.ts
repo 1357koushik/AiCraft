@@ -32,7 +32,8 @@ export function findLavaSource(bot: any, radius: number): Vec3 | null {
  */
 export function findPitCell(bot: any): Vec3 | null {
   const feet = bot.entity.position.floored();
-  for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 1], [-2, 1], [1, 2], [1, -2]]) {
+  // Right beside the feet first: from there the aim into the pit is steep; from two blocks out it clipped the near rim.
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
     const pit = feet.offset(dx, -1, dz);
     const b = bot.blockAt(pit);
     if (!isSolid(b) || FLAMMABLE.test(b.name) || /obsidian|bedrock|chest|furnace/.test(b.name)) continue;
@@ -77,8 +78,9 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     if (!count(bot, 'lava_bucket')) {
       const src = findLavaSource(bot, 64);
       if (!src) return { made: made(), stop: 'no_lava' };
-      const centre = src.offset(0.5, 0.5, 0.5);
-      await goTo(ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 3), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre), 15000, true);
+      // Aim at its surface: aimed at its middle, the line clipped the pool's edge block and the bucket stayed empty.
+      const centre = src.offset(0.5, 0.9, 0.5);
+      await goTo(ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 2), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre), 15000, true);
       if (bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 4.4) return { made: made(), stop: 'failed', detail: `could not get within reach of the lava at ${src}` };
       await useBucketOn(bot, 'bucket', centre);
       if (!count(bot, 'lava_bucket')) return { made: made(), stop: 'failed', detail: `used the bucket on the lava at ${src} but got no lava` };
@@ -113,10 +115,10 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     await sleep(1200);
     const hardened = bot.blockAt(pit)?.name === 'obsidian';
     // Take the water back (its source sits on top of that side block).
-    await useBucketOn(bot, 'bucket', side.offset(0.5, 1.2, 0.5));
+    await useBucketOn(bot, 'bucket', side.offset(0.5, 1.85, 0.5));
     if (!count(bot, 'water_bucket')) {
       const w = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 4 }) as Vec3[])[0];
-      if (w) await useBucketOn(bot, 'bucket', w.offset(0.5, 0.5, 0.5));
+      if (w) await useBucketOn(bot, 'bucket', w.offset(0.5, 0.85, 0.5));
     }
     if (!hardened) return { made: made(), stop: 'failed', detail: `the water did not turn the lava in the pit at ${pit} to obsidian` };
     evidence.push(`cast obsidian at ${pit}`);
