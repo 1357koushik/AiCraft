@@ -13,6 +13,8 @@ import { pickUpDrops } from './collect_drops.js';
 
 const count = (bot: any, name: string) => bot.inventory.items().filter((i: any) => i.name === name).reduce((a: number, i: any) => a + i.count, 0);
 const isSolid = (b: any) => Boolean(b && b.boundingBox === 'block');
+/** How far from the lava pool the casting is done. */
+const WORK_FROM_LAVA = 10;
 const FLAMMABLE = /(_log|_planks|_leaves|_wool|grass|hay|bookshelf|tnt|vine|_carpet)$/;
 
 /** The nearest still lava block within `radius` that the bot can stand next to on solid ground, or null. */
@@ -85,10 +87,11 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
       await useBucketOn(bot, 'bucket', centre);
       if (!count(bot, 'lava_bucket')) return { made: made(), stop: 'failed', detail: `used the bucket on the lava at ${src} but got no lava` };
       evidence.push(`filled a bucket with lava at ${src}`);
-      // Step back from the lava before working.
+      // Well away from the lava before working: the poured water spreads several blocks before it is taken back, and
+      // 5 blocks off it ran into the pool and hardened it.
       const away = bot.entity.position.minus(src);
       const n = Math.hypot(away.x, away.z) || 1;
-      await goTo(ctx, new goals.GoalNear(Math.floor(bot.entity.position.x + (away.x / n) * 5), Math.floor(bot.entity.position.y), Math.floor(bot.entity.position.z + (away.z / n) * 5), 2), () => 0, 8000, true);
+      await goTo(ctx, new goals.GoalNear(Math.floor(src.x + (away.x / n) * WORK_FROM_LAVA), Math.floor(bot.entity.position.y), Math.floor(src.z + (away.z / n) * WORK_FROM_LAVA), 2), () => 0, 10000, true);
     }
 
     // 2. A pit: dig a solid block beside the bot whose sides and floor hold.
@@ -112,7 +115,8 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => pit.offset(dx, 0, dz)).sort((a, b) => b.distanceTo(me) - a.distanceTo(me));
     const side = sides.find((c) => isSolid(bot.blockAt(c)) && bot.blockAt(c.offset(0, 1, 0))?.name === 'air') ?? sides[0];
     await useBucketOn(bot, 'water_bucket', side.offset(0.5, 1.0, 0.5));
-    await sleep(1200);
+    // Water runs a block every quarter second: the lava beside it hardens quickly; take the water back before it spreads.
+    for (let i = 0; i < 8 && bot.blockAt(pit)?.name !== 'obsidian'; i++) await sleep(150);
     const hardened = bot.blockAt(pit)?.name === 'obsidian';
     // Take the water back (its source sits on top of that side block).
     await useBucketOn(bot, 'bucket', side.offset(0.5, 1.85, 0.5));
@@ -124,6 +128,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     evidence.push(`cast obsidian at ${pit}`);
 
     // 5. Mine it and pick it up.
+    const beforeMine = count(bot, 'obsidian');
     const pick = bot.inventory.items().find((i: any) => /^(netherite|diamond)_pickaxe$/.test(i.name));
     await bot.equip(pick, 'hand');
     try {
@@ -131,7 +136,12 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     } catch (err) {
       return { made: made(), stop: 'failed', detail: `could not mine the obsidian at ${pit}: ${(err as Error).message}` };
     }
-    await pickUpDrops(ctx, { radius: 3, around: pit.offset(0.5, 0.5, 0.5), wanted: (n) => n === 'obsidian', windowMs: 3000 }).catch(() => undefined);
+    // It drops onto the pit floor, a block below the feet and out of pickup reach from the rim: walk into the pit for it.
+    await pickUpDrops(ctx, { radius: 4, around: pit.offset(0.5, 0.5, 0.5), wanted: (n) => n === 'obsidian', windowMs: 8000 }).catch(() => undefined);
+    if (count(bot, 'obsidian') <= beforeMine) {
+      await goTo(ctx, new goals.GoalBlock(pit.x, pit.y, pit.z), () => bot.entity.position.distanceTo(pit.offset(0.5, 0, 0.5)), 5000, false);
+      await sleep(400);
+    }
   }
   return { made: made(), stop: made() >= want ? 'done' : 'failed' };
 }
