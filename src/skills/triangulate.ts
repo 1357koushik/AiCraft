@@ -9,6 +9,7 @@ import { goTo, sleep } from './world.js';
 import { pickUpDrops } from './collect_drops.js';
 import { digForStronghold, walkXZ, Walk } from './explore_for.js';
 import { descendSkill } from './descend.js';
+import { tunnelToward } from './dig_stairs.js';
 import { runSkill } from './contract.js';
 
 type ColumnBlockAt = (x: number, y: number, z: number) => { name: string; boundingBox?: string } | null;
@@ -42,6 +43,8 @@ export function nearestLand(blockAt: ColumnBlockAt, x: number, z: number, maxDis
 
 /** How close to a seen stronghold block counts as reached (the judge looks for one within 4 blocks of the bot). */
 const REACHED = 3.5;
+/** The height to tunnel across at, toward a stronghold under the sea. */
+const TUNNEL_Y = 20;
 import { getPlaces } from '../memory/places.js';
 
 /**
@@ -367,23 +370,21 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
         if (land) {
           const ashore = await walkXZ(ctx, walk, land.x + 0.5, land.z + 0.5, 2, () => false);
           evidence.push(`went ashore at ${land.x} ${land.y} ${land.z} to dig down: ${ashore}`);
-          if (Math.floor(bot.entity.position.y) > sign.position.y + 1) {
-            const down = await runSkill(descendSkill, ctx, { y: sign.position.y });
-            evidence.push(`dug down to y ${sign.position.y}: ${down.status}${down.cause ? ` (${down.cause})` : ''}`);
+          // Down a staircase here to TUNNEL_Y (stone, under the sea floor and above the flooded caves round the
+          // stronghold), level across to within 24 blocks, then down to it.
+          const levelY = Math.max(sign.position.y, Math.min(TUNNEL_Y, Math.floor(bot.entity.position.y) - 1));
+          if (Math.floor(bot.entity.position.y) > levelY + 1) {
+            const down = await runSkill(descendSkill, ctx, { y: levelY });
+            evidence.push(`dug down to y ${levelY}: ${down.status}${down.cause ? ` (${down.cause})` : ''}`);
           }
-          // Tunnel across in legs (one long dig path takes the pathfinder too long to plan).
-          const legs = Math.min(60, Math.ceil(Math.hypot(sign.position.x - bot.entity.position.x, sign.position.z - bot.entity.position.z) / 16) + 6);
-          for (let leg = 0; leg < legs && toSign() > REACHED && !ctx.signal.aborted; leg++) {
-            const me = bot.entity.position;
-            const d = Math.hypot(sign.position.x - me.x, sign.position.z - me.z);
-            const step = Math.min(16, d);
-            const wx = d < 1 ? sign.position.x : me.x + ((sign.position.x - me.x) / d) * step;
-            const wz = d < 1 ? sign.position.z : me.z + ((sign.position.z - me.z) / d) * step;
-            const before = toSign();
-            const r = await goTo(ctx, new goals.GoalNear(Math.floor(wx), sign.position.y, Math.floor(wz), 2), () => Math.hypot(bot.entity.position.x - wx, bot.entity.position.z - wz), 15000, true);
-            if (!r.ok && toSign() > before - 1) {
-              evidence.push(`tunnel leg ${leg} stopped (${r.reason}) ${toSign().toFixed(1)} blocks from the ${sign.name}`);
-              break;
+          const across = await tunnelToward(ctx, { x: sign.position.x, y: Math.floor(bot.entity.position.y), z: sign.position.z }, 24, 1200);
+          evidence.push(`tunnelled ${across.steps} blocks across: ${across.stop}${across.detail ? ` (${across.detail})` : ''}, ${toSign().toFixed(1)} blocks from the ${sign.name}`);
+          if (across.stop === 'arrived' || toSign() < 40) {
+            const last = await tunnelToward(ctx, { x: sign.position.x, y: sign.position.y, z: sign.position.z }, 2, 120);
+            evidence.push(`tunnelled ${last.steps} blocks down to it: ${last.stop}${last.detail ? ` (${last.detail})` : ''}`);
+            if (toSign() > REACHED) {
+              const r = await goTo(ctx, new goals.GoalNear(sign.position.x, sign.position.y, sign.position.z, 2), toSign, 15000, true);
+              evidence.push(`last stretch: ${r.ok ? 'reached' : r.reason}`);
             }
           }
           evidence.push(`after tunnelling: ${toSign().toFixed(1)} blocks from the ${sign.name}`);

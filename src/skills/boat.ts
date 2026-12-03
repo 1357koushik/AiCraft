@@ -154,6 +154,65 @@ export async function leaveVehicle(bot: any, log: (l: string) => void = () => un
   return !bot.vehicle;
 }
 
+/** Blocks per tick a driven boat covers on open water (vanilla tops out near 0.4). */
+export const BOAT_STEP = 0.35;
+/** Half the width of a boat's hull. */
+const HULL = 0.7;
+
+/**
+ * Whether a boat floating at height `y` can sit with its centre at (x, z): every corner of the hull over water (or
+ * waterlogged/air above water), nothing solid at the hull's height.
+ */
+export function boatFits(blockAt: (x: number, y: number, z: number) => { name: string; boundingBox?: string } | null, x: number, y: number, z: number): boolean {
+  const by = Math.floor(y);
+  for (const [ox, oz] of [[-HULL, -HULL], [HULL, -HULL], [-HULL, HULL], [HULL, HULL], [0, 0]]) {
+    const cx = Math.floor(x + ox);
+    const cz = Math.floor(z + oz);
+    const at = blockAt(cx, by, cz);
+    if (!at || at.boundingBox === 'block') return false;
+    // Floats on water: the block at its height or the one under it is water.
+    if (!isWaterBlock(at) && !isWaterBlock(blockAt(cx, by - 1, cz))) return false;
+    const over = blockAt(cx, by + 1, cz);
+    if (over && over.boundingBox === 'block') return false;
+  }
+  return true;
+}
+
+/**
+ * Drives a boat the bot sits in: each step moves it BOAT_STEP along (dx, dz) where the hull fits and sends the server
+ * the new position, keeping in step when the server sends one back (a refused move).
+ */
+function boatDriver(bot: any, boat: any): { step: (dx: number, dz: number) => boolean; stop: () => void } {
+  let pos: Vec3 = boat.position.clone();
+  const onServer = (p: any) => {
+    pos = new Vec3(p.x, p.y, p.z);
+  };
+  bot._client?.on?.('vehicle_move', onServer);
+  const blockAt = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
+  return {
+    step(dx: number, dz: number): boolean {
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-6) return false;
+      const nx = pos.x + (dx / len) * BOAT_STEP;
+      const nz = pos.z + (dz / len) * BOAT_STEP;
+      if (!boatFits(blockAt, nx, pos.y, nz)) return false;
+      pos = new Vec3(nx, pos.y, nz);
+      const yawDeg = (Math.atan2(-dx, dz) * 180) / Math.PI;
+      try {
+        bot._client.write('vehicle_move', { x: pos.x, y: pos.y, z: pos.z, yaw: yawDeg, pitch: 0, onGround: false });
+      } catch {
+        return false;
+      }
+      boat.position = pos.clone();
+      bot.entity.position = pos.offset(0, 0.45, 0);
+      return true;
+    },
+    stop() {
+      bot._client?.removeListener?.('vehicle_move', onServer);
+    },
+  };
+}
+
 export async function crossWaterByBoat(
   ctx: SkillContext,
   targetX: number,
@@ -189,9 +248,15 @@ export async function crossWaterByBoat(
     boat = nearestBoatEntity(bot, spot.offset(0.5, 0.5, 0.5), 5);
     if (boat) break;
   }
-  if (!boat) return { used: false, stopped: false };
+  if (!boat) {
+    ctx.log(`[boat] could not set the boat down on the water at ${spot}`);
+    return { used: false, stopped: false };
+  }
 
   let stopped = false;
+  let driverStop: (() => void) | null = null;
+  let driverRef: { step: (dx: number, dz: number) => boolean } | null = null;
+  let shoreAim: { x: number; z: number } | null = null;
   try {
     await bot.mount(boat);
     ctx.log(`[boat] mounted ${boat.name} to cross water toward ${Math.floor(targetX)} ${Math.floor(targetZ)}`);
@@ -203,6 +268,9 @@ export async function crossWaterByBoat(
     let shoreUntil = 0;
     let detours = 0;
     let unwedged = false;
+    const driver = boatDriver(bot, boat);
+    driverStop = driver.stop;
+    driverRef = driver;
     while (Date.now() < until && !ctx.signal.aborted) {
       if (body.reflexActive) {
         await body.waitForRelease(ctx.signal);
@@ -232,17 +300,19 @@ export async function crossWaterByBoat(
         }
         ctx.log(`[boat] reached the waypoint in open water; rowing ${s.dist} blocks to land at ${Math.floor(s.x)} ${Math.floor(s.z)} before getting out`);
         shore = s;
+        shoreAim = s;
         shoreUntil = Date.now() + 30000;
         continue;
       }
 
       const yaw = Math.atan2(-dx, -dz);
       await bot.look(yaw, 0, true);
-      // On 1.21.2+ the client's movement keys are the vehicle input (player_input, sent every tick from the control
-      // states), so moveVehicle alone was overwritten at once and the boat never moved: hold forward as well.
-      bot.setControlState('forward', true);
-      bot.moveVehicle(0, 1);
-      await sleep(150);
+      // The client steering a boat moves it itself and tells the server where it went (vehicle_move); the server only
+      // checks the move. mineflayer has no boat physics, so the keys alone never moved it: drive it here.
+      for (let t = 0; t < 3; t++) {
+        driver.step(dx, dz);
+        await sleep(50);
+      }
 
       const moved = bot.entity.position.distanceTo(lastPos);
       lastPos = bot.entity.position.clone();
@@ -251,15 +321,14 @@ export async function crossWaterByBoat(
         if (stuckTicks === 10 && !unwedged) {
           unwedged = true;
           ctx.log(`[boat] not moving (${bot.vehicle ? 'seated' : 'NOT seated'}, boat at ${boat.position?.floored?.()}); backing off and turning`);
-          bot.setControlState('forward', false);
-          bot.setControlState('back', true);
-          bot.moveVehicle(0, -1);
-          await sleep(800);
-          bot.setControlState('back', false);
-          await bot.look(yaw + Math.PI / 2, 0, true);
-          bot.setControlState('forward', true);
-          bot.moveVehicle(0, 1);
-          await sleep(800);
+          for (let t = 0; t < 10; t++) {
+            driver.step(-dx, -dz);
+            await sleep(50);
+          }
+          for (let t = 0; t < 10; t++) {
+            driver.step(-dz, dx);
+            await sleep(50);
+          }
         }
         if (++stuckTicks >= 16) {
           // Bumped into a bank too high to step onto, or caught on something: make for the nearest land instead of
@@ -276,33 +345,56 @@ export async function crossWaterByBoat(
         stuckTicks = 0;
       }
     }
+    // Right up to the bank before getting out: from a block off it, the server found no dry spot beside the boat and
+    // stood the bot on top of it, over the water (the boat diagnostic).
+    if (driverRef && !ctx.signal.aborted) {
+      const me = bot.entity.position;
+      const tx = shoreAim ? shoreAim.x - me.x : targetX - me.x;
+      const tz = shoreAim ? shoreAim.z - me.z : targetZ - me.z;
+      for (let t = 0; t < 30 && driverRef.step(tx, tz); t++) await sleep(50);
+      await sleep(200);
+    }
   } catch {
     // dismount in finally
   } finally {
+    driverStop?.();
     bot.setControlState('forward', false);
     try {
       bot.moveVehicle(0, 0);
     } catch {
       // ignore
     }
-    await leaveVehicle(bot, ctx.log);
+    const wasSeated = Boolean(bot.vehicle);
+    const out = await leaveVehicle(bot, ctx.log);
+    await sleep(300);
+    ctx.log(`[boat] ${wasSeated ? (out ? 'got out' : 'still seated') : 'was not seated'} at ${bot.entity.position.floored()}`);
   }
 
   // Recover the boat item if it is right next to us and safe.
   await sleep(150);
+  const boatsHeld = () => bot.inventory.items().filter((i: any) => isBoatItem(i.name)).length;
+  ctx.log(`[boat] recovering: boat ${boat?.isValid === false ? 'gone' : `at ${boat?.position?.floored?.()}, ${boat?.position?.distanceTo?.(bot.entity.position)?.toFixed(1)} blocks off`}, reflex ${body.reflexActive ? 'active' : 'idle'}`);
   if (!ctx.signal.aborted && !body.reflexActive && boat?.isValid !== false && boat.position.distanceTo(bot.entity.position) <= 4) {
     try {
       const at = boat.position.clone();
-      for (let hit = 0; hit < 4 && boat.isValid !== false; hit++) {
+      // A boat breaks past 40 damage: ten times the hit's damage, scaled down by the attack cooldown, wearing off a
+      // point a tick. Quick punches never got there; a sword at full swing does 60 at once.
+      const weapon = bot.inventory.items().find((i: any) => /_(sword|axe)$/.test(i.name));
+      if (weapon) await bot.equip(weapon, 'hand').catch(() => undefined);
+      const gap = weapon ? 700 : 300;
+      await sleep(gap);
+      for (let hit = 0; hit < (weapon ? 6 : 16) && boat.isValid !== false; hit++) {
         await bot.lookAt(boat.position.offset(0, 0.3, 0), true);
         bot.attack(boat);
-        await sleep(150);
+        await sleep(gap);
       }
       // The broken boat drops as an item: take it back, or the next water is crossed swimming (seed 42's stronghold
       // search lost its only boat this way and spent its run stuck in the sea).
+      ctx.log(`[boat] after the hits the boat is ${boat.isValid === false ? 'broken' : 'still there'}`);
       await pickUpDrops(ctx, { radius: 6, around: at, wanted: (n) => /_boat$|_raft$/.test(n), windowMs: 4000 }).catch(() => undefined);
-    } catch {
-      // boat may stay in water
+      ctx.log(`[boat] boats held after pickup: ${boatsHeld()}`);
+    } catch (err) {
+      ctx.log(`[boat] recovery failed: ${(err as Error).message}`);
     }
   }
   return { used: true, stopped };

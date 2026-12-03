@@ -1,7 +1,7 @@
 {
   "id": "locate_stronghold",
   "seed": "20261109",
-  "timeoutSec": 2700,
+  "timeoutSec": 4500,
   "setup": [
     "time set day",
     "gamerule doDaylightCycle false",

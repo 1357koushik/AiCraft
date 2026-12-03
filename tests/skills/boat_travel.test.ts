@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
-import { heldBoatName, isBoatItem, nearestShore, overWater, shouldUseBoat, waterStretchAhead } from '../../src/skills/boat.js';
+import { boatFits, heldBoatName, isBoatItem, nearestShore, overWater, shouldUseBoat, waterStretchAhead } from '../../src/skills/boat.js';
 import { exploreForSkill, searchWaypoints } from '../../src/skills/explore_for.js';
 
 describe('boat crossing helpers', () => {
@@ -51,6 +51,18 @@ describe('boat crossing helpers', () => {
     // Standing on the beach: not over water.
     bot.entity.position = new Vec3(25.5, 63, 0.5);
     expect(overWater(bot)).toBe(false);
+  });
+});
+
+describe('boat driving', () => {
+  it('lets the hull go only where it floats clear of land', () => {
+    // Water at y 62 for x < 10, a sand bank from x 10 on rising to y 63.
+    const blockAt = (x: number, y: number): any =>
+      x >= 10 ? (y <= 63 ? { name: 'sand', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }) : y <= 62 ? { name: 'water', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' };
+    expect(boatFits(blockAt, 5.5, 62.4, 0.5)).toBe(true);
+    // The hull's corner (0.7 out) reaches the bank at x 10.
+    expect(boatFits(blockAt, 9.5, 62.4, 0.5)).toBe(false);
+    expect(boatFits(blockAt, 8.9, 62.4, 0.5)).toBe(true);
   });
 });
 

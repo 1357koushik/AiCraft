@@ -136,3 +136,115 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
   }
   return { steps, stop: 'limit' };
 }
+
+/**
+ * The cells to clear for one tunnel step from feet `at` in direction (dx, dz), level (dy 0), down (-1) or up (+1), and
+ * the floor cell the bot ends on top of; unsafe as for stairStep (a liquid beside a cell to open, sand or gravel over
+ * one, an unbreakable block).
+ */
+export function tunnelStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }, dy: -1 | 0 | 1): { clear: Cell[]; floor: Cell } | { unsafe: string } {
+  if (dy === 1) return stairStep(blockAt, at, d);
+  const n = { x: at.x + d.dx, z: at.z + d.dz };
+  const clear: Cell[] = dy === 0
+    ? [{ x: n.x, y: at.y, z: n.z }, { x: n.x, y: at.y + 1, z: n.z }]
+    : [{ x: n.x, y: at.y + 1, z: n.z }, { x: n.x, y: at.y, z: n.z }, { x: n.x, y: at.y - 1, z: n.z }];
+  for (const c of clear) {
+    const b = blockAt(c.x, c.y, c.z);
+    if (b && UNBREAKABLE.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
+    if (b && LIQUID.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
+    for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]]) {
+      const nb = blockAt(c.x + ox, c.y + oy, c.z + oz);
+      if (nb && LIQUID.test(nb.name)) return { unsafe: `${nb.name} next to ${c.x} ${c.y} ${c.z}` };
+    }
+    const above = blockAt(c.x, c.y + 1, c.z);
+    if (above && FALLING.test(above.name) && isSolid(b)) return { unsafe: `${above.name} would fall from ${c.x} ${c.y + 1} ${c.z}` };
+  }
+  return { clear, floor: { x: n.x, y: at.y + dy - 1, z: n.z } };
+}
+
+/** The headings to try for a tunnel step toward (tx, tz) from `at`: the longer axis first, then the other, then sideways. */
+export function tunnelHeadings(at: { x: number; z: number }, tx: number, tz: number): Array<{ dx: number; dz: number }> {
+  const ddx = tx - (at.x + 0.5);
+  const ddz = tz - (at.z + 0.5);
+  const sx = Math.sign(ddx) || 1;
+  const sz = Math.sign(ddz) || 1;
+  const along = Math.abs(ddx) >= Math.abs(ddz);
+  const first = along ? { dx: sx, dz: 0 } : { dx: 0, dz: sz };
+  const second = along ? { dx: 0, dz: sz } : { dx: sx, dz: 0 };
+  const side = along ? { dx: 0, dz: -sz } : { dx: -sx, dz: 0 };
+  return [first, second, side];
+}
+
+/**
+ * Digs a two-high tunnel toward `target`, block by block, without the pathfinder (its dig paths over hundreds of blocks
+ * took too long to plan: seed 20261109's stronghold lies 600 blocks of rock from the last shore, under the sea). Goes
+ * down or up a block at a time toward the target's height, turns aside from liquids, fills gaps in the floor. Stops
+ * within `range` blocks (flat) of the target or after `maxSteps`.
+ */
+export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, maxSteps = 800): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+  const bot = ctx.bot;
+  const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+  let prev: Cell | null = null;
+  let lastUnsafe = '';
+  for (let steps = 0; steps < maxSteps; steps++) {
+    if (ctx.signal.aborted) return { steps, stop: 'aborted' };
+    const at = feet();
+    if (Math.hypot(target.x + 0.5 - (at.x + 0.5), target.z + 0.5 - (at.z + 0.5)) <= range && Math.abs(target.y - at.y) <= 2) return { steps, stop: 'arrived' };
+    const wantDy: -1 | 0 | 1 = at.y > target.y ? -1 : at.y < target.y ? 1 : 0;
+    let plan: { clear: Cell[]; floor: Cell } | null = null;
+    let used: { dx: number; dz: number } = { dx: 0, dz: 0 };
+    for (const h of tunnelHeadings(at, target.x + 0.5, target.z + 0.5)) {
+      if (prev && at.x + h.dx === prev.x && at.z + h.dz === prev.z) continue;
+      for (const dy of wantDy === 0 ? [0] : [wantDy, 0]) {
+        const p = tunnelStep(blockAt, at, h, dy as -1 | 0 | 1);
+        if ('unsafe' in p) {
+          lastUnsafe = p.unsafe;
+          continue;
+        }
+        plan = p;
+        used = h;
+        break;
+      }
+      if (plan) break;
+    }
+    if (!plan) return { steps, stop: 'unsafe', detail: lastUnsafe };
+    for (const c of plan.clear) {
+      const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
+      if (!b || !isSolid(b as any)) continue;
+      try {
+        await equipFastest(bot, b);
+        await bot.dig(b, true);
+      } catch (err) {
+        return { steps, stop: 'stuck', detail: `could not dig ${b.name} at ${c.x} ${c.y} ${c.z}: ${(err as Error).message}` };
+      }
+    }
+    if (!isSolid(blockAt(plan.floor.x, plan.floor.y, plan.floor.z))) {
+      const block = pickBridgeBlock(bagCounts(bot));
+      if (!block) return { steps, stop: 'stuck', detail: 'a gap in the floor and no block to fill it' };
+      const r = await runSkill(placeSkill, ctx, { item: block, x: plan.floor.x, y: plan.floor.y, z: plan.floor.z });
+      if (r.status !== 'done') return { steps, stop: 'stuck', detail: `could not fill the floor: ${r.message}` };
+    }
+    const dest = new Vec3(plan.floor.x + 0.5, plan.floor.y + 1, plan.floor.z + 0.5);
+    const up = plan.floor.y + 1 > at.y;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await bot.lookAt(dest.offset(0, 1.6, 0), true);
+      bot.setControlState('forward', true);
+      if (up) bot.setControlState('jump', true);
+      const until = Date.now() + 1500;
+      while (Date.now() < until && !ctx.signal.aborted) {
+        const p = bot.entity.position;
+        if (Math.hypot(p.x - dest.x, p.z - dest.z) < 0.35 && Math.abs(Math.floor(p.y + 0.01) - dest.y) === 0) break;
+        await sleep(50);
+      }
+      bot.clearControlStates();
+      await sleep(100);
+      const f = feet();
+      if (f.x === plan.floor.x && f.z === plan.floor.z) break;
+    }
+    const f = feet();
+    if (f.x !== plan.floor.x || f.z !== plan.floor.z) return { steps, stop: 'stuck', detail: `did not step into ${plan.floor.x} ${plan.floor.y + 1} ${plan.floor.z} (at ${f.x} ${f.y} ${f.z}, heading ${used.dx} ${used.dz})` };
+    prev = at;
+  }
+  return { steps: maxSteps, stop: 'limit' };
+}
