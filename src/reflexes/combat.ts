@@ -91,6 +91,11 @@ export function canJumpCrit(bot: Bot): boolean {
 }
 
 export interface MeleeOptions {
+  /**
+   * How far from the target's position a swing is still sent (default 4). A big mob is hit on its box, not its centre:
+   * the dragon fight stood 5.2 blocks from the perched dragon's centre and every swing was skipped by this check.
+   */
+  reach?: number;
   crit?: boolean;
   sprintReset?: boolean;
 }
@@ -111,7 +116,7 @@ export async function meleeStrike(bot: Bot, target: Entity, opts: MeleeOptions =
       if (vy < -0.05) break;
     }
     bot.setControlState('jump', false);
-    if ((target as any).isValid !== false && target.position.distanceTo(bot.entity.position) <= 4.0) {
+    if ((target as any).isValid !== false && target.position.distanceTo(bot.entity.position) <= (opts.reach ?? 4.0)) {
       await bot.lookAt(meleeAimPoint(target), true);
       bot.attack(target);
       return true;
@@ -126,7 +131,7 @@ export async function meleeStrike(bot: Bot, target: Entity, opts: MeleeOptions =
     bot.setControlState('sprint', false);
     bot.setControlState('sprint', true);
   }
-  if ((target as any).isValid !== false && target.position.distanceTo(bot.entity.position) <= 4.0) {
+  if ((target as any).isValid !== false && target.position.distanceTo(bot.entity.position) <= (opts.reach ?? 4.0)) {
     bot.attack(target);
     if (reset) bot.setControlState('sprint', false);
     return true;

@@ -587,7 +587,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           await travel(ctx, spot.x, sy, spot.z, 1.5, 4000);
         } else {
           await bestWeaponInHand(bot);
-          await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true });
+          await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true, reach: STRIKE_REACH });
           note('strike', `struck the perched dragon (${swings} swings); dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
           await sleep(650);
         }
