@@ -7,7 +7,7 @@ import { craftSkill } from './craft.js';
 import { mineSkill } from './mine.js';
 import { chopTreeSkill } from './chop_tree.js';
 import { useStationSkill } from './use_station.js';
-import { branchMineForOre, deepTargetY, descendSkill, descentTarget } from './descend.js';
+import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY } from './descend.js';
 import { exploreForSkill } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
 import { Vec3 } from 'vec3';
@@ -335,7 +335,8 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   const blocks = item === 'flint' ? need * 8 : need;
   let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: blocks, maxDistance: 64 });
   // Deep down, ores out of reach or too slow to get to: branch-mine a fresh stretch and try once more.
-  const deepest = deepTargetY(way.blocks[0]);
+  // Any ore, not just the deep ones: out of reach, go down to where it is common and branch-mine there.
+  const deepest = oreRetryY(way.blocks[0]);
   if (r.status === 'failed' && (r.cause === 'no_progress' || r.cause === 'unreachable' || r.cause === 'not_found_nearby') && deepest !== null) {
     // The one ore that set the depth may be out of reach (seed 42 stopped at y 9 on a lone diamond it never got to):
     // go down to the ore's usual level first, then branch-mine.
@@ -344,8 +345,9 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
       if (down.status !== 'done') throw new ObtainStop(`Could not dig down to ${way.blocks[0]} level: ${down.message}`, down.cause ?? 'unknown', down.fix);
     }
     job.ctx.log(`[obtain] ${near}: ${r.cause}; branch-mining a fresh stretch and trying again`);
-    await branchMineForOre(job.ctx, way.blocks, 48);
-    const again = nearBlock();
+    // Only an ore close by ends the branch: the far ones in sight are the ones that could not be reached.
+    await branchMineForOre(job.ctx, way.blocks, 48, 12);
+    const again = way.blocks.find((b) => bot.findBlock({ matching: (x: any) => x.name === b, maxDistance: 12 })) ?? nearBlock();
     if (again) r = await step(job, `${need} ${item}`, mineSkill, { block: again, count: need, maxDistance: 64 });
   }
   if (r.status === 'failed') throw new ObtainStop(`Mining ${near} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);

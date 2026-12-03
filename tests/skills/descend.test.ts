@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
-import { deepTargetY, descentTarget, liquidNear, oreVariants, shaftBad, stepHazard } from '../../src/skills/descend.js';
+import { deepTargetY, descentTarget, liquidNear, oreRetryY, oreVariants, shaftBad, stepHazard } from '../../src/skills/descend.js';
 
 /** A tiny world: everything is stone except the listed cells. */
 function world(cells: Record<string, string>, fill = 'stone') {
@@ -25,6 +25,12 @@ describe('depth choice', () => {
     expect(deepTargetY('diamond_ore')).toBe(-58);
     expect(deepTargetY('deepslate_diamond_ore')).toBe(-58);
     expect(deepTargetY('iron_ore')).toBeNull();
+    // Retry levels for ores out of reach: where each is common.
+    expect(oreRetryY('iron_ore')).toBe(16);
+    expect(oreRetryY('deepslate_iron_ore')).toBe(16);
+    expect(oreRetryY('diamond_ore')).toBe(-58);
+    expect(oreRetryY('coal_ore')).toBe(48);
+    expect(oreRetryY('stone')).toBeNull();
   });
   it('goes to the best level when no ore is known, and only as deep as a known ore otherwise', () => {
     expect(descentTarget('diamond_ore', 72, null)).toBe(-58);

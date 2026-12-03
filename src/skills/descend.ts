@@ -30,6 +30,18 @@ export function deepTargetY(block: string): number | null {
 }
 
 /**
+ * The level to branch-mine at when the ores in sight could not be reached: where the ore is common. Null for blocks
+ * that are not ores. Seed 42's stage 1 had two irons left in sight, both in a cave it could not path into, and no retry.
+ */
+export function oreRetryY(block: string): number | null {
+  const base = block.replace(/^deepslate_/, '');
+  const deep = deepTargetY(block);
+  if (deep !== null) return deep;
+  const levels: Record<string, number> = { iron_ore: 16, coal_ore: 48, copper_ore: 48, gold_ore: -16, lapis_ore: 0, emerald_ore: 16 };
+  return levels[base] ?? null;
+}
+
+/**
  * Where to dig down to before looking for / mining a deep ore, or null when no digging is needed. With an ore already
  * known (`knownOreY`) go to its level, no deeper than needed and never above the best level; with none known, go to the
  * best level. Within 3 blocks of the answer there is nothing to dig.
@@ -428,9 +440,9 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
  * Safely branch-mines a 2x1 horizontal tunnel at depth (avoiding lava/water/bedrock, bridging gaps,
  * placing torches, and crafting stone pickaxes if needed) until any block in `targetBlocks` appears within 48 blocks.
  */
-export async function branchMineForOre(ctx: SkillContext, targetBlocks: string[], maxSteps = 48): Promise<boolean> {
+export async function branchMineForOre(ctx: SkillContext, targetBlocks: string[], maxSteps = 48, seeRadius = 48): Promise<boolean> {
   const bot = ctx.bot;
-  const hasOre = () => Boolean(bot.findBlock({ matching: (b: any) => targetBlocks.includes(b.name), maxDistance: 48 }));
+  const hasOre = () => Boolean(bot.findBlock({ matching: (b: any) => targetBlocks.includes(b.name), maxDistance: seeRadius }));
   if (hasOre()) return true;
   let heading = 0;
   let nextCraftTry = 0;
