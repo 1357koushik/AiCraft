@@ -33,6 +33,28 @@ export function dragonHealth(dragon: any): number | null {
   return typeof h === 'number' ? Math.round(h) : null;
 }
 
+/** Where to stand to strike a perched dragon: 3.5 blocks from its centre, on the bot's side. */
+export function perchApproach(dragon: { x: number; y: number; z: number }, me: { x: number; z: number }): { x: number; z: number } {
+  const dx = me.x - dragon.x;
+  const dz = me.z - dragon.z;
+  const n = Math.hypot(dx, dz) || 1;
+  return { x: dragon.x + (dx / n) * 3.5, z: dragon.z + (dz / n) * 3.5 };
+}
+
+/** Sprints straight away from `from` for up to `ms`, stopping at an edge. */
+async function retreatFrom(ctx: SkillContext, from: Vec3, ms: number): Promise<void> {
+  const bot = ctx.bot;
+  const away = bot.entity.position.minus(from);
+  const n = Math.hypot(away.x, away.z) || 1;
+  if (dropAhead(bot, away.x, away.z)) return;
+  await bot.lookAt(bot.entity.position.offset((away.x / n) * 4, 1.6, (away.z / n) * 4), true);
+  bot.setControlState('forward', true);
+  bot.setControlState('sprint', true);
+  const until = Date.now() + ms;
+  while (Date.now() < until && !ctx.signal.aborted && !dropAhead(bot, away.x, away.z)) await sleep(100);
+  bot.clearControlStates();
+}
+
 /** Walks a few blocks straight away from `from` and eats a golden apple (or other food when there is none). */
 async function retreatAndHeal(ctx: SkillContext, from: Vec3, evidence: string[]): Promise<void> {
   const bot = ctx.bot;
@@ -354,7 +376,15 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
               } else {
                 const shots = (crystalShots.get(crystal.id) ?? 0) + 1;
                 crystalShots.set(crystal.id, shots);
-                if (shots >= MAX_CRYSTAL_SHOTS) {
+                // Arrows from close under a tower clip its top edge: after the first misses, step back for a flatter
+                // line (40 blocks out, toward the centre) before giving up (half the live fight's crystals were left).
+                if (shots === MAX_CRYSTAL_SHOTS) {
+                  const c = crystal.position;
+                  const n = Math.hypot(c.x, c.z) || 1;
+                  const back = { x: c.x - (c.x / n) * 40, z: c.z - (c.z / n) * 40 };
+                  evidence.push(`${shots} shots missed the end_crystal at ${c.floored()}: stepping back to ${Math.round(back.x)} ${Math.round(back.z)} for a flatter line`);
+                  await travel(ctx, back.x, Math.floor(bot.entity.position.y), back.z, 4, 6000);
+                } else if (shots >= 2 * MAX_CRYSTAL_SHOTS) {
                   skipped.add(crystal.id);
                   evidence.push(`left the end_crystal at ${crystal.position.floored()} after ${shots} shots did not break it${crystalCaged((p) => bot.blockAt(p), crystal.position) ? ' (caged)' : ''}`);
                 }
@@ -443,11 +473,20 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           await retreatAndHeal(ctx, dragon.position, evidence);
           continue;
         }
-        if (d > 4.2) {
-          await travel(ctx, 0, Math.round(dragon.position.y), 0, 3);
+        const spot = perchApproach(dragon.position, bot.entity.position);
+        const cloud = Object.values(bot.entities ?? {}).find((e: any) => e?.name === 'area_effect_cloud' && e.position && Math.hypot(e.position.x - spot.x, e.position.z - spot.z) <= ((e.metadata?.[8] as number) ?? 3) + 2) as any;
+        if (cloud) {
+          // Its breath lies where the bot would stand: keep off until it clears, rather than walk back into it.
+          note('perch_cloud', 'dragon breath at the attack spot: waiting it out');
+          if (Math.hypot(bot.entity.position.x - cloud.position.x, bot.entity.position.z - cloud.position.z) < 10) await retreatFrom(ctx, cloud.position, 1200);
+          else await sleep(300);
+        } else if (d > 4.2) {
+          const sy = Math.floor(bot.entity.position.y);
+          await travel(ctx, spot.x, sy, spot.z, 1.5, 4000);
         } else {
           await bestWeaponInHand(bot);
           await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true });
+          note('strike', `struck the perched dragon (${swings} swings); dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
           await sleep(650);
         }
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 28) {
