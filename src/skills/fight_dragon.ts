@@ -22,11 +22,12 @@ const Args = z.object({
   timeoutSec: z.number().int().min(30).max(1800).default(360),
   crystalsOnly: z.boolean().default(false),
   /**
-   * Strike the perched dragon in melee. Off by default: beside a perched dragon its wing pushes pile up on the server
-   * and throw the bot 40-76 blocks, mostly sideways, which no water clutch can catch reliably; most live deaths came
-   * so. Off, the bot keeps clear of the perch and shoots the dragon in flight (a perched one ignores arrows anyway).
+   * Strike the perched dragon's head in melee (on top of shooting it in flight). On by default again: bow-only fights
+   * with mob spawning on survived 30 minutes but left the dragon at 152 (a circling dragon is rarely in range and a
+   * perched one ignores arrows), while head strikes took one from 87 to 0. Its wings throw a nearby bot 40-76 blocks;
+   * Feather Falling and Protection make such a fall survivable. Off, the bot keeps clear of the perch.
    */
-  perchMelee: z.boolean().default(false),
+  perchMelee: z.boolean().default(true),
 });
 type DragonArgs = z.infer<typeof Args>;
 
