@@ -216,6 +216,25 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   }
 }
 
+/** The cooked meat each farm animal gives. */
+export const COOKED_FROM: Record<string, string> = { cow: 'cooked_beef', mooshroom: 'cooked_beef', pig: 'cooked_porkchop', sheep: 'cooked_mutton', chicken: 'cooked_chicken' };
+
+/**
+ * The cooked meat of the nearest farm animal in sight (cooked beef when none is): what `obtain {item: "food"}` makes.
+ * The ladder never gathered food; stage 3 on seed 7 starved to 2 health deep down and a skeleton finished it.
+ */
+export function foodFor(bot: any): string {
+  const me = bot.entity?.position;
+  let best: { item: string; d: number } | null = null;
+  for (const e of Object.values(bot.entities ?? {}) as any[]) {
+    const item = e?.name ? COOKED_FROM[e.name] : undefined;
+    if (!item || !e.position || !me) continue;
+    const d = e.position.distanceTo(me);
+    if (!best || d < best.d) best = { item, d };
+  }
+  return best?.item ?? 'cooked_beef';
+}
+
 /** Buckets filled at a source block, by the fluid they take. */
 export const FILLS: Record<string, string> = { water_bucket: 'water', lava_bucket: 'lava' };
 
@@ -323,7 +342,12 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
       if (want > 0) await acquire(job, options.length > 1 ? chooseOption(bot, options) : input.item, want, options.length > 1 ? options : undefined);
     }
   }
-  const r = await step(job, `${need} ${item}`, craftSkill, { item, count: need });
+  let r = await step(job, `${need} ${item}`, craftSkill, { item, count: need });
+  // A table "near" that could not be reached, and no wood to make one (stage 2 on seed 42): get a table, then again.
+  if (r.status === 'failed' && (r.cause === 'missing_station' || r.cause === 'unreachable') && way.station === 'crafting_table' && held(bot, ['crafting_table']) === 0) {
+    await acquire(job, 'crafting_table', 1);
+    r = await step(job, `${need} ${item}`, craftSkill, { item, count: need });
+  }
   if (r.status === 'failed') throw new ObtainStop(`Crafting ${item} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
 }
 
@@ -451,15 +475,19 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
 export const obtainSkill: SkillDefinition<ObtainArgs> = {
   name: 'obtain',
   summary:
-    'obtain {item, count}: get `count` more of any item by chopping, crafting, smelting or mining, fetching the ingredients, tools, fuel and stations along the way. Raw meat, leather, feathers and wool come from hunting passive animals, so cooked food works end to end. Stops and reports when the item only comes from other mobs, chests or trading, or a step fails.',
+    'obtain {item, count}: get `count` more of any item ("food": the cooked meat of the nearest farm animal) by chopping, crafting, smelting or mining, fetching the ingredients, tools, fuel and stations along the way. Raw meat, leather, feathers and wool come from hunting passive animals, so cooked food works end to end. Stops and reports when the item only comes from other mobs, chests or trading, or a step fails.',
   args: Args,
   check(ctx, a) {
+    if (a.item === 'food') return { ok: true };
     if (!(ctx.bot.registry as any).itemsByName[a.item]) return { ok: false, cause: 'invalid_args', message: `There is no item called "${a.item}".` };
     if (!waysToGet(a.item).length && !isLog(a.item)) return { ok: false, cause: 'invalid_args', message: `${a.item} cannot be obtained in survival.` };
     return { ok: true };
   },
-  async run(ctx, a): Promise<SkillOutcome> {
+  async run(ctx, args): Promise<SkillOutcome> {
     const job: Job = { ctx, steps: 0, evidence: [], stack: [] };
+    // "food": the cooked meat of the nearest farm animal, so a plan works whatever animals a seed has about.
+    const a = args.item === 'food' ? { ...args, item: foodFor(ctx.bot) } : args;
+    if (args.item === 'food') job.evidence.push(`food: ${a.item} (from the nearest farm animal)`);
     const before = held(ctx.bot, [a.item]);
     try {
       await acquire(job, a.item, a.count);

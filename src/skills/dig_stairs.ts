@@ -212,6 +212,11 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           lastUnsafe = p.unsafe;
           continue;
         }
+        // A gap in the floor with nothing to fill it: another way, not a stop (a seed 20261109 tunnel ended at step 0).
+        if (!isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && !pickBridgeBlock(bagCounts(bot))) {
+          lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} and no block to fill it`;
+          continue;
+        }
         plan = p;
         used = h;
         break;

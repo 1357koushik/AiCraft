@@ -376,6 +376,11 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
           if (Math.floor(bot.entity.position.y) > levelY + 1) {
             const down = await runSkill(descendSkill, ctx, { y: levelY });
             evidence.push(`dug down to y ${levelY}: ${down.status}${down.cause ? ` (${down.cause})` : ''}`);
+            // The staircase refused (water or lava by the shore): tunnel down on the slant toward it instead.
+            if (Math.floor(bot.entity.position.y) > levelY + 2) {
+              const slant = await tunnelToward(ctx, { x: sign.position.x, y: levelY, z: sign.position.z }, 2, Math.floor(bot.entity.position.y) - levelY + 8);
+              evidence.push(`tunnelled down on the slant: ${slant.stop} after ${slant.steps} steps, now at y ${Math.floor(bot.entity.position.y)}`);
+            }
           }
           const across = await tunnelToward(ctx, { x: sign.position.x, y: Math.floor(bot.entity.position.y), z: sign.position.z }, 24, 1200);
           evidence.push(`tunnelled ${across.steps} blocks across: ${across.stop}${across.detail ? ` (${across.detail})` : ''}, ${toSign().toFixed(1)} blocks from the ${sign.name}`);

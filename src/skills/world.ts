@@ -177,6 +177,23 @@ export function setWalkFloor(y: number | null): void {
 /** Extra path cost for a block under the walk floor. */
 export const BELOW_FLOOR_COST = 40;
 
+/**
+ * Extra path cost for a cell with pointed dripstone hanging within 4 blocks over it: a stalactite falls when its
+ * ceiling is mined or shaken, and stage 3 on seed 20261109 died to one 10 s into the run.
+ */
+export const DRIPSTONE_COST = 30;
+export function dripstoneOver(bot: any, b: any): number {
+  const p = b?.position;
+  if (!p || typeof bot.blockAt !== 'function') return 0;
+  for (let dy = 1; dy <= 4; dy++) {
+    const over = bot.blockAt(p.offset(0, dy, 0));
+    if (!over) return 0;
+    if (over.name === 'pointed_dripstone') return DRIPSTONE_COST;
+    if (over.boundingBox === 'block' && over.name !== 'dripstone_block') return 0;
+  }
+  return 0;
+}
+
 /** How long a walk waits for reflexes before counting the time against its progress again. */
 const REFLEX_PAUSE_MAX_MS = 90000;
 
@@ -188,7 +205,9 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   if (movements) movements.canDig = canDig;
   if (movements) {
     const floor = walkFloor;
-    (movements as any).exclusionAreasStep = floor === null ? [] : [(b: any) => (b?.position && b.position.y < floor ? BELOW_FLOOR_COST : 0)];
+    const costs: Array<(b: any) => number> = [(b: any) => dripstoneOver(ctx.bot, b)];
+    if (floor !== null) costs.push((b: any) => (b?.position && b.position.y < floor ? BELOW_FLOOR_COST : 0));
+    (movements as any).exclusionAreasStep = costs;
   }
   if (movements && swim) {
     // Wading across shallow water is allowed (explore_for); it stays expensive in the path cost, lava stays avoided.
