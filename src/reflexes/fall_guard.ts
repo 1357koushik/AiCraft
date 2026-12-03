@@ -34,6 +34,44 @@ function groundBelow(bot: Bot, pos: Vec3): number | null {
   return null;
 }
 
+/**
+ * Fills the empty bucket from the water at `at` (or any water block right around the bot): walks back within reach
+ * when it landed a few blocks off, looks at the water block and uses the bucket. True when a water bucket is held after.
+ */
+async function scoopBack(bot: Bot, at: { x: number; y: number; z: number } | null): Promise<boolean> {
+  const has = () => bot.inventory.items().some((i) => i.name === 'water_bucket');
+  const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
+  if (!bucket) return has();
+  const me = bot.entity.position;
+  let target: Vec3 | null = null;
+  const cells = at ? [new Vec3(at.x, at.y, at.z)] : [];
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = -1; dy <= 0; dy++) cells.push(me.floored().offset(dx, dy, dz));
+  for (const c of cells) {
+    const b: any = bot.blockAt(c);
+    if (b?.name === 'water' && (b.metadata ?? 0) === 0) {
+      target = c;
+      break;
+    }
+  }
+  if (!target) return has();
+  const centre = target.offset(0.5, 0.5, 0.5);
+  if (bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 4.2) {
+    // Walk back toward it for up to 2 s.
+    await bot.lookAt(centre, true);
+    bot.setControlState('forward', true);
+    const until = Date.now() + 2000;
+    while (Date.now() < until && bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 3.5) await new Promise((r) => setTimeout(r, 100));
+    bot.clearControlStates();
+  }
+  await bot.equip(bucket, 'hand').catch(() => undefined);
+  for (let i = 0; i < 3 && !has(); i++) {
+    await bot.lookAt(centre, true);
+    bot.activateItem();
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return has();
+}
+
 export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail: string }) => void = () => undefined): () => void {
   let topY: number | null = null;
   let armed = false;
@@ -42,6 +80,8 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
   /** Bucket in hand and looking straight down: from here on the reflex only uses the bucket, with no waits. */
   let ready = false;
   let landedAt: number | null = null;
+  /** Where the clutch water went (the cell on the landing block). */
+  let waterAt: { x: number; y: number; z: number } | null = null;
 
   const reset = () => {
     topY = null;
@@ -49,6 +89,7 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     placed = false;
     ready = false;
     landedAt = null;
+    waterAt = null;
   };
 
   const onTick = async () => {
@@ -66,13 +107,10 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
         // Down: take the water back.
         busy = true;
         try {
-          const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
-          if (bucket) {
-            await bot.equip(bucket, 'hand').catch(() => undefined);
-            await bot.look(bot.entity.yaw, -Math.PI / 2, true);
-            bot.activateItem();
-          }
-          onEvent({ reflex: 'fall', detail: 'landed in the water; scooped it back up' });
+          // Aim at the block the water went into, not straight down: the bot lands a few blocks off it when falling at
+          // an angle, and a scoop at the bare ground below left the next fall with an empty bucket (a fight died so).
+          const ok = await scoopBack(bot, waterAt);
+          onEvent({ reflex: 'fall', detail: ok ? 'landed; scooped the water back up' : `landed; could not scoop the water back up${waterAt ? ` at ${waterAt.x} ${waterAt.y} ${waterAt.z}` : ''}` });
         } finally {
           body.release();
           busy = false;
@@ -95,7 +133,10 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     // tick (out of reach it does nothing) until the bot lands.
     if (armed && ready && bot.heldItem?.name === 'water_bucket' && height <= PLACE_REACH - (e.velocity?.y ?? 0) * 2) {
       bot.activateItem();
-      if (!placed) onEvent({ reflex: 'fall', detail: `water going down at ${Math.floor(e.position.x)} ${ground} ${Math.floor(e.position.z)}, ${height.toFixed(1)} blocks up` });
+      if (!placed) {
+        waterAt = { x: Math.floor(e.position.x), y: ground, z: Math.floor(e.position.z) };
+        onEvent({ reflex: 'fall', detail: `water going down at ${waterAt.x} ${ground} ${waterAt.z}, ${height.toFixed(1)} blocks up` });
+      }
       placed = true;
       return;
     }
