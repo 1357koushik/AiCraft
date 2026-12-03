@@ -80,6 +80,21 @@ export function perchApproach(dragon: { x: number; y: number; z: number }, me: {
   return { x: dragon.x + (dx / n) * PERCH_STAND, z: dragon.z + (dz / n) * PERCH_STAND };
 }
 
+/**
+ * Where to strike a perched dragon from, best first: beside its body (its head lies along its body axis, at one end or
+ * the other, and bites whoever stands there: the bot lost 16 health in 2 s walking in along it), the side nearer the
+ * bot first, then the far side, then the two ends.
+ */
+export function perchSides(dragon: { x: number; z: number }, yaw: number, me: { x: number; z: number }): Array<{ x: number; z: number }> {
+  const ax = -Math.sin(yaw);
+  const az = -Math.cos(yaw);
+  const px = az;
+  const pz = -ax;
+  const near = (me.x - dragon.x) * px + (me.z - dragon.z) * pz >= 0 ? 1 : -1;
+  const at = (dx: number, dz: number) => ({ x: dragon.x + dx * PERCH_STAND, z: dragon.z + dz * PERCH_STAND });
+  return [at(px * near, pz * near), at(-px * near, -pz * near), at(ax, az), at(-ax, -az)];
+}
+
 /** Sprints straight away from `from` for up to `ms`, stopping at an edge. */
 async function retreatFrom(ctx: SkillContext, from: Vec3, ms: number): Promise<void> {
   const bot = ctx.bot;
@@ -590,10 +605,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         // its perches).
         const clouds = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'area_effect_cloud' && e.position) as any[];
         const covered = (p: { x: number; z: number }) => clouds.find((e) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= ((e.metadata?.[8] as number) ?? 3) + 2);
-        const sides = [0, 90, -90, 180].map((deg) => {
-          const a = Math.atan2(bot.entity.position.z - dragon.position.z, bot.entity.position.x - dragon.position.x) + (deg * Math.PI) / 180;
-          return perchApproach(dragon.position, { x: dragon.position.x + Math.cos(a), z: dragon.position.z + Math.sin(a) });
-        });
+        const sides = perchSides(dragon.position, (dragon as any).yaw ?? 0, bot.entity.position);
         const spot = sides.find((p) => !covered(p)) ?? sides[0];
         const cloud = covered(spot);
         if (cloud) {

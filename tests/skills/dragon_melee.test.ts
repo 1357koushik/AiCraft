@@ -20,3 +20,16 @@ describe('where to strike a perched dragon from', () => {
     expect(p.z).toBeCloseTo(-5);
   });
 });
+
+describe('sides to strike a perched dragon from', () => {
+  it('puts the first spots beside its body axis, the nearer side first, and the ends last', async () => {
+    const { perchSides } = await import('../../src/skills/fight_dragon.js');
+    // yaw 0: the body axis runs along z; beside it is along x.
+    const s = perchSides({ x: 0, z: 0 }, 0, { x: 9, z: 1 });
+    expect(s[0].x).toBeCloseTo(5);
+    expect(s[0].z).toBeCloseTo(0);
+    expect(s[1].x).toBeCloseTo(-5);
+    expect(Math.abs(s[2].z)).toBeCloseTo(5);
+    expect(Math.abs(s[3].z)).toBeCloseTo(5);
+  });
+});
