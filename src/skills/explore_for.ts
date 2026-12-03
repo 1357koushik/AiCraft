@@ -146,6 +146,13 @@ export function compass(dx: number, dz: number): string {
 export const STRONGHOLD_FRAME = 'end_portal_frame';
 export const STRONGHOLD_BRICKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'infested_stone_bricks', 'infested_mossy_stone_bricks', 'infested_cracked_stone_bricks'];
 const BRICKS_NEEDED = 6;
+/**
+ * How far around the bot to look for stronghold blocks: the client holds every block of its loaded chunks, so a
+ * stronghold 53 blocks off is known without a tunnel to it (the live run ended that close and looked only 16 out).
+ */
+export const STRONGHOLD_LOOK = 64;
+/** Other spots to dig down at, relative to the first, when the first is refused (lava, water). */
+const DIG_SPOTS: Array<[number, number]> = [[16, 0], [-16, 0], [0, 16], [0, -16]];
 /** Depths to dig down to in turn, looking around after each (strongholds lie roughly between y 50 and y -40). */
 export const STRONGHOLD_DEPTHS = [40, 20, 0, -20, -40];
 
@@ -158,7 +165,7 @@ export function strongholdSign<T extends { name: string }>(hits: T[]): T | null 
 }
 
 /** Looks within `radius` of the bot for a stronghold sign. */
-export function lookForStronghold(bot: Bot, radius = 16): { name: string; position: Vec3 } | null {
+export function lookForStronghold(bot: Bot, radius = STRONGHOLD_LOOK): { name: string; position: Vec3 } | null {
   const reg = (bot.registry as any).blocksByName ?? {};
   const ids = [STRONGHOLD_FRAME, ...STRONGHOLD_BRICKS].map((n) => reg[n]?.id).filter((id) => id !== undefined);
   if (!ids.length || typeof (bot as any).findBlocks !== 'function') return null;
@@ -177,14 +184,30 @@ export async function digForStronghold(ctx: SkillContext, evidence: string[]): P
   const bot = ctx.bot;
   let sign = lookForStronghold(bot);
   if (sign) return sign;
-  for (const y of STRONGHOLD_DEPTHS) {
+  const start = bot.entity.position.clone();
+  // Dig down here; where the way down is refused (lava, water) or blocked, walk to another spot nearby and try there.
+  for (let spot = 0; spot <= DIG_SPOTS.length; spot++) {
     if (ctx.signal.aborted) return null;
-    if (Math.floor(bot.entity.position.y) <= y + 4) continue;
-    const r = await runSkill(descendSkill, ctx, { y });
-    evidence.push(`dug down toward y ${y}: ${r.status}${r.cause ? ` (${r.cause})` : ''}`);
-    sign = lookForStronghold(bot);
-    if (sign) return sign;
-    if (r.status !== 'done') return null;
+    if (spot > 0) {
+      const [dx, dz] = DIG_SPOTS[spot - 1];
+      const walked = await walkXZ(ctx, { walked: 0, last: null }, start.x + dx, start.z + dz, 3, () => false);
+      evidence.push(`trying another spot ${dx} ${dz} from the first: ${walked}`);
+      if (walked === 'aborted') return null;
+    }
+    let refused = false;
+    for (const y of STRONGHOLD_DEPTHS) {
+      if (ctx.signal.aborted) return null;
+      if (Math.floor(bot.entity.position.y) <= y + 4) continue;
+      const r = await runSkill(descendSkill, ctx, { y });
+      evidence.push(`dug down toward y ${y}: ${r.status}${r.cause ? ` (${r.cause})` : ''}`);
+      sign = lookForStronghold(bot);
+      if (sign) return sign;
+      if (r.status !== 'done') {
+        refused = true;
+        break;
+      }
+    }
+    if (!refused) return null; // dug to the last depth here and saw nothing: another spot would not see more
   }
   return null;
 }

@@ -3,7 +3,7 @@ import { Vec3 } from 'vec3';
 import { z } from 'zod';
 import { netherPortalFrame, portalSkill } from '../../src/skills/portal.js';
 import { barterSkill } from '../../src/skills/barter.js';
-import { chooseBaseline, estimateErrorRadius, eyeBudget, eyeDropped, fitEyeRay, intersectRays, locateStrongholdSkill, nextLeg } from '../../src/skills/triangulate.js';
+import { chooseBaseline, estimateErrorRadius, eyeBudget, eyeDropped, fitEyeRay, intersectRays, locateStrongholdSkill, nextLeg, EYE_TIMING } from '../../src/skills/triangulate.js';
 import { exploreForSkill, strongholdSign } from '../../src/skills/explore_for.js';
 import { getPlaces, PlacesMemory, setActivePlaces } from '../../src/memory/places.js';
 import { fightDragonSkill, isDragonPerched } from '../../src/skills/fight_dragon.js';
@@ -33,6 +33,7 @@ vi.mock('../../src/skills/collect_drops.js', async (orig) => ({ ...((await orig(
 vi.mock('../../src/skills/equip.js', async (orig) => ({ ...((await orig()) as any), equipItem: async () => null }));
 
 afterEach(() => setActivePlaces(null));
+EYE_TIMING.settleMs = 0; // the fake eyes drop where they end; nothing to wait for
 
 /** A deterministic wobble in [-1, 1]. */
 const wobble = (i: number) => Math.sin(i * 12.9898) * 0.999;

@@ -45,8 +45,8 @@ export interface EyeSample {
 
 /** Longest walk toward the estimate before throwing again. */
 export const MAX_LEG = 200;
-/** How long a dropped eye takes to fall from where its flight ended and settle on the ground. */
-const EYE_SETTLE_MS = 2000;
+/** How long a dropped eye takes to fall from where its flight ended and settle on the ground (tests set it to 0). */
+export const EYE_TIMING = { settleMs: 2000 };
 /** A leg that moved less than this gets a detour, not another throw from the same spot. */
 export const MIN_LEG_MOVE = 24;
 /** An eye breaks on one throw in five. */
@@ -179,7 +179,7 @@ async function throwAndTrackEye(ctx: SkillContext): Promise<Throw | null> {
   // A surviving eye drops as an item where it ended, in the air: let it fall and settle, then pick it up again. Going
   // for it at once chased the spot in the air, and the live run lost all 14 of its eyes that way.
   if (end) {
-    await sleep(EYE_SETTLE_MS);
+    await sleep(EYE_TIMING.settleMs);
     await pickUpDrops(ctx, { radius: 12, wanted: (n) => n === 'ender_eye', around: new Vec3(end.x, end.y - 6, end.z), windowMs: 10000 }).catch(() => undefined);
   }
   return { ray: fitEyeRay(samples), dropped: eyeDropped(samples), end };
@@ -278,6 +278,13 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
       if (!t) break;
       if (t.dropped && t.end) {
         spot = { x: t.end.x, z: t.end.z };
+        break;
+      }
+      // The eye flew back the way the bot came: the stronghold lies between this throw and the last one.
+      if (t.ray && best && t.ray.dx * best.dx + t.ray.dz * best.dz < 0) {
+        const here = bot.entity.position;
+        spot = { x: (here.x + from.x) / 2, z: (here.z + from.z) / 2 };
+        evidence.push(`the eye turned back: the stronghold is between ${Math.round(from.x)} ${Math.round(from.z)} and here`);
         break;
       }
       if (t.ray && best) {
