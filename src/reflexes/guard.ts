@@ -167,6 +167,12 @@ function stopEverything(bot: Bot): void {
   } catch {
     // not digging
   }
+  // A bow left drawn by an interrupted shot walks at a fifth of the pace: let it go before fleeing or fighting.
+  try {
+    bot.deactivateItem();
+  } catch {
+    // nothing in use
+  }
   bot.clearControlStates();
 }
 

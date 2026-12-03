@@ -60,7 +60,9 @@ export function escapeHeading(blockAt: BlockAt, me: { x: number; y: number; z: n
       // A wall at the feet or the head (a tower) is no way out either: the bot stood running into one in the breath.
       const feet: any = blockAt(Math.floor(x), Math.floor(me.y), Math.floor(z));
       const head: any = blockAt(Math.floor(x), Math.floor(me.y) + 1, Math.floor(z));
-      if (step === 1 && (feet?.boundingBox === 'block' || head?.boundingBox === 'block')) safe = false;
+      const above: any = blockAt(Math.floor(x), Math.floor(me.y) + 2, Math.floor(z));
+      // A one-block step up is fine (the escape jumps it); a wall at the head, or a step with no room above, is not.
+      if (step === 1 && (head?.boundingBox === 'block' || (feet?.boundingBox === 'block' && above?.boundingBox === 'block'))) safe = false;
     }
     if (safe) return { x: dx, z: dz };
   }
@@ -126,6 +128,13 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       } catch {
         // no pathfinder
       }
+      // A drawn bow walks at a fifth of the pace: the ninth live fight stood in the breath "stepping out" for 4 s with
+      // the fight's bow still drawn. Let it go first.
+      try {
+        bot.deactivateItem();
+      } catch {
+        // nothing in use
+      }
       await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
       bot.setControlState('forward', true);
       const until = Date.now() + 800;
@@ -184,12 +193,21 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       } catch {
         // no pathfinder
       }
+      // A drawn bow walks at a fifth of the pace: the ninth live fight stood in the breath "stepping out" for 4 s with
+      // the fight's bow still drawn. Let it go first.
+      try {
+        bot.deactivateItem();
+      } catch {
+        // nothing in use
+      }
       await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
       bot.setControlState('forward', true);
       bot.setControlState('sprint', true);
       const until = Date.now() + 1500;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 100));
+        // Out of a dip: jump the step rather than walk into it.
+        bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
         const p = bot.entity.position;
         if (!hazardAt(p, hazardsOf(bot))) break;
         if (noFloorColumn(blockAt, p.x + dir.x, p.y, p.z + dir.z)) break; // the edge: stop rather than fall

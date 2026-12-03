@@ -42,3 +42,15 @@ describe('breath guard escape into walls', () => {
     expect(out.x).toBeGreaterThan(-0.5);
   });
 });
+
+describe('breath guard steps', () => {
+  it('takes a one-block step up out of a dip, but not a two-block wall', () => {
+    // Floor at 63; to the west (x < 0) the ground is one block higher (a step), with room above.
+    const step = (x: number, y: number) => (y <= 63 || (x < 0 && y === 64) ? solid : air);
+    const out = escapeHeading(step as any, { x: 0.5, y: 64, z: 0.5 }, { x: 2.5, z: 0.5 })!;
+    expect(out.x).toBeCloseTo(-1);
+    const wall = (x: number, y: number) => (y <= 63 || (x < 0 && y <= 65) ? solid : air);
+    const turned = escapeHeading(wall as any, { x: 0.5, y: 64, z: 0.5 }, { x: 2.5, z: 0.5 })!;
+    expect(turned.x).toBeGreaterThan(-0.5);
+  });
+});
