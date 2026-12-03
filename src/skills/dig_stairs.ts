@@ -194,6 +194,8 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
   let prev: Cell | null = null;
   let lastUnsafe = '';
   let leftWater = false;
+  const blocked = new Set<string>();
+  let lastStuck = '';
   for (let steps = 0; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     // A reflex (eating, a fight in the tunnel) clears the controls: wait for it, or the step times out under it (a seed
@@ -206,6 +208,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     let used: { dx: number; dz: number } = { dx: 0, dz: 0 };
     for (const h of tunnelHeadings(at, target.x + 0.5, target.z + 0.5)) {
       if (prev && at.x + h.dx === prev.x && at.z + h.dz === prev.z) continue;
+      if (blocked.has(`${at.x + h.dx},${at.z + h.dz}`)) continue;
       for (const dy of wantDy === 0 ? [0] : [wantDy, 0]) {
         const p = tunnelStep(blockAt, at, h, dy as -1 | 0 | 1);
         if ('unsafe' in p) {
@@ -230,7 +233,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
         continue;
       }
     }
-    if (!plan) return { steps, stop: 'unsafe', detail: lastUnsafe };
+    if (!plan) return { steps, stop: blocked.size ? 'stuck' : 'unsafe', detail: blocked.size ? `${lastStuck}; no other way round` : lastUnsafe };
     for (const c of plan.clear) {
       const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
       if (!b || !isSolid(b as any)) continue;
@@ -284,7 +287,14 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
       if (f.x === plan.floor.x && f.z === plan.floor.z) break;
     }
     const f = feet();
-    if (f.x !== plan.floor.x || f.z !== plan.floor.z) return { steps, stop: 'stuck', detail: `did not step into ${plan.floor.x} ${plan.floor.y + 1} ${plan.floor.z} (at ${f.x} ${f.y} ${f.z}, heading ${used.dx} ${used.dz})` };
+    if (f.x !== plan.floor.x || f.z !== plan.floor.z) {
+      // Something keeps the bot out of that cell (lava running in, a mob, a block it cannot see): go round it. Two
+      // sea-floor tunnels on seed 20261109 ended 257 and 322 blocks in at one such cell.
+      blocked.add(`${plan.floor.x},${plan.floor.z}`);
+      lastStuck = `did not step into ${plan.floor.x} ${plan.floor.y + 1} ${plan.floor.z} (at ${f.x} ${f.y} ${f.z}, heading ${used.dx} ${used.dz})`;
+      if (blocked.size > 8) return { steps, stop: 'stuck', detail: lastStuck };
+      continue;
+    }
     prev = at;
   }
   return { steps: maxSteps, stop: 'limit' };
