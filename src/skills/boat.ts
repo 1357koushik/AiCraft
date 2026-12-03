@@ -1,4 +1,5 @@
 import type { Bot } from 'mineflayer';
+import { pickUpDrops } from './collect_drops.js';
 import { Vec3 } from 'vec3';
 import { body } from '../reflexes/body.js';
 import { SkillContext } from './contract.js';
@@ -201,11 +202,15 @@ export async function crossWaterByBoat(
   await sleep(150);
   if (!ctx.signal.aborted && !body.reflexActive && boat?.isValid !== false && boat.position.distanceTo(bot.entity.position) <= 4) {
     try {
+      const at = boat.position.clone();
       for (let hit = 0; hit < 4 && boat.isValid !== false; hit++) {
         await bot.lookAt(boat.position.offset(0, 0.3, 0), true);
         bot.attack(boat);
         await sleep(150);
       }
+      // The broken boat drops as an item: take it back, or the next water is crossed swimming (seed 42's stronghold
+      // search lost its only boat this way and spent its run stuck in the sea).
+      await pickUpDrops(ctx, { radius: 6, around: at, wanted: (n) => /_boat$|_raft$/.test(n), windowMs: 4000 }).catch(() => undefined);
     } catch {
       // boat may stay in water
     }
