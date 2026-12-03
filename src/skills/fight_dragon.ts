@@ -30,6 +30,9 @@ const Args = z.object({
 });
 type DragonArgs = z.infer<typeof Args>;
 
+/** How far from the centre the bot waits and shoots from (the towers stand about 40 out). */
+const POST_RADIUS = 20;
+
 /** How far the bot keeps from a perched dragon when it does not melee it. */
 const PERCH_KEEP_OFF = 16;
 
@@ -428,6 +431,18 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     // From the arrival platform, the island is across the void: go_to bridges and walks it (phase8_end_walk), which
     // the plain travel below cannot. The first live run stood on the platform for 15 minutes without it.
     let islandTries = 0;
+    /** The waiting post: POST_RADIUS out from the centre on the bot's side, between the fountain and the towers. */
+    const toPost = async () => {
+      const p = bot.entity.position;
+      const n = Math.hypot(p.x, p.z);
+      if (Math.abs(n - POST_RADIUS) <= 4) {
+        await sleep(400);
+        return;
+      }
+      const ux = n > 0.5 ? p.x / n : 1;
+      const uz = n > 0.5 ? p.z / n : 0;
+      await travel(ctx, ux * POST_RADIUS, Math.round(p.y), uz * POST_RADIUS, 3, 6000);
+    };
     const offIsland = () => inEnd && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10;
     const toIsland = async () => {
       islandTries++;
@@ -649,10 +664,18 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
             }
             await toIsland();
           }
-          else await travel(ctx, 0, 64, 0, 12);
+          else await toPost();
           continue;
         }
-        await sleep(500);
+        await toPost();
+        continue;
+      }
+      // Off the fountain whenever the dragon is about: it lands there, on whoever stands on it (a fight shooting from
+      // the fountain was killed by it coming down to perch).
+      const flatFromCentre = Math.hypot(bot.entity.position.x, bot.entity.position.z);
+      if (!args.perchMelee && flatFromCentre < POST_RADIUS - 6 && !nearestCloud(bot, 2)) {
+        note('off_fountain', 'too near the fountain, where the dragon lands: moving out');
+        await toPost();
         continue;
       }
       if (!isDragonPerched(dragon.position, fountainY ?? 64)) {
@@ -775,12 +798,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         }
         await sleep(300);
       } else {
-        // Wait near the center fountain for the next perch phase.
-        if (Math.hypot(bot.entity.position.x, bot.entity.position.z) > 12) {
-          await travel(ctx, 0, Math.round(bot.entity.position.y), 0, 6);
-        } else {
-          await sleep(400);
-        }
+        await toPost();
       }
     }
 
