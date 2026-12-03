@@ -136,6 +136,26 @@ function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: nu
   return out;
 }
 
+/**
+ * The position of the dragon when it flies close to the bot at about its height and is not perched at the centre
+ * (beside a perched dragon the fight keeps hitting it, which stills its wings), else null.
+ */
+export function swoopingDragon(bot: Bot): { x: number; y: number; z: number } | null {
+  const me = bot.entity.position;
+  for (const e of Object.values(bot.entities ?? {}) as any[]) {
+    if (e?.name !== 'ender_dragon' || !e.position) continue;
+    const p = e.position;
+    const perched = Math.hypot(p.x, p.z) <= 8 && p.y <= 72;
+    if (perched) return null;
+    const flat = Math.hypot(p.x - me.x, p.z - me.z);
+    if (flat <= SWOOP_CLEAR && p.y - me.y >= -4 && p.y - me.y <= 8) return p;
+  }
+  return null;
+}
+
+/** How close (flat) a flying dragon may come before the bot gets clear of it. */
+const SWOOP_CLEAR = 10;
+
 /** Reads the hazards around the bot from its entity list. */
 function hazardsOf(bot: Bot): Hazard[] {
   const out: Hazard[] = [];
@@ -250,6 +270,16 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     // still to shoot took one square on and lost 20 health in 3 s in the cloud it left.
     const incoming = incomingFireball(bot, fireballSeen);
     if (incoming) return sidestep(incoming);
+    // A dragon flying low past the bot throws it: its wing pushes pile up on the server and arrive as one big velocity
+    // (logged at 3.9 sideways and 2.2 up with the dragon 2-4 blocks off, then a fatal fall). Keep clear of a flying one.
+    const swoop = swoopingDragon(bot);
+    if (swoop) {
+      const away = escapeHeading(blockAt, me, swoop);
+      if (away) {
+        onEvent({ reflex: 'breath', detail: 'the dragon is flying low close by: getting clear' });
+        return sidestep(away);
+      }
+    }
     const h = hazardAt(me, hazardsOf(bot));
     if (!h) return;
     const dir = escapeHeading(blockAt, me, h.pos);

@@ -54,3 +54,15 @@ describe('breath guard steps', () => {
     expect(turned.x).toBeGreaterThan(-0.5);
   });
 });
+
+describe('low-flying dragon', () => {
+  it('flags a flying dragon close by at about the bot height, but not a perched one or a high one', async () => {
+    const { swoopingDragon } = await import('../../src/reflexes/breath_guard.js');
+    const { Vec3 } = await import('vec3');
+    const bot = (dragon: [number, number, number]) => ({ entity: { position: new Vec3(-14, 61, -14) }, entities: { 1: { name: 'ender_dragon', position: new Vec3(...dragon) } } }) as any;
+    expect(swoopingDragon(bot([-14, 63, -17]))).not.toBeNull();
+    expect(swoopingDragon(bot([0, 65, 0]))).toBeNull(); // perched at the centre
+    expect(swoopingDragon(bot([-14, 90, -17]))).toBeNull(); // high overhead
+    expect(swoopingDragon(bot([30, 63, 30]))).toBeNull(); // far
+  });
+});
