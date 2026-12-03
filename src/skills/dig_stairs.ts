@@ -3,6 +3,7 @@ import { runSkill, SkillContext } from './contract.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { goTo, sleep } from './world.js';
+import { body } from '../reflexes/body.js';
 import { goals } from 'mineflayer-pathfinder';
 import { pickBridgeBlock } from './void_bridge.js';
 
@@ -195,6 +196,9 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
   let leftWater = false;
   for (let steps = 0; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
+    // A reflex (eating, a fight in the tunnel) clears the controls: wait for it, or the step times out under it (a seed
+    // 20261109 tunnel stopped 322 blocks in with the next cell dug and the floor sound).
+    if (body.reflexActive) await body.waitForRelease(ctx.signal);
     const at = feet();
     if (Math.hypot(target.x + 0.5 - (at.x + 0.5), target.z + 0.5 - (at.z + 0.5)) <= range && Math.abs(target.y - at.y) <= 2) return { steps, stop: 'arrived' };
     const wantDy: -1 | 0 | 1 = at.y > target.y ? -1 : at.y < target.y ? 1 : 0;
@@ -240,7 +244,13 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     }
     const dest = new Vec3(plan.floor.x + 0.5, plan.floor.y + 1, plan.floor.z + 0.5);
     const up = plan.floor.y + 1 > at.y;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      if (body.reflexActive) {
+        await body.waitForRelease(ctx.signal);
+        attempt--;
+        if (ctx.signal.aborted) break;
+        continue;
+      }
       // Gravel or sand may have dropped into the cut since it was dug (157 blocks in, a seed 20261109 tunnel stalled so).
       if (attempt >= 2) {
         for (const c of plan.clear) {
@@ -256,7 +266,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
       }
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
       bot.setControlState('forward', true);
-      if (up) bot.setControlState('jump', true);
+      if (up || attempt >= 3) bot.setControlState('jump', true);
       const until = Date.now() + 1500;
       while (Date.now() < until && !ctx.signal.aborted) {
         const p = bot.entity.position;
