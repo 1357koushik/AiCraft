@@ -21,8 +21,17 @@ import { sleep } from './world.js';
 const Args = z.object({
   timeoutSec: z.number().int().min(30).max(1800).default(360),
   crystalsOnly: z.boolean().default(false),
+  /**
+   * Strike the perched dragon in melee. Off by default: beside a perched dragon its wing pushes pile up on the server
+   * and throw the bot 40-76 blocks, mostly sideways, which no water clutch can catch reliably; most live deaths came
+   * so. Off, the bot keeps clear of the perch and shoots the dragon in flight (a perched one ignores arrows anyway).
+   */
+  perchMelee: z.boolean().default(false),
 });
 type DragonArgs = z.infer<typeof Args>;
+
+/** How far the bot keeps from a perched dragon when it does not melee it. */
+const PERCH_KEEP_OFF = 16;
 
 /** How long the dragon must hold its height on the fountain before the bot moves in. */
 const SEATED_MS = 1000;
@@ -665,6 +674,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         // A perched dragon takes off after about 50 damage, and whoever stands in its wings goes up with it: three live
         // fights were carried 40-65 blocks up and fell. Once it has taken PERCH_DAMAGE since landing, or starts to rise,
         // get clear and let it go.
+        if (!args.perchMelee) {
+          if (d < PERCH_KEEP_OFF) {
+            note('perch_off', 'the dragon is perched: keeping clear until it flies again');
+            await retreatFrom(ctx, dragon.position, 1200);
+          } else await sleep(300);
+          continue;
+        }
         const hp = dragonHealth(dragon);
         if (perchStartHealth === null && hp !== null) perchStartHealth = hp;
         perchStartedAt ??= Date.now();
