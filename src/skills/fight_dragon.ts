@@ -26,6 +26,10 @@ type DragonArgs = z.infer<typeof Args>;
 
 /** Damage in one perch after which the bot gets clear of the dragon's take-off, and how far clear. */
 const PERCH_DAMAGE = 40;
+/** Between swings at the perched dragon: just over its 10-tick hurt window (a full sword swing is 12.5 ticks). */
+const STRIKE_EVERY_MS = 520;
+/** Not striking, the bot keeps at least this far from the dragon: inside it, the wing pushes stack up. */
+const WING_CLEAR = 12;
 /** How long into a perch the bot strikes before keeping clear of the coming take-off. */
 const PERCH_STRIKE_MS = 20000;
 const TAKEOFF_CLEAR = 12;
@@ -577,6 +581,8 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         // Its head bites whoever stands at it: the fourth live fight lost 19 health in 5 s swinging there. Back off
         // and eat a golden apple (absorption, regeneration) before going in again.
         if (bot.health <= RETREAT_HEALTH) {
+          // Out of the wings first (pushes stack while it is not being hit), then heal.
+          for (let i = 0; i < 6 && bot.entity.position.distanceTo(dragon.position) < WING_CLEAR && !ctx.signal.aborted && !dropAhead(bot, bot.entity.position.x - dragon.position.x, bot.entity.position.z - dragon.position.z); i++) await retreatFrom(ctx, dragon.position, 600);
           await retreatAndHeal(ctx, dragon.position, evidence);
           continue;
         }
@@ -604,7 +610,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           await bestWeaponInHand(bot);
           await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true, reach: STRIKE_REACH });
           note('strike', `struck the perched dragon (${swings} swings); dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
-          await sleep(650);
+          // Its wings push whoever is near every tick, outward and up, except for the 10 ticks after it is hurt: a swing
+          // every ~11 ticks keeps that window nearly closed. At 13 ticks the pushes stacked and threw bots 60 blocks up.
+          await sleep(STRIKE_EVERY_MS);
         }
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 60) {
         // In flight is the time to use the bow (a perched dragon shrugs arrows off), at any range it reaches.
