@@ -235,6 +235,9 @@ export function foodFor(bot: any): string {
   return best?.item ?? 'cooked_beef';
 }
 
+/** hunt's search radius: the herd counted for food must be the one hunt will touch. */
+const HUNT_RADIUS = 46;
+
 /** The raw meat each farm animal drops, and every cooked meat. */
 const RAW_FROM: Record<string, string> = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
 export const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken'];
@@ -269,11 +272,13 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     }
     const left = target - held(bot, COOKED_MEATS);
     if (left <= 0) break;
-    const best = Object.entries(herdsNear(bot, 64)).filter(([k, n]) => n > 1 && !exhausted.has(k)).sort((a, b) => b[1] - a[1])[0];
+    // Within hunt's own search radius: counted out to 64 the herd looked bigger than hunt would touch, and it refused.
+    const spareable = () => Object.entries(herdsNear(bot, HUNT_RADIUS)).filter(([k, n]) => n > 1 && !exhausted.has(k)).sort((a, b) => b[1] - a[1]);
+    const best = spareable()[0];
     if (!best) {
       if (walks >= 6) break;
       const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96]][walks++];
-      const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(herdsNear(bot, 48)).some((n) => n > 1));
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.entries(herdsNear(bot, HUNT_RADIUS)).some(([k, n]) => n > 1 && !exhausted.has(k)));
       job.evidence.push(`no farm animals to spare in sight; walked out ${dx} ${dz}: ${w}`);
       exhausted.clear();
       continue;
