@@ -24,6 +24,9 @@ const Args = z.object({
 });
 type DragonArgs = z.infer<typeof Args>;
 
+/** How long the dragon must hold its height on the fountain before the bot moves in. */
+const SEATED_MS = 1500;
+
 /** Damage in one perch after which the bot gets clear of the dragon's take-off, and how far clear. */
 const PERCH_DAMAGE = 40;
 /** Between swings at the perched dragon: just over its 10-tick hurt window (a full sword swing is 12.5 ticks). */
@@ -388,6 +391,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     let lastDragonY: number | null = null;
     /** When the current perch began. */
     let perchStartedAt: number | null = null;
+    /** The perched dragon's height and since when it has held it, to tell it has sat down. */
+    let seatY: number | null = null;
+    let seatSince = 0;
     // Shots at each crystal that did not break it. A caged crystal (iron bars) stops arrows: after MAX_CRYSTAL_SHOTS
     // it is left standing, since the dragon dies without it, at worst healing a little near that tower.
     const crystalShots = new Map<number, number>();
@@ -639,6 +645,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       if (!isDragonPerched(dragon.position, fountainY ?? 64)) {
         perchStartHealth = null;
         perchStartedAt = null;
+        seatY = null;
         // Just lifted off and still close: keep clear of its wings while it climbs.
         if (lastDragonY !== null && dragon.position.y - lastDragonY > 0.25 && dragon.position.distanceTo(bot.entity.position) < TAKEOFF_CLEAR) {
           note('takeoff', 'the dragon is climbing close by: getting clear');
@@ -657,6 +664,18 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         const hp = dragonHealth(dragon);
         if (perchStartHealth === null && hp !== null) perchStartHealth = hp;
         perchStartedAt ??= Date.now();
+        // Still landing (coming down onto the fountain, not yet seated): its wings hurt as well as push then, and a fight
+        // that walked in during the landing went from 20 health to dead in 4 s. Hold off until it has sat still a moment.
+        if (seatY === null || Math.abs(dragon.position.y - seatY) > 0.2) {
+          seatY = dragon.position.y;
+          seatSince = Date.now();
+        }
+        if (Date.now() - seatSince < SEATED_MS) {
+          note('landing', 'the dragon is still landing: holding off');
+          if (d < WING_CLEAR) await retreatFrom(ctx, dragon.position, 800);
+          else await sleep(200);
+          continue;
+        }
         // Its take-off pushes whoever is near on its first tick, before any sign of it; live take-offs came 30 to 47 s
         // after landing. Strike only in the first PERCH_STRIKE_MS, then keep well clear until it leaves.
         if (Date.now() - perchStartedAt > PERCH_STRIKE_MS) {
