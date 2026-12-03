@@ -49,6 +49,8 @@ export const MAX_LEG = 200;
 export const EYE_TIMING = { settleMs: 2000 };
 /** A leg that moved less than this gets a detour, not another throw from the same spot. */
 export const MIN_LEG_MOVE = 24;
+/** Farther than this from the estimate, the search does not dig down where it stands. */
+const FAR_FROM_TARGET = 150;
 /** An eye breaks on one throw in five. */
 export const EYE_LOSS = 0.2;
 /** An eye's flight wobbles; a fitted direction is trusted to about this many degrees. */
@@ -305,6 +307,12 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
     if (!target) return { status: 'partial', cause: 'no_progress', message: 'No usable estimate of the stronghold.', evidence };
     const arrive = await walkXZ(ctx, walk, target.x, target.z, 4, () => false);
     if (arrive === 'aborted') return interrupted();
+    // Far from where the eyes point, digging down sees nothing of it (seed 42 dug 1,838 blocks short).
+    const short = Math.hypot(bot.entity.position.x - target.x, bot.entity.position.z - target.z);
+    if (short > FAR_FROM_TARGET) {
+      places.setNamed('stronghold_estimate', { x: Math.round(target.x), y: Math.floor(bot.entity.position.y), z: Math.round(target.z) });
+      return { status: 'partial', cause: 'unreachable', message: `The eyes point to about x=${Math.round(target.x)}, z=${Math.round(target.z)}, but the walk there stopped ${short.toFixed(0)} blocks short (${arrive}). Remembered as "stronghold_estimate".`, fix: 'clear or bridge the way (water: carry a boat) and run locate_stronghold or explore_for {target: "stronghold"} again', evidence };
+    }
     const sign = await digForStronghold(ctx, evidence);
     if (ctx.signal.aborted) return interrupted();
     const used = startEyes - eyes(bot);
