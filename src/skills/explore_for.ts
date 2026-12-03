@@ -4,7 +4,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';
 import { runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { descendSkill } from './descend.js';
-import { goTo } from './world.js';
+import { goTo, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 
@@ -228,6 +228,22 @@ export type WalkEnd = 'arrived' | 'stopped' | 'no_path' | 'stuck' | 'aborted' | 
  * Walks to within `range` blocks (flat) of x, z in legs of at most LEG blocks. `stop` is asked about once a
  * second and a true answer ends the walk early ('stopped').
  */
+/** Walks and jumps by hand toward (x, z), then to its left and right, about a second each. */
+async function stepOffByHand(bot: Bot, x: number, z: number): Promise<void> {
+  const p0 = bot.entity.position;
+  const base = Math.atan2(-(x - p0.x), -(z - p0.z));
+  for (const turn of [0, Math.PI / 2, -Math.PI / 2]) {
+    const start = bot.entity.position.clone();
+    await bot.look(base + turn, 0, true);
+    bot.setControlState('forward', true);
+    bot.setControlState('jump', true);
+    await sleep(1000);
+    bot.clearControlStates();
+    await sleep(150);
+    if (bot.entity.position.distanceTo(start) >= 1.5) return;
+  }
+}
+
 export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number, range: number, stop: () => boolean): Promise<WalkEnd> {
   const bot = ctx.bot;
   const flatTo = (tx: number, tz: number) => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz);
@@ -276,8 +292,15 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       // Unless there is no way around: out of a pit or a ravine, digging is the only way (the live stronghold search
       // stood at the bottom of one for six minutes, throwing eye after eye).
       if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly) {
+        const before = bot.entity.position.clone();
         ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
         r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);
+        // Not even one block moved: the pathfinder will not plan from this spot (the stronghold search stood 20 minutes
+        // beside a ruined portal's lava and water). Step off it by hand, toward the waypoint, then to each side.
+        if (!r.ok && bot.entity.position.distanceTo(before) < 1 && !ctx.signal.aborted) {
+          await stepOffByHand(bot, wx, wz);
+          ctx.log(`[explore_for] stepped off by hand to ${bot.entity.position.floored()}`);
+        }
       }
     } finally {
       ctx.signal.removeEventListener('abort', onParent);
