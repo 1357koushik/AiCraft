@@ -12,11 +12,11 @@ describe('what a perched dragon is hit on', () => {
 });
 
 describe('where to strike a perched dragon from', () => {
-  it('stands 3.5 blocks from its centre on the bot side', async () => {
+  it('stands 5 blocks from its centre on the bot side', async () => {
     const { perchApproach } = await import('../../src/skills/fight_dragon.js');
-    expect(perchApproach({ x: 0, y: 64, z: 0 }, { x: 20, z: 0 })).toEqual({ x: 3.5, z: 0 });
+    expect(perchApproach({ x: 0, y: 64, z: 0 }, { x: 20, z: 0 })).toEqual({ x: 5, z: 0 });
     const p = perchApproach({ x: 0, y: 64, z: 0 }, { x: 0, z: -9 });
     expect(p.x).toBeCloseTo(0);
-    expect(p.z).toBeCloseTo(-3.5);
+    expect(p.z).toBeCloseTo(-5);
   });
 });

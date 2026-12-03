@@ -37,11 +37,14 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
   let armed = false;
   let placed = false;
   let busy = false;
+  /** Bucket in hand and looking straight down: from here on the reflex only uses the bucket, with no waits. */
+  let ready = false;
 
   const reset = () => {
     topY = null;
     armed = false;
     placed = false;
+    ready = false;
   };
 
   const onTick = async () => {
@@ -76,6 +79,16 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     if (!shouldClutch(fall, bot.health)) return;
     const water = bot.inventory.items().find((i) => i.name === 'water_bucket');
     if (!water && !placed) return;
+    const height = e.position.y - ground;
+    // The last ticks: no awaits, so no tick is lost. At terminal speed the bot covers about 4 blocks a tick, and the
+    // live fight once put the water down at 0.0 blocks up, too late. From the predicted reach on, use the bucket every
+    // tick (out of reach it does nothing) until the bot lands.
+    if (armed && ready && bot.heldItem?.name === 'water_bucket' && height <= PLACE_REACH - (e.velocity?.y ?? 0) * 2) {
+      bot.activateItem();
+      if (!placed) onEvent({ reflex: 'fall', detail: `water going down at ${Math.floor(e.position.x)} ${ground} ${Math.floor(e.position.z)}, ${height.toFixed(1)} blocks up` });
+      placed = true;
+      return;
+    }
     busy = true;
     try {
       if (!armed) {
@@ -91,13 +104,7 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
       }
       if (water && bot.heldItem?.name !== 'water_bucket') await bot.equip(water, 'hand').catch(() => undefined);
       await bot.look(bot.entity.yaw, -Math.PI / 2, true);
-      // Within reach of the landing block: put the water down (again each tick until it shows).
-      if (!placed && e.position.y - ground <= PLACE_REACH + 0.5) {
-        bot.activateItem();
-        // The water may land in the same tick as the bot: scoop up after landing either way.
-        placed = true;
-        onEvent({ reflex: 'fall', detail: `water put down at ${Math.floor(e.position.x)} ${ground} ${Math.floor(e.position.z)}, ${(e.position.y - ground).toFixed(1)} blocks up` });
-      }
+      ready = bot.heldItem?.name === 'water_bucket';
     } finally {
       busy = false;
     }

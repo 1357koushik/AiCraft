@@ -33,12 +33,19 @@ export function dragonHealth(dragon: any): number | null {
   return typeof h === 'number' ? Math.round(h) : null;
 }
 
-/** Where to stand to strike a perched dragon: 3.5 blocks from its centre, on the bot's side. */
+/**
+ * Where to stand to strike a perched dragon: PERCH_STAND blocks from its centre, on the bot's side, and the farthest
+ * from its centre a swing still lands. The server takes a hit up to 6 blocks from the struck part's box; the body's box
+ * reaches about 2.5 blocks out, so 5 blocks off is in reach. Closer was inside the body: the last live fight stood at 5
+ * blocks for 20 s waiting to get to 4.2 and never swung.
+ */
+const PERCH_STAND = 5;
+const STRIKE_REACH = 6.5;
 export function perchApproach(dragon: { x: number; y: number; z: number }, me: { x: number; z: number }): { x: number; z: number } {
   const dx = me.x - dragon.x;
   const dz = me.z - dragon.z;
   const n = Math.hypot(dx, dz) || 1;
-  return { x: dragon.x + (dx / n) * 3.5, z: dragon.z + (dz / n) * 3.5 };
+  return { x: dragon.x + (dx / n) * PERCH_STAND, z: dragon.z + (dz / n) * PERCH_STAND };
 }
 
 /** Sprints straight away from `from` for up to `ms`, stopping at an edge. */
@@ -329,6 +336,11 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         evidence.push(`crystals broken: ${crystalsBroken}`);
         return { status: 'failed', cause: 'unknown', message: `Left the End mid-fight (died or was sent back) after breaking ${crystalsBroken} crystal(s).`, evidence };
       }
+      // A reflex holds the body (a water clutch mid-fall, a step out of breath): looking or moving now would undo it.
+      if (body.reflexActive) {
+        await sleep(100);
+        continue;
+      }
       // 1. Dodge dragon breath clouds immediately.
       const breath = nearestBreathCloud(bot);
       if (breath) {
@@ -366,7 +378,8 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         note(`crystal_${crystal.id}`, `crystal at ${crystal.position.floored()}, ${d.toFixed(0)} blocks: ${mode}`);
         if (mode === 'bow') {
           if (!(await equipItem(bot, 'bow', 'hand'))) {
-            if (await shootBowAt(bot, crystal, 1100, { longRange: true, stopIf: () => body.reflexActive })) {
+            // After a first round of misses (the tower's edge in the way), lob the arrows so they come down onto it.
+            if (await shootBowAt(bot, crystal, 1100, { longRange: true, stopIf: () => body.reflexActive, aimFrac: 0.9, lob: (crystalShots.get(crystal.id) ?? 0) >= MAX_CRYSTAL_SHOTS })) {
               for (let i = 0; i < 8 && !isCrystalGone(bot, crystal) && !ctx.signal.aborted; i++) {
                 await sleep(100);
               }
@@ -379,11 +392,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
                 // Arrows from close under a tower clip its top edge: after the first misses, step back for a flatter
                 // line (40 blocks out, toward the centre) before giving up (half the live fight's crystals were left).
                 if (shots === MAX_CRYSTAL_SHOTS) {
-                  const c = crystal.position;
-                  const n = Math.hypot(c.x, c.z) || 1;
-                  const back = { x: c.x - (c.x / n) * 40, z: c.z - (c.z / n) * 40 };
-                  evidence.push(`${shots} shots missed the end_crystal at ${c.floored()}: stepping back to ${Math.round(back.x)} ${Math.round(back.z)} for a flatter line`);
-                  await travel(ctx, back.x, Math.floor(bot.entity.position.y), back.z, 4, 6000);
+                  evidence.push(`${shots} flat shots missed the end_crystal at ${crystal.position.floored()}: lobbing the next ones`);
                 } else if (shots >= 2 * MAX_CRYSTAL_SHOTS) {
                   skipped.add(crystal.id);
                   evidence.push(`left the end_crystal at ${crystal.position.floored()} after ${shots} shots did not break it${crystalCaged((p) => bot.blockAt(p), crystal.position) ? ' (caged)' : ''}`);
@@ -480,7 +489,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           note('perch_cloud', 'dragon breath at the attack spot: waiting it out');
           if (Math.hypot(bot.entity.position.x - cloud.position.x, bot.entity.position.z - cloud.position.z) < 10) await retreatFrom(ctx, cloud.position, 1200);
           else await sleep(300);
-        } else if (d > 4.2) {
+        } else if (d > STRIKE_REACH) {
           const sy = Math.floor(bot.entity.position.y);
           await travel(ctx, spot.x, sy, spot.z, 1.5, 4000);
         } else {

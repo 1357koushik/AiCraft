@@ -172,7 +172,7 @@ function arrowAt(pitch: number, horiz: number): { dy: number; ticks: number } | 
  * Yaw and pitch (mineflayer's convention) that put a full-draw arrow from `from` onto `target`, leading a target that
  * moves at `targetVel` blocks per tick; null when no angle reaches it. The flat arc is chosen (shortest flight).
  */
-export function bowAim(from: Vec3, target: Vec3, targetVel?: Vec3): { yaw: number; pitch: number; ticks: number } | null {
+export function bowAim(from: Vec3, target: Vec3, targetVel?: Vec3, lob = false): { yaw: number; pitch: number; ticks: number } | null {
   let aimAt = target;
   let solution: { yaw: number; pitch: number; ticks: number } | null = null;
   for (let round = 0; round < 4; round++) {
@@ -193,12 +193,26 @@ export function bowAim(from: Vec3, target: Vec3, targetVel?: Vec3): { yaw: numbe
     }
     if (best < dy) return null;
     const startLo = lo;
-    lo = Math.max(startLo, -Math.PI / 2 + 0.01);
-    for (let i = 0; i < 50; i++) {
-      const mid = (lo + hi) / 2;
-      const r = arrowAt(mid, horiz);
-      if (r && r.dy < dy) lo = mid;
-      else hi = mid;
+    if (lob) {
+      // The high arc: between the angle that reaches highest and straight up, the height at `horiz` falls with pitch.
+      // An arrow on it comes down onto the target from above, over an edge a flat shot would clip (End crystal towers).
+      let a = hi;
+      let b = Math.PI / 2 - 0.01;
+      for (let i = 0; i < 50; i++) {
+        const mid = (a + b) / 2;
+        const r = arrowAt(mid, horiz);
+        if (r && r.dy >= dy) a = mid;
+        else b = mid;
+      }
+      hi = a;
+    } else {
+      lo = Math.max(startLo, -Math.PI / 2 + 0.01);
+      for (let i = 0; i < 50; i++) {
+        const mid = (lo + hi) / 2;
+        const r = arrowAt(mid, horiz);
+        if (r && r.dy < dy) lo = mid;
+        else hi = mid;
+      }
     }
     const r = arrowAt(hi, horiz);
     if (!r) return null;
@@ -213,14 +227,14 @@ export function bowAim(from: Vec3, target: Vec3, targetVel?: Vec3): { yaw: numbe
  * Draws a held bow and shoots `target`, aiming with bowAim from the bot's eyes at the target's upper body and leading it
  * by its velocity. Out to 28 blocks, or 60 with `longRange` (End crystals, a far blaze); false when out of reach.
  */
-export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050, opts: { longRange?: boolean; stopIf?: () => boolean } = {}): Promise<boolean> {
+export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050, opts: { longRange?: boolean; stopIf?: () => boolean; lob?: boolean; aimFrac?: number } = {}): Promise<boolean> {
   if (!hasBowAndArrows(bot) || !target?.position || (target as any).isValid === false) return false;
   const dist = target.position.distanceTo(bot.entity.position);
   if (dist < 4 || dist > (opts.longRange ? 60 : 28)) return false;
   const aim = () => {
     const eye = bot.entity.position.offset(0, EYE_HEIGHT, 0);
-    const point = target.position.offset(0, (target.height ?? 1.8) * 0.7, 0);
-    return bowAim(eye, point, (target as any).velocity);
+    const point = target.position.offset(0, (target.height ?? 1.8) * (opts.aimFrac ?? 0.7), 0);
+    return bowAim(eye, point, (target as any).velocity, opts.lob);
   };
   const first = aim();
   if (!first) return false;
