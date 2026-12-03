@@ -25,7 +25,7 @@ const Args = z.object({
 type DragonArgs = z.infer<typeof Args>;
 
 /** How long the dragon must hold its height on the fountain before the bot moves in. */
-const SEATED_MS = 1500;
+const SEATED_MS = 1000;
 
 /** Damage in one perch after which the bot gets clear of the dragon's take-off, and how far clear. */
 const PERCH_DAMAGE = 40;
@@ -666,11 +666,13 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         perchStartedAt ??= Date.now();
         // Still landing (coming down onto the fountain, not yet seated): its wings hurt as well as push then, and a fight
         // that walked in during the landing went from 20 health to dead in 4 s. Hold off until it has sat still a moment.
-        if (seatY === null || Math.abs(dragon.position.y - seatY) > 0.2) {
+        if (seatY === null || Math.abs(dragon.position.y - seatY) > 0.6) {
           seatY = dragon.position.y;
           seatSince = Date.now();
         }
-        if (Date.now() - seatSince < SEATED_MS) {
+        // Low on the fountain is seated; elsewhere it must have held its height a moment (a seated dragon bobs a little).
+        const onFountain = fountainY !== null && dragon.position.y <= fountainY + 3;
+        if (!onFountain && Date.now() - seatSince < SEATED_MS) {
           note('landing', 'the dragon is still landing: holding off');
           if (d < WING_CLEAR) await retreatFrom(ctx, dragon.position, 800);
           else await sleep(200);
