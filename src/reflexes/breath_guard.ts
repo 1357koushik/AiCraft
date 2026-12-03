@@ -145,7 +145,7 @@ export function swoopingDragon(bot: Bot): { x: number; y: number; z: number } | 
   for (const e of Object.values(bot.entities ?? {}) as any[]) {
     if (e?.name !== 'ender_dragon' || !e.position) continue;
     const p = e.position;
-    const perched = Math.hypot(p.x, p.z) <= 8 && p.y <= 72;
+    const perched = Math.hypot(p.x, p.z) <= 3.5 && p.y <= 72;
     if (perched) return null;
     const flat = Math.hypot(p.x - me.x, p.z - me.z);
     if (flat <= SWOOP_CLEAR && p.y - me.y >= -4 && p.y - me.y <= 8) return p;
@@ -167,7 +167,7 @@ export function diveAcross(bot: Bot, seen: { pos: Vec3 | null }): { x: number; z
   const prev = seen.pos;
   seen.pos = e.position.clone();
   const p = e.position;
-  if (!prev || (Math.hypot(p.x, p.z) <= 8 && p.y <= 72)) return null;
+  if (!prev || (Math.hypot(p.x, p.z) <= 3.5 && p.y <= 72)) return null;
   const flat = Math.hypot(p.x - me.x, p.z - me.z);
   if (flat > DIVE_WATCH || p.y - me.y < -4 || p.y - me.y > 12 || flat >= Math.hypot(prev.x - me.x, prev.z - me.z)) return null;
   const vx = p.x - prev.x;

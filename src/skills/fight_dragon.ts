@@ -178,8 +178,12 @@ export const MAX_CRYSTAL_SHOTS = 5;
 export const BRIDGE_SCAFFOLDS = ['cobblestone', 'end_stone', 'netherrack', 'dirt', 'oak_planks', 'stone'] as const;
 const FLUID_OR_AIR = /^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava)$/;
 
+/**
+ * True when the dragon sits on the exit fountain. Live perches were within about 2 blocks of the centre; the old 8-block
+ * test also took a dragon circling low over the fountain for perched, and a fight spent 30 minutes waiting on those.
+ */
 export function isDragonPerched(dragonPos: Vec3, centerY = 64): boolean {
-  return Math.hypot(dragonPos.x, dragonPos.z) <= 8 && dragonPos.y <= centerY + 8;
+  return Math.hypot(dragonPos.x, dragonPos.z) <= 3.5 && dragonPos.y <= centerY + 7;
 }
 
 /** Normalized horizontal unit vector pointing from `pos` toward `(0, z=0)`. */
