@@ -356,6 +356,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
 
 async function viaMining(job: Job, item: string, need: number, way: { blocks: string[] }): Promise<void> {
   const bot = job.ctx.bot;
+  const startHeld = held(bot, [item]);
   // The tool first: the search below may dig (deep ores) and the mining needs it anyway.
   const plan = toolPlanFor(way.blocks[0], blockRequiresTool(way.blocks[0]));
   if (plan.requiresTool && !plan.workingTools.some((t) => held(bot, [t]) > 0)) {
@@ -393,6 +394,17 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   // A chance drop (flint from gravel, about one in ten): break several blocks for each one wanted.
   const blocks = item === 'flint' ? need * 8 : need;
   let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: blocks, maxDistance: 64 });
+  // The pickaxe wore out partway (stage 2 on seed 20261109 broke its iron one on the diamonds): make another, go on.
+  for (let again = 0; again < 2 && r.status !== 'done' && r.cause === 'missing_tool' && plan.requiresTool; again++) {
+    const tool = minimumTool(plan);
+    if (!tool) break;
+    job.ctx.log(`[obtain] ${near}: the tool is gone; making a ${tool} and mining on`);
+    await acquire(job, tool, 1);
+    const left = need - (held(bot, [item]) - startHeld);
+    if (left <= 0) break;
+    r = await step(job, `${left} ${item}`, mineSkill, { block: nearBlock() ?? near, count: item === 'flint' ? left * 8 : left, maxDistance: 64 });
+  }
+  if (held(bot, [item]) - startHeld >= need) return;
   // Deep down, ores out of reach or too slow to get to: branch-mine a fresh stretch and try once more.
   // Any ore, not just the deep ones: out of reach, go down to where it is common and branch-mine there.
   const deepest = oreRetryY(way.blocks[0]);
