@@ -36,40 +36,40 @@
   ],
   "events": [
     {
-      "at": 45,
+      "at": 25,
       "command": "summon blaze 100.5 122 112.5"
     },
     {
-      "at": 45,
+      "at": 25,
       "command": "summon blaze 110.5 122 100.5"
     },
     {
-      "at": 65,
+      "at": 45,
       "command": "summon blaze 100.5 122 88.5"
     },
     {
-      "at": 65,
+      "at": 45,
       "command": "summon blaze 90.5 122 100.5"
     },
     {
-      "at": 85,
+      "at": 65,
       "command": "summon blaze 112.5 122 112.5"
     },
     {
-      "at": 85,
+      "at": 65,
       "command": "summon blaze 88.5 122 88.5"
     },
     {
-      "at": 105,
+      "at": 85,
       "command": "summon blaze 112.5 122 88.5"
     },
     {
-      "at": 105,
+      "at": 85,
       "command": "summon blaze 88.5 122 112.5"
     }
   ],
   "plan": {
-    "notes": "audit1-d, prepared arena: in diamond armor with a sword, a bow and arrows, in the walled sky arena with 10 endermen, and blazes arriving two at a time from 45 s on (as at a spawner, kept apart in time so their fireballs do not chase the endermen off), obtain 2 eyes of ender. obtain must plan the whole tree on its own: ender pearls and a blaze rod by hunting, blaze powder from the rod, then the eyes.",
+    "notes": "audit1-d, prepared arena: in diamond armor with a sword, a bow and arrows, in the walled sky arena with 10 endermen, and blazes arriving two at a time from 25 s on (as at a spawner, kept apart in time so their fireballs do not chase the endermen off), obtain 2 eyes of ender. obtain must plan the whole tree on its own: ender pearls and a blaze rod by hunting, blaze powder from the rod, then the eyes.",
     "steps": [
       {
         "skill": "obtain",

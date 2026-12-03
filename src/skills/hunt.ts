@@ -63,7 +63,7 @@ const SEARCH_RADIUS = 48;
 const SPARE_RADIUS = 32;
 const SWING_REACH = 3.0;
 /** How long a hunt for a mob drop (pearls, rods) waits for another mob to spawn before it gives up. */
-const SPAWN_WAIT_MS = 30000;
+const SPAWN_WAIT_MS = 45000;
 /** shootBowAt refuses closer than 4 blocks; past this a flyer is shot, inside it the bot closes in to swing. */
 const BOW_MIN = 4.5;
 /** A creeper is struck from a little farther, as in guard, since the reflex runs from it inside 3 blocks. */

@@ -59,6 +59,30 @@ export function escapeHeading(blockAt: BlockAt, me: { x: number; y: number; z: n
   return null;
 }
 
+const FIRE = /^(fire|soul_fire)$/;
+
+/**
+ * Standing in fire (a blaze's fireball lights the ground): the nearest of the eight cells around that has no fire,
+ * room for the body and a floor, or null. The blaze arena run burned to death standing in it.
+ */
+export function fireExit(blockAt: BlockAt, me: { x: number; y: number; z: number }): { x: number; z: number } | null {
+  const fx = Math.floor(me.x);
+  const fy = Math.floor(me.y);
+  const fz = Math.floor(me.z);
+  const name = (x: number, y: number, z: number) => (blockAt(x, y, z) as any)?.name ?? 'air';
+  if (!FIRE.test(name(fx, fy, fz)) && !FIRE.test(name(fx, fy + 1, fz))) return null;
+  const open = (x: number, y: number, z: number) => {
+    const b: any = blockAt(x, y, z);
+    return !b || (b.boundingBox !== 'block' && !FIRE.test(b.name) && !/lava/.test(b.name));
+  };
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const x = fx + dx;
+    const z = fz + dz;
+    if (open(x, fy, z) && open(x, fy + 1, z) && (blockAt(x, fy - 1, z) as any)?.boundingBox === 'block') return { x: x + 0.5 - me.x, z: z + 0.5 - me.z };
+  }
+  return null;
+}
+
 /** Reads the hazards around the bot from its entity list. */
 function hazardsOf(bot: Bot): Hazard[] {
   const out: Hazard[] = [];
@@ -78,8 +102,31 @@ function hazardsOf(bot: Bot): Hazard[] {
 export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; detail: string }) => void = () => undefined): () => void {
   let running = false;
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const stepOutOfFire = async (dir: { x: number; z: number }) => {
+    running = true;
+    body.takeover('fire');
+    onEvent({ reflex: 'fire', detail: 'standing in fire: stepping out' });
+    try {
+      try {
+        (bot as any).pathfinder?.setGoal?.(null);
+      } catch {
+        // no pathfinder
+      }
+      await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
+      bot.setControlState('forward', true);
+      const until = Date.now() + 800;
+      while (Date.now() < until && fireExit(blockAt, bot.entity.position)) await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      bot.clearControlStates();
+      body.release();
+      running = false;
+    }
+  };
   const onTick = async () => {
-    if (running || !bot.entity || !String((bot as any).game?.dimension ?? '').includes('the_end')) return;
+    if (running || !bot.entity) return;
+    const fire = fireExit(blockAt, bot.entity.position);
+    if (fire) return stepOutOfFire(fire);
+    if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
     const me = bot.entity.position;
     const h = hazardAt(me, hazardsOf(bot));
     if (!h) return;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { escapeHeading, hazardAt } from '../../src/reflexes/breath_guard.js';
+import { escapeHeading, fireExit, hazardAt } from '../../src/reflexes/breath_guard.js';
 
 const solid = { name: 'end_stone', boundingBox: 'block' };
 const air = { name: 'air', boundingBox: 'empty' };
@@ -21,5 +21,15 @@ describe('dragon breath guard', () => {
     const turned = escapeHeading(((x: number) => (x < 0 ? air : solid)) as any, { x: 0.5, y: 64, z: 0.5 }, { x: 2.5, z: 0.5 })!;
     expect(turned.x).toBeGreaterThanOrEqual(-0.01);
     expect(escapeHeading((() => air) as any, { x: 0, y: 64, z: 0 }, { x: 2, z: 0 })).toBeNull();
+  });
+});
+
+describe('fire guard', () => {
+  it('steps to a neighbouring cell with no fire and a floor, and does nothing out of fire', () => {
+    const fireAt = (x: number, y: number, z: number) =>
+      y === 63 ? solid : x === 0 && z === 0 && y === 64 ? { name: 'fire', boundingBox: 'empty' } : air;
+    const out = fireExit(fireAt as any, { x: 0.5, y: 64, z: 0.5 })!;
+    expect(Math.abs(out.x) + Math.abs(out.z)).toBeCloseTo(1);
+    expect(fireExit(((x: number, y: number) => (y === 63 ? solid : air)) as any, { x: 0.5, y: 64, z: 0.5 })).toBeNull();
   });
 });
