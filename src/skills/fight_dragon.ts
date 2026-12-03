@@ -34,6 +34,10 @@ const WING_CLEAR = 12;
 const PERCH_STRIKE_MS = 20000;
 const TAKEOFF_CLEAR = 12;
 
+/** Crystals are shot from at least TOWER_CLEAR blocks (flat) from their tower, approached to about TOWER_APPROACH. */
+const TOWER_CLEAR = 10;
+const TOWER_APPROACH = 25;
+
 /** At or below this health the bot eats a golden apple wherever it is in the fight (out of the breath). */
 const HEAL_HEALTH = 12;
 /** Between golden apples: absorption does not raise health, so the check above held and four went in 4 s. */
@@ -515,6 +519,15 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           continue;
         }
         note(`crystal_${crystal.id}`, `crystal at ${crystal.position.floored()}, ${d.toFixed(0)} blocks: ${mode}`);
+        // Not from the foot of its tower: there a sidestep from a fireball runs into the tower (a fight died so), and the
+        // shot is at its steepest. Back off to TOWER_CLEAR first.
+        const flatToCrystal = Math.hypot(crystal.position.x - bot.entity.position.x, crystal.position.z - bot.entity.position.z);
+        if (mode === 'bow' && flatToCrystal < TOWER_CLEAR) {
+          note(`tower_${crystal.id}`, `too close under the tower at ${crystal.position.floored()}: backing off`);
+          await retreatFrom(ctx, crystal.position, 1500);
+          // Backed off at all? Then look again; hemmed in, shoot from here.
+          if (Math.hypot(crystal.position.x - bot.entity.position.x, crystal.position.z - bot.entity.position.z) > flatToCrystal + 1) continue;
+        }
         if (mode === 'bow') {
           if (!(await equipItem(bot, 'bow', 'hand'))) {
             // After a first round of misses (the tower's edge in the way), lob the arrows so they come down onto it.
@@ -575,7 +588,10 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
             await retreatFrom(ctx, near.position, 1000);
             continue;
           }
-          await travel(ctx, crystal.position.x, Math.round(bot.entity.position.y), crystal.position.z, 12);
+          // Toward it only as far as a good bow position, TOWER_APPROACH blocks out from its tower.
+          const away = Math.hypot(bot.entity.position.x - crystal.position.x, bot.entity.position.z - crystal.position.z) || 1;
+          const k = Math.min(1, TOWER_APPROACH / away);
+          await travel(ctx, crystal.position.x + (bot.entity.position.x - crystal.position.x) * k, Math.round(bot.entity.position.y), crystal.position.z + (bot.entity.position.z - crystal.position.z) * k, 4, 8000);
           continue;
         }
         if (crystal.position.y - bot.entity.position.y <= 5) {
