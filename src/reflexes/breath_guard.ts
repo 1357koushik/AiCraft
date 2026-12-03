@@ -1,4 +1,5 @@
 import type { Bot } from 'mineflayer';
+import { techniquePillarUp } from '../actions/techniques.js';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
 import { noFloorColumn, BlockAt } from './void_guard.js';
@@ -203,6 +204,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
       bot.setControlState('forward', true);
       bot.setControlState('sprint', true);
+      const from = bot.entity.position.clone();
       const until = Date.now() + 1500;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 100));
@@ -211,6 +213,13 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         const p = bot.entity.position;
         if (!hazardAt(p, hazardsOf(bot))) break;
         if (noFloorColumn(blockAt, p.x + dir.x, p.y, p.z + dir.z)) break; // the edge: stop rather than fall
+      }
+      // Walled in (a dip beside a tower): a cloud is a thin layer on the ground, so two blocks up is out of it. A live
+      // fight stood 12 s "stepping out" against a tower and died in the breath.
+      bot.clearControlStates();
+      if (bot.entity.position.distanceTo(from) < 0.8 && h.kind === 'cloud' && hazardAt(bot.entity.position, hazardsOf(bot))) {
+        onEvent({ reflex: 'breath', detail: 'could not walk out of the breath: pillaring up out of it' });
+        await techniquePillarUp(bot, 2).catch(() => undefined);
       }
     } finally {
       bot.clearControlStates();
