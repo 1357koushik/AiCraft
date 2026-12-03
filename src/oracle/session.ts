@@ -2,7 +2,7 @@ import fs from 'fs';
 import { RconClient } from './rcon.js';
 import { LogTailer, parseServerLogLine, isAssistingCommand, ServerLogEntry } from './log.js';
 import { readAdvancements, readStats, diffStats, shortId } from './files.js';
-import { snapshotPlayer, hasAdvancement, trackStat, readScore, PlayerSnapshot, testBlock, countRegion, containerItems, countEntities, readBlockData, readEntityData, locateStructure } from './probe.js';
+import { snapshotPlayer, hasAdvancement, trackStat, readScore, PlayerSnapshot, testBlock, countRegion, containerItems, countEntities, readBlockData, readEntityData, locateStructure, countBlocksNear } from './probe.js';
 import { TaskExpectations, Evidence, OwnerDistanceSample, CheckResult, evaluateExpectations, hasExpectations, hasWorldExpectations, WorldEvidence, dataMatches, EntityDataCheck } from './expect.js';
 import { offlinePlayerUuid } from './uuid.js';
 
@@ -19,6 +19,8 @@ export interface Verdict {
   reason: string;
   /** The world seed the run used ("random" when none was set); filled in by the judged-run harness. */
   seed?: string;
+  /** The game rules the measured part ran under (doMobSpawning, doDaylightCycle, ...), read by RCON after setup. */
+  gameRules?: Record<string, string>;
   /** The git commit the run's code came from, and whether tracked files had uncommitted changes then. */
   commit?: string;
   dirty?: boolean;
@@ -331,6 +333,14 @@ export class OracleSession {
         this.discrepancies.push(`Structure check failed: ${(err as Error).message}`);
       }
     }
+    let nearBlocksCount: number | undefined;
+    if (expect.nearBlocks && snapshot?.pos) {
+      try {
+        nearBlocksCount = await countBlocksNear(rcon, expect.nearBlocks.block, expect.nearBlocks.radius, snapshot.pos, snapshot.dimension);
+      } catch (err) {
+        this.discrepancies.push(`Block count check failed: ${(err as Error).message}`);
+      }
+    }
     let ownerDamageTaken: number | undefined;
     if (this.ownerDamageObjective) {
       // The stats file is the final word (it is what the server persists); the live scoreboard must agree with it.
@@ -342,6 +352,7 @@ export class OracleSession {
       world,
       advancementsAtStart: this.advancementsAtStart,
       ...(structureDistance !== undefined ? { structureDistance } : {}),
+      ...(nearBlocksCount !== undefined ? { nearBlocksCount } : {}),
       pos: snapshot?.pos,
       equipment: snapshot?.equipment,
       ...(snapshot?.food !== undefined ? { food: snapshot.food } : {}),
@@ -418,6 +429,7 @@ export function formatVerdictMarkdown(taskText: string, runId: string, verdict: 
     '',
     `Deaths: ${verdict.deaths}${verdict.deathMessages.length ? ` (${verdict.deathMessages.join('; ')})` : ''}`,
     '',
+    ...(verdict.gameRules ? [`Game rules: ${Object.entries(verdict.gameRules).map(([k, v]) => `${k}=${v}`).join(', ')}`, ''] : []),
     `Commands that changed the game during the run: ${verdict.assists.length ? '' : 'none'}`,
     ...verdict.assists.map((a) => `- ${a}`),
     ...(verdict.worldEvents?.length ? ['', 'World events the task declared (the test, not help):', ...verdict.worldEvents.map((e) => `- ${e}`)] : []),

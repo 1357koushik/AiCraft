@@ -41,6 +41,12 @@ export interface TaskExpectations {
   /** The bot must end within `range` blocks of the nearest structure of this id or tag ("village", "stronghold"), per the server's locate. */
   nearStructure?: { structure: string; range: number };
   /**
+   * At least `min` (default 1) blocks matching `block` (an id or a tag such as "#minecraft:stone_bricks") within
+   * `radius` blocks of where the bot ends, in all three dimensions, read by `execute if block` around it. Proves the
+   * bot is at a structure, not on the surface above it (`nearStructure` is horizontal only).
+   */
+  nearBlocks?: { block: string; radius: number; min?: number };
+  /**
    * Checks on the test setup itself, run `afterSec` after measuring starts (a pen door that should be open by then).
    * A failure means the test, not the bot, went wrong: the run is an ERROR, which the matrix labels Harness.
    */
@@ -124,6 +130,8 @@ export interface Evidence {
   advancementsAtStart?: Set<string>;
   /** Blocks to the nearest structure asked for (null: the server found none nearby). */
   structureDistance?: number | null;
+  /** How many blocks matched `nearBlocks` around the bot's end position. */
+  nearBlocksCount?: number;
 }
 
 export interface CheckResult {
@@ -222,6 +230,10 @@ export function validateExpectations(expect: TaskExpectations): void {
     checkMatch(e);
     checkDim(e.dimension, e);
   }
+  if (expect.nearBlocks) {
+    const n = expect.nearBlocks;
+    if (typeof n.block !== 'string' || !/^#?[a-z0-9_:/.-]+$/.test(n.block) || !(Number.isInteger(n.radius) && n.radius >= 1 && n.radius <= 4) || (n.min !== undefined && !(Number.isInteger(n.min) && n.min >= 1))) throw new Error(`Invalid nearBlocks ${JSON.stringify(n)} (radius 1 to 4)`);
+  }
   if (expect.nearStructure) {
     const n = expect.nearStructure;
     if (typeof n.structure !== 'string' || !/^#?[a-z0-9_:/.-]+$/.test(n.structure) || !(typeof n.range === 'number' && n.range > 0)) throw new Error(`Invalid nearStructure ${JSON.stringify(n)}`);
@@ -278,6 +290,7 @@ export function hasExpectations(expect: TaskExpectations | undefined): boolean {
       expect.daytime !== undefined ||
       expect.food !== undefined ||
       expect.nearStructure !== undefined ||
+      expect.nearBlocks !== undefined ||
       hasWorldExpectations(expect)
   );
 }
@@ -379,6 +392,17 @@ export function evaluateExpectations(expect: TaskExpectations, evidence: Evidenc
       actual: d === undefined ? 'not checked' : d === null ? 'none found nearby' : `${d} blocks`,
       ok: typeof d === 'number' && d <= n.range,
       source: 'RCON locate structure (read-only)',
+    });
+  }
+  if (expect.nearBlocks) {
+    const n = expect.nearBlocks;
+    const c = evidence.nearBlocksCount;
+    results.push({
+      check: `${n.min ?? 1}+ ${n.block} within ${n.radius} blocks of the bot`,
+      expected: `>=${n.min ?? 1}`,
+      actual: c === undefined ? 'not checked' : String(c),
+      ok: typeof c === 'number' && c >= (n.min ?? 1),
+      source: 'RCON execute if block (read-only)',
     });
   }
   if (expect.near) {

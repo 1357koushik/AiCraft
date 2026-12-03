@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import { goals } from 'mineflayer-pathfinder';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { equipItem } from './equip.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { bagCounts } from './store.js';
-import { sleep } from './world.js';
+import { goTo, sleep } from './world.js';
 import { pickUpDrops } from './collect_drops.js';
 import { digForStronghold, walkXZ, Walk } from './explore_for.js';
 import { getPlaces } from '../memory/places.js';
@@ -318,6 +319,10 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
     const used = startEyes - eyes(bot);
     const eyeNote = `${eyes(bot)} ender_eye left (${used} lost on ${throws} throws); the portal needs up to ${eyeBudget(12, 0)}, one per empty frame`;
     if (sign) {
+      // Seen is not reached: go to it, digging where needed (the judge checks for stronghold blocks right around the
+      // bot, not only the structure's position on the map).
+      const reach = await goTo(ctx, new goals.GoalNear(sign.position.x, sign.position.y, sign.position.z, 2), () => bot.entity.position.distanceTo(sign.position), 30000, true);
+      evidence.push(`went to the ${sign.name}: ${reach.ok ? 'reached' : reach.reason}, ${bot.entity.position.distanceTo(sign.position).toFixed(1)} blocks from it`);
       const p = sign.position;
       places.see('stronghold', p, sign.name, true);
       places.setNamed('stronghold', p);

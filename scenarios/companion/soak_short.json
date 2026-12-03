@@ -110,7 +110,8 @@
   "events": [
     {
       "at": 240,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 300,

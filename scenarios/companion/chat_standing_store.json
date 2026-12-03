@@ -40,11 +40,13 @@
   "events": [
     {
       "at": 35,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 95,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     }
   ],
   "expect": {

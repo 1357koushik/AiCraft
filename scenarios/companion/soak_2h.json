@@ -192,15 +192,18 @@
   "events": [
     {
       "at": 240,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 840,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 1440,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 1800,
@@ -208,23 +211,28 @@
     },
     {
       "at": 2040,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 2640,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 3240,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 3840,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 4440,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 4500,
@@ -232,19 +240,23 @@
     },
     {
       "at": 5040,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 5640,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 6240,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     },
     {
       "at": 6840,
-      "command": "give dragonai cobblestone 8"
+      "command": "give dragonai cobblestone 8",
+      "testInput": true
     }
   ],
   "expect": {

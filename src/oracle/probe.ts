@@ -241,6 +241,20 @@ export async function locateStructure(rcon: RconClient, structure: string, pos: 
   return parseLocateReply(reply);
 }
 
+/** How many blocks matching `spec` (an id or a tag) lie within `radius` of `pos`, in all three dimensions. */
+export async function countBlocksNear(rcon: RconClient, spec: string, radius: number, pos: [number, number, number], dim?: string): Promise<number> {
+  const id = spec.startsWith('#') ? (spec.includes(':') ? spec : `#minecraft:${spec.slice(1)}`) : spec.includes(':') ? spec : `minecraft:${spec}`;
+  const [bx, by, bz] = pos.map((n) => Math.floor(n));
+  let n = 0;
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dy = -radius; dy <= radius; dy++)
+      for (let dz = -radius; dz <= radius; dz++) {
+        const reply = await rcon.command(`${executeIn(dim)}if block ${bx + dx} ${by + dy} ${bz + dz} ${id}`);
+        if (/Test passed/i.test(reply)) n++;
+      }
+  return n;
+}
+
 /** "The nearest minecraft:village_plains is at [120, ~, -48] (131 blocks away)" -> 131; "Could not find ..." -> null. */
 export function parseLocateReply(reply: string): number | null {
   const m = reply.match(/\((\d+) blocks? away\)/);

@@ -16,7 +16,7 @@
     "give dragonai oak_boat 1"
   ],
   "plan": {
-    "notes": "audit1-d: from the world spawn with 16 eyes of ender, digging tools and a boat (the way on seed 20261109 crosses water near z 1100, where two runs stood swimming), find the stronghold by throwing eyes, triangulating and walking, then dig down until a portal frame or stronghold brick is in sight. Daylight is held, but mobs spawn as usual. The server's /locate decides whether the bot ended at the stronghold.",
+    "notes": "audit1-d: from the world spawn with 16 eyes of ender, digging tools and a boat (the way on seed 20261109 crosses water near z 1100, where two runs stood swimming), find the stronghold by throwing eyes, triangulating and walking, then dig down until a portal frame or stronghold brick is in sight. Daylight is held, but mobs spawn as usual. The server's /locate decides whether the bot ended at the stronghold. The judge also requires a stone brick within 4 blocks of where the bot ends (3D), so it must reach the stronghold, not stand above it.",
     "steps": [
       {
         "skill": "locate_stronghold",
@@ -29,6 +29,10 @@
       "structure": "minecraft:stronghold",
       "range": 64
     },
-    "maxDeaths": 0
+    "maxDeaths": 0,
+    "nearBlocks": {
+      "block": "#minecraft:stone_bricks",
+      "radius": 4
+    }
   }
 }

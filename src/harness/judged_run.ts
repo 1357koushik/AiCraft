@@ -49,9 +49,19 @@ export interface JudgedSpec {
  * A timed thing during the measured window: a server command, or `restart: true`, which restarts the bot the way a
  * process restart would (its memory and the companion's queue come back from disk, nothing from the old objects).
  */
-export type WorldEvent = { at: number; command: string; restart?: undefined } | { at: number; restart: true; command?: undefined };
+export type WorldEvent = { at: number; command: string; restart?: undefined; testInput?: boolean } | { at: number; restart: true; command?: undefined };
+
+/**
+ * Commands that help the bot (items, effects, enchantments, experience, a teleport). Declared as an event they still
+ * count as assists, unless the scenario marks the event `testInput: true` (a hand-off the test is about, such as the
+ * owner giving cobblestone). The second audit found any command could be filed as a world event.
+ */
+export const HELPING_COMMAND = /^(give|effect\s+give|enchant|item\s+replace|xp|experience|attribute|tp|teleport)\b/;
 
 /** Throws on a malformed events list, so a bad task file fails before the server starts. */
+/** Game rules read into every verdict, and reset to these defaults at a checkpoint start. */
+export const DEFAULT_RULES: Record<string, string> = { doMobSpawning: 'true', doDaylightCycle: 'true', doWeatherCycle: 'true', doFireTick: 'true', keepInventory: 'false' };
+
 export function validateEvents(events: unknown): WorldEvent[] {
   if (events === undefined) return [];
   if (!Array.isArray(events)) throw new Error('"events" must be a list of {at, command}');
@@ -64,8 +74,10 @@ export function validateEvents(events: unknown): WorldEvent[] {
       return { at, restart: true };
     }
     if (typeof command !== 'string' || !command.trim() || command.startsWith('/')) throw new Error(`events[${i}].command must be a server command without the leading slash`);
-    if (Object.keys(e as object).length !== 2) throw new Error(`events[${i}] must have exactly "at" and "command"`);
-    return { at, command: command.trim() };
+    const testInput = (e as any)?.testInput;
+    if (testInput !== undefined && testInput !== true) throw new Error(`events[${i}].testInput must be true when given`);
+    if (Object.keys(e as object).length !== (testInput ? 3 : 2)) throw new Error(`events[${i}] must have exactly "at", "command" and optionally "testInput"`);
+    return testInput ? { at, command: command.trim(), testInput: true } : { at, command: command.trim() };
   });
 }
 
@@ -208,6 +220,7 @@ export async function runJudged(
   server.ensureInstance();
   // A checkpoint is looked up by name ("end_arrival/{seed}") and must have a valid manifest; its places memory comes too.
   const checkpoint = spec.checkpoint ? resolveCheckpoint(spec.checkpoint, spec.seed) : null;
+  const gameRules: Record<string, string> = {};
   if (checkpoint) {
     log(`[${spec.kind}] starting from checkpoint ${checkpoint.dir} (${checkpoint.manifest.kind}${checkpoint.manifest.sourceRunId ? ` from ${checkpoint.manifest.sourceRunId}` : ''})`);
     const placesFrom = path.join(checkpoint.dir, 'places.json');
@@ -249,9 +262,23 @@ export async function runJudged(
     const reflexBot = bot;
     watchBody(reflexBot);
 
+    // A checkpoint world keeps the game rules of the run it was saved from (end_arrival kept doMobSpawning false, so
+    // three dragon fights ran without mobs while the scenario said otherwise). Back to the defaults first; the
+    // scenario's setup sets what it changes.
+    if (checkpoint) {
+      for (const [rule, value] of Object.entries(DEFAULT_RULES)) {
+        const out = await running.rcon.command(`gamerule ${rule} ${value}`);
+        runLog(`[setup] checkpoint start: gamerule ${rule} ${value} -> ${out.trim()}`);
+      }
+    }
     for (const cmd of spec.setup ?? []) {
       const out = await running.rcon.command(cmd);
       runLog(`[setup] ${cmd} -> ${out.trim()}`);
+    }
+    // The rules the measured part runs under, for the verdict.
+    for (const rule of Object.keys(DEFAULT_RULES)) {
+      const m = (await running.rcon.command(`gamerule ${rule}`)).match(/set to:\s*(\S+)/i);
+      if (m) gameRules[rule] = m[1];
     }
     if (owner && spec.owner?.spawn) {
       const [x, y, z] = spec.owner.spawn;
@@ -355,7 +382,8 @@ export async function runJudged(
           restartBot(`event at t=${ev.at}s`).catch((err) => runLog(`[restart] failed: ${(err as Error).message}`));
           return;
         }
-        session.declareEvent(ev.command);
+        // A helping command not marked as the test's own input is left undeclared, so the judge counts it as an assist.
+        if (!HELPING_COMMAND.test(ev.command) || ev.testInput) session.declareEvent(ev.command);
         running!.rcon
           .command(ev.command)
           .then((r) => runLog(`[event] t=${ev.at}s ${ev.command} -> ${r.trim()}`))
@@ -415,6 +443,7 @@ export async function runJudged(
 
   // Every verdict says which world it judged, so a run folder alone tells the seed (plan runs had no record of it).
   verdict.seed = spec.seed ?? 'random';
+  if (Object.keys(gameRules).length) (verdict as any).gameRules = gameRules;
   Object.assign(verdict, codeVersion());
   if (opts.saveCheckpoint) {
     const why = refuseToSave(verdict) ?? (spec.seed ? null : 'the run has no seed');
