@@ -187,6 +187,9 @@ const ISLAND_RANGE = 30;
 /** Tries at walking from the arrival platform onto the island before the fight gives up. */
 const MAX_ISLAND_TRIES = 4;
 
+/** Other spots around a tower to shoot a stubborn crystal from before leaving it. */
+const CRYSTAL_SPOTS = 3;
+
 /** Bow shots at one End crystal before it is left alone (a caged one stops arrows). */
 export const MAX_CRYSTAL_SHOTS = 5;
 
@@ -600,7 +603,18 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
                 // line (40 blocks out, toward the centre) before giving up (half the live fight's crystals were left).
                 if (shots === MAX_CRYSTAL_SHOTS) {
                   evidence.push(`${shots} flat shots missed the end_crystal at ${crystal.position.floored()}: lobbing the next ones`);
-                } else if (shots >= 2 * MAX_CRYSTAL_SHOTS) {
+                } else if (shots >= 2 * MAX_CRYSTAL_SHOTS && shots % MAX_CRYSTAL_SHOTS === 0 && shots < (2 + CRYSTAL_SPOTS) * MAX_CRYSTAL_SHOTS) {
+                  // From one spot the tower or its cage is in the way: try the others around it, 25 blocks out at quarter
+                  // turns. A crystal that survives keeps healing the dragon whenever it flies near (a fight spent 30 minutes
+                  // with the dragon at 200 for one left standing).
+                  const c = crystal.position;
+                  const k = shots / MAX_CRYSTAL_SHOTS - 1;
+                  const base = Math.atan2(-c.z, -c.x);
+                  const a = base + (k * Math.PI) / 2;
+                  const spot = { x: c.x + Math.cos(a) * 25, z: c.z + Math.sin(a) * 25 };
+                  evidence.push(`${shots} shots missed the end_crystal at ${c.floored()}: trying from ${Math.round(spot.x)} ${Math.round(spot.z)}`);
+                  await travel(ctx, spot.x, Math.floor(bot.entity.position.y), spot.z, 4, 8000);
+                } else if (shots >= (2 + CRYSTAL_SPOTS) * MAX_CRYSTAL_SHOTS) {
                   skipped.add(crystal.id);
                   evidence.push(`left the end_crystal at ${crystal.position.floored()} after ${shots} shots did not break it${crystalCaged((p) => bot.blockAt(p), crystal.position) ? ' (caged)' : ''}`);
                 }
