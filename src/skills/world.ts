@@ -239,6 +239,9 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     // that time is not lack of progress.
     if (body.reflexActive && Date.now() - goStart < REFLEX_PAUSE_MAX_MS) {
       watchdog.touch();
+      // A real wait: with `done` already settled the race above resolves as a microtask, and looping on it never let a
+      // timer run, so the reflex could never finish (the stall watch killed stage 2 on seed 42 inside goTo).
+      await sleep(100);
       continue;
     }
     if (finished !== null) {
