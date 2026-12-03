@@ -7,6 +7,7 @@ import { withInventoryLock } from '../actions/reliable_craft.js';
 import { getRecipes, resolveTag } from '../knowledge/vanilla.js';
 import { ContainerError, closeContainer, moveBetween, openContainer } from './container_io.js';
 import { travel } from './go_to.js';
+import { body } from '../reflexes/body.js';
 import { sleep } from './world.js';
 import { bagCounts } from './store.js';
 import { WINDOW_LAYOUTS, runSpecialStation } from './windows.js';
@@ -391,8 +392,14 @@ interface Session {
   win: any;
 }
 
-async function ensureOpen(bot: Bot, block: any, s: Session): Promise<void> {
+async function ensureOpen(bot: Bot, block: any, s: Session, ctx?: SkillContext): Promise<void> {
   if (s.win && bot.currentWindow === s.win) return;
+  // Back within reach first: a flee reflex ran seed 42's bot off while its iron smelted, and reopening from there
+  // failed three times with the 8 raw iron inside.
+  if (ctx && block?.position && bot.entity.position.offset(0, 1.62, 0).distanceTo(block.position.offset(0.5, 0.5, 0.5)) > REACH) {
+    if (body.reflexActive) await body.waitForRelease(ctx.signal);
+    await travel(ctx, block.position.x, block.position.y, block.position.z, 3);
+  }
   s.win = await withInventoryLock(() => openContainer(bot, block));
 }
 
@@ -459,7 +466,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   };
 
   try {
-    await ensureOpen(bot, block, s);
+    await ensureOpen(bot, block, s, ctx);
     evidence.push(`opened ${block.name}: input ${at(s.win, 0)?.name ?? '-'}, fuel ${at(s.win, 1)?.name ?? '-'}, output ${at(s.win, 2)?.name ?? '-'}`);
     const slot0 = at(s.win, 0);
     if (slot0 && slot0.name !== input) {
@@ -472,7 +479,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
 
     let remaining = count;
     while (remaining > 0 && !ctx.signal.aborted && !outOfFuel && !stuck && !invFull && !rejected) {
-      await ensureOpen(bot, block, s);
+      await ensureOpen(bot, block, s, ctx);
       const heldNow = bag(bot)[input] ?? 0;
       const room = stackOf(bot, { type: bot.registry.itemsByName[input].id }) - (at(s.win, 0)?.count ?? 0);
       const batch = Math.min(remaining, heldNow, room);
@@ -498,7 +505,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
       for (;;) {
         if (ctx.signal.aborted) break;
         await sleep(400);
-        await ensureOpen(bot, block, s);
+        await ensureOpen(bot, block, s, ctx);
         const beforeTaken = taken;
         await collect();
         if (invFull) break;
@@ -548,7 +555,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
     // Take back everything we put there that did not get used, plus any output, then close.
     if (s.win) {
       try {
-        await ensureOpen(bot, block, s);
+        await ensureOpen(bot, block, s, ctx);
         await withInventoryLock(async () => {
           const out = at(s.win, 2);
           if (out && out.name === recipe.output) {
@@ -652,14 +659,14 @@ async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   let noButton = false;
   let rejected = '';
   try {
-    await ensureOpen(bot, block, s);
+    await ensureOpen(bot, block, s, ctx);
     if (at(s.win, 0) && at(s.win, 0).name !== input) {
       return { status: 'failed', cause: 'blocked', message: `The stonecutter's input slot holds ${at(s.win, 0).name}.`, evidence };
     }
     let remaining = count;
     const wd = new ProgressWatchdog(15000, 0, false);
     while (remaining > 0 && !ctx.signal.aborted && !invFull && !stuck && !noButton && !rejected) {
-      await ensureOpen(bot, block, s);
+      await ensureOpen(bot, block, s, ctx);
       const batch = Math.min(remaining, bag(bot)[input] ?? 0, stackOf(bot, { type: bot.registry.itemsByName[input].id }) - (at(s.win, 0)?.count ?? 0));
       if (batch <= 0) break;
       const moved = await withInventoryLock(() => putInto(bot, s.win, input, 0, batch));
@@ -706,7 +713,7 @@ async function runCutting(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   } finally {
     if (s.win) {
       try {
-        await ensureOpen(bot, block, s);
+        await ensureOpen(bot, block, s, ctx);
         await withInventoryLock(async () => {
           const out = at(s.win, 1);
           if (out && out.name === recipe.output) await takeSlot(bot, s.win, 1);
@@ -763,7 +770,7 @@ async function runFuelOnly(ctx: SkillContext, args: UseStationArgs, fuel: string
   let moved = 0;
   let blockedMsg = '';
   try {
-    await ensureOpen(bot, block, s);
+    await ensureOpen(bot, block, s, ctx);
     const cur = at(s.win, 1);
     if (cur && cur.name !== fuel) {
       blockedMsg = `The ${args.station}'s fuel slot already holds ${cur.name}.`;
