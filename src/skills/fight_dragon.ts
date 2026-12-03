@@ -30,6 +30,9 @@ const Args = z.object({
 });
 type DragonArgs = z.infer<typeof Args>;
 
+/** Below this many arrows the bot picks up spent ones between shots. */
+const ARROWS_LOW = 48;
+
 /** How far from the centre the bot waits and shoots from (the towers stand about 40 out). */
 const POST_RADIUS = 20;
 
@@ -432,7 +435,25 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     // the plain travel below cannot. The first live run stood on the platform for 15 minutes without it.
     let islandTries = 0;
     /** The waiting post: POST_RADIUS out from the centre on the bot's side, between the fountain and the towers. */
+    /**
+     * Arrows run low: walk over the ones lying stuck in the ground near the post (a bow-only fight ran out with the
+     * dragon at 75), while the dragon is not close. Returns true when it went for one.
+     */
+    const collectArrows = async (): Promise<boolean> => {
+      if ((bagCounts(bot).arrow ?? 0) >= ARROWS_LOW) return false;
+      const me = bot.entity.position;
+      const dragon = findEntity(bot, 'ender_dragon', 256);
+      if (dragon && dragon.position.distanceTo(me) < 30) return false;
+      const lying = (Object.values(bot.entities ?? {}) as any[])
+        .filter((e) => e?.name === 'arrow' && e.position && e.position.distanceTo(me) < 24 && Math.hypot(e.velocity?.x ?? 0, e.velocity?.y ?? 0, e.velocity?.z ?? 0) < 0.01 && Math.hypot(e.position.x, e.position.z) > 8)
+        .sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+      if (!lying.length) return false;
+      note('arrows', `${bagCounts(bot).arrow ?? 0} arrows left: picking up the ones lying around`);
+      await travel(ctx, lying[0].position.x, Math.floor(lying[0].position.y), lying[0].position.z, 1, 5000);
+      return true;
+    };
     const toPost = async () => {
+      if (await collectArrows()) return;
       const p = bot.entity.position;
       const n = Math.hypot(p.x, p.z);
       if (Math.abs(n - POST_RADIUS) <= 4) {
