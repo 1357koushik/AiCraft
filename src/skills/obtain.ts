@@ -446,14 +446,17 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   if (!stationNear && held(bot, [station]) === 0) await acquire(job, station, 1);
   // Fuel: coal-like first, then wood. 1 coal smelts 8; 1 plank smelts 1.5.
   const coal = held(bot, FUELS);
-  const wood = bot.inventory.items().filter((i) => WOOD_FUEL.test(i.name)).reduce((a, i) => a + i.count, 0);
-  if (coal * 8 + wood * 1.5 < need) {
-    const coalNeeded = Math.ceil((need - wood * 1.5) / 8);
+  // What the wood held smelts: a stick only half an item (counted as 1.5, a stick and a log were taken for three, and
+  // the furnace ran out after two on seed 42).
+  const wood = bot.inventory.items().filter((i) => WOOD_FUEL.test(i.name)).reduce((a, i) => a + i.count * (i.name === 'stick' ? 0.5 : 1.5), 0);
+  if (coal * 8 + wood < need) {
+    const coalNeeded = Math.ceil((need - wood) / 8);
     try {
       await acquire(job, 'coal', Math.max(1, coalNeeded));
     } catch (err) {
       if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-      await acquire(job, 'oak_log', Math.ceil(need / 6)); // a log burns for 1.5 items as a log, 6 as 4 planks; logs are simplest
+      // Logs burn whole, 1.5 items each.
+      await acquire(job, 'oak_log', Math.max(1, Math.ceil((need - wood) / 1.5)));
     }
   }
   const input = held(bot, [way.input]) >= need ? way.input : inputs.find((i) => held(bot, [i]) > 0) ?? way.input;
