@@ -439,6 +439,11 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   const inputs = way.options ?? [way.input];
   const have = held(bot, inputs);
   if (have < need) await acquire(job, inputs.length > 1 ? chooseOption(bot, inputs) : way.input, need - have, inputs.length > 1 ? inputs : undefined);
+  // The station before the fuel: made after, the table and furnace used up the wood fetched to burn, and stage 2 on
+  // seed 7 tried to cook three chickens on one stick.
+  const station = way.station;
+  const stationNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === station, maxDistance: 32 }));
+  if (!stationNear && held(bot, [station]) === 0) await acquire(job, station, 1);
   // Fuel: coal-like first, then wood. 1 coal smelts 8; 1 plank smelts 1.5.
   const coal = held(bot, FUELS);
   const wood = bot.inventory.items().filter((i) => WOOD_FUEL.test(i.name)).reduce((a, i) => a + i.count, 0);
@@ -451,9 +456,6 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
       await acquire(job, 'oak_log', Math.ceil(need / 6)); // a log burns for 1.5 items as a log, 6 as 4 planks; logs are simplest
     }
   }
-  const station = way.station;
-  const stationNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === station, maxDistance: 32 }));
-  if (!stationNear && held(bot, [station]) === 0) await acquire(job, station, 1);
   const input = held(bot, [way.input]) >= need ? way.input : inputs.find((i) => held(bot, [i]) > 0) ?? way.input;
   let r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
   // The station in sight is out of reach: make one to set down where the bot stands, and smelt there.

@@ -98,6 +98,31 @@ async function buildPitCell(ctx: SkillContext, evidence: string[]): Promise<Vec3
   return null;
 }
 
+/**
+ * A cell to stand on within bucket reach of the lava source `src`: solid floor that is not lava, two open cells, and no
+ * lava beside the feet or under them, nearest first. Null when there is none.
+ */
+export function lavaStand(bot: any, src: Vec3): Vec3 | null {
+  const isLava = (p: Vec3) => /lava/.test(bot.blockAt(p)?.name ?? '');
+  const surface = src.offset(0.5, 0.9, 0.5);
+  const me = bot.entity.position;
+  let best: { p: Vec3; d: number } | null = null;
+  for (let dx = -3; dx <= 3; dx++)
+    for (let dz = -3; dz <= 3; dz++)
+      for (const dy of [1, 2, 0]) {
+        const p = src.offset(dx, dy, dz);
+        if (dx === 0 && dz === 0) continue;
+        const floor = bot.blockAt(p.offset(0, -1, 0));
+        if (!isSolid(floor) || isLava(p.offset(0, -1, 0))) continue;
+        if (isSolid(bot.blockAt(p)) || isSolid(bot.blockAt(p.offset(0, 1, 0))) || isLava(p) || isLava(p.offset(0, 1, 0))) continue;
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oz]) => isLava(p.offset(ox, 0, oz)) || isLava(p.offset(ox, -1, oz)))) continue;
+        if (p.offset(0.5, 1.62, 0.5).distanceTo(surface) > 4.3) continue;
+        const d = p.distanceTo(me);
+        if (!best || d < best.d) best = { p, d };
+      }
+  return best?.p ?? null;
+}
+
 async function useBucketOn(bot: any, item: string, at: Vec3): Promise<boolean> {
   const it = bot.inventory.items().find((i: any) => i.name === item);
   if (!it) return false;
@@ -135,7 +160,14 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
       for (const cand of sources) {
         if (ctx.signal.aborted) return { made: made(), stop: 'aborted' };
         const centre = cand.offset(0.5, 0.9, 0.5);
-        await goTo(ctx, new goals.GoalNear(cand.x, cand.y + 1, cand.z, 2), () => eye().distanceTo(centre), 15000, true);
+        // To a safe stand beside it, never "near" the lava itself: a path to within 2 blocks of a source ran the bot
+        // into the pool on seed 20261109 ("tried to swim in lava").
+        const stand = lavaStand(bot, cand);
+        if (!stand) {
+          evidence.push(`no safe place to stand by the lava at ${cand}`);
+          continue;
+        }
+        await goTo(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), () => bot.entity.position.distanceTo(stand.offset(0.5, 0, 0.5)), 15000, true);
         if (eye().distanceTo(centre) > 4.4) {
           evidence.push(`could not get within reach of the lava at ${cand}`);
           continue;
