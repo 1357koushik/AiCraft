@@ -166,8 +166,10 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
           r = await castObsidian(job.ctx, need, job.evidence);
         }
         job.ctx.log(`[obtain] cast ${r.made} obsidian (${r.stop}${r.detail ? `: ${r.detail}` : ''})`);
-        if (r.stop === 'no_lava') {
-          // Lava is common deep down: go to the lava lakes' level and try again.
+        // No lava, or none of it reachable or fillable (stage 3 on seed 20261109 cast one from a small pool, then every
+        // source in sight was out of reach): lava is plentiful deep down; go there and cast on.
+        const lavaShort = r.stop === 'no_lava' || (r.stop === 'failed' && /no lava came|within reach of the lava/.test(r.detail ?? ''));
+        if (lavaShort && Math.floor(bot.entity.position.y) > -48) {
           const down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54 });
           if (down.status !== 'done') throw new ObtainStop(`No lava within reach to cast obsidian, and digging down failed: ${down.message}`, 'not_found_nearby');
           continue;
