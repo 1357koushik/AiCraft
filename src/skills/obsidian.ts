@@ -3,6 +3,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { SkillContext } from './contract.js';
 import { goTo, sleep } from './world.js';
 import { pickUpDrops } from './collect_drops.js';
+import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 
 /**
  * Obsidian without a pickaxe-and-lava-lake gamble: carry lava to dry ground in a bucket, pour it into a one-block pit,
@@ -84,7 +85,8 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
       const centre = src.offset(0.5, 0.9, 0.5);
       await goTo(ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 2), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre), 15000, true);
       if (bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 4.4) return { made: made(), stop: 'failed', detail: `could not get within reach of the lava at ${src}` };
-      await useBucketOn(bot, 'bucket', centre);
+      const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+      await useBucketOn(bot, 'bucket', fluidAimPoint(blockAt, bot.entity.position.offset(0, 1.62, 0), src, 'lava') ?? centre);
       if (!count(bot, 'lava_bucket')) return { made: made(), stop: 'failed', detail: `used the bucket on the lava at ${src} but got no lava` };
       evidence.push(`filled a bucket with lava at ${src}`);
       // Well away from the lava before working: the poured water spreads several blocks before it is taken back, and

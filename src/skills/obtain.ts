@@ -14,6 +14,7 @@ import { Vec3 } from 'vec3';
 import { goTo, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
+import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -208,7 +209,7 @@ function findSources(bot: Bot, fluid: string, radius: number): Vec3[] {
   return (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 64 }) as Vec3[]).sort((a, b) => Number(open(b)) - Number(open(a)) || a.distanceTo(me) - b.distanceTo(me));
 }
 
-/** Fills one empty bucket at a `fluid` source: walks beside it, aims at its surface, uses the bucket; tries up to three. */
+/** Fills one empty bucket at a `fluid` source: walks beside it, aims where the line to it is clear, uses the bucket; tries up to six. */
 async function viaFilling(job: Job, item: string, fluid: string): Promise<void> {
   const bot = job.ctx.bot;
   let sources = findSources(bot, fluid, 48);
@@ -218,16 +219,29 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
     if (!sources.length) throw new ObtainStop(`No ${fluid} source within reach to fill a bucket${found.status === 'failed' ? `: ${found.message}` : ''}.`, 'not_found_nearby', found.fix);
   }
   const before = held(bot, [item]);
-  for (const src of sources.slice(0, 3)) {
+  const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const eye = () => bot.entity.position.offset(0, 1.62, 0);
+  for (const src of sources.slice(0, 6)) {
     const surface = src.offset(0.5, 0.9, 0.5);
     // Stand beside it, never in it (lava), and close enough to reach.
-    await goTo(job.ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 2), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(surface), 15000, true);
-    if (bot.entity.position.offset(0, 1.62, 0).distanceTo(surface) > 4.4) continue;
+    await goTo(job.ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 2), () => eye().distanceTo(surface), 15000, true);
+    if (eye().distanceTo(surface) > 4.4) continue;
+    // Aim at a part of it the line from the eye reaches before any rock: underground, the surface's middle was often
+    // behind a ledge.
+    let aim = fluidAimPoint(blockAt, eye(), src, fluid);
+    if (!aim) {
+      await goTo(job.ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 1), () => eye().distanceTo(surface), 8000, true);
+      aim = fluidAimPoint(blockAt, eye(), src, fluid);
+    }
+    if (!aim) {
+      job.evidence.push(`no clear line from the eye to the ${fluid} at ${src}; trying another`);
+      continue;
+    }
     const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
     if (!bucket) throw new ObtainStop('No empty bucket to fill.', 'missing_item');
     await bot.equip(bucket, 'hand');
     for (let i = 0; i < 2 && held(bot, [item]) <= before; i++) {
-      await bot.lookAt(surface, true);
+      await bot.lookAt(aim, true);
       bot.activateItem();
       await sleep(300);
     }
@@ -237,7 +251,7 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
     }
     job.evidence.push(`the bucket did not fill at the ${fluid} at ${src}; trying another`);
   }
-  throw new ObtainStop(`Used the bucket on up to three ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
+  throw new ObtainStop(`Used the bucket on up to six ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
 }
 
 async function viaCrafting(job: Job, item: string, need: number, way: { station: string; makes: number; inputs: { item: string; count: number; options?: string[] }[] }): Promise<void> {
