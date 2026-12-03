@@ -245,7 +245,14 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   near ??= way.blocks[0];
   let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: need, maxDistance: 64 });
   // Deep down, ores out of reach or too slow to get to: branch-mine a fresh stretch and try once more.
-  if (r.status === 'failed' && (r.cause === 'no_progress' || r.cause === 'unreachable' || r.cause === 'not_found_nearby') && deepTargetY(way.blocks[0]) !== null && Math.floor(bot.entity.position.y) <= 0) {
+  const deepest = deepTargetY(way.blocks[0]);
+  if (r.status === 'failed' && (r.cause === 'no_progress' || r.cause === 'unreachable' || r.cause === 'not_found_nearby') && deepest !== null) {
+    // The one ore that set the depth may be out of reach (seed 42 stopped at y 9 on a lone diamond it never got to):
+    // go down to the ore's usual level first, then branch-mine.
+    if (Math.floor(bot.entity.position.y) > deepest + 6) {
+      const down = await step(job, `dig down to y ${deepest}`, descendSkill, { y: deepest });
+      if (down.status !== 'done') throw new ObtainStop(`Could not dig down to ${way.blocks[0]} level: ${down.message}`, down.cause ?? 'unknown', down.fix);
+    }
     job.ctx.log(`[obtain] ${near}: ${r.cause}; branch-mining a fresh stretch and trying again`);
     await branchMineForOre(job.ctx, way.blocks, 48);
     const again = nearBlock();
