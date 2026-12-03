@@ -38,3 +38,12 @@ describe('digging a staircase up and out', () => {
     expect(stairStep(world({ ...pocket, '-1,2,0': { name: 'obsidian', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/obsidian/) });
   });
 });
+
+describe('skyAbove', () => {
+  it('needs open sky, not a cave roof far above', async () => {
+    const { skyAbove } = await import('../../src/skills/dig_stairs.js');
+    const cave = (_x: number, y: number) => (y === 40 ? { name: 'stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' });
+    expect(skyAbove(cave, { x: 0, y: 10, z: 0 })).toBe(false);
+    expect(skyAbove(cave, { x: 0, y: 41, z: 0 })).toBe(true);
+  });
+});

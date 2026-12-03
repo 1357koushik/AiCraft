@@ -15,6 +15,7 @@ import { goTo, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
+import { digStairsUp, skyAbove } from './dig_stairs.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -127,6 +128,18 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         const plainLog = oneWood ? names.find((n) => n === `${oneWood}_log` || n === `${oneWood}_stem`) ?? `${oneWood}_log` : null;
         const chopArgs = names.length > 1 ? (plainLog ? { count: need, log: plainLog } : { count: need }) : { count: need, log: item };
         let r = await step(job, `${need} ${item}`, chopTreeSkill, chopArgs);
+        // Deep underground (stage 2 on seed 20261109 needed one more stick at y -18 and the only tree it knew of stood in
+        // a cave it could not reach): dig stairs up to the open sky, then chop.
+        const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
+        const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
+        if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'not_found_nearby' || r.cause === 'no_progress') && bot.game?.dimension?.includes('overworld') !== false && !skyAbove(blockAtC, feet())) {
+          for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+            if (skyAbove(blockAtC, feet()) || job.ctx.signal.aborted) break;
+            const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
+            job.evidence.push(`dug stairs up toward the sky for trees: ${up.stop} after ${up.steps} steps${up.detail ? ` (${up.detail})` : ''}, now at y ${feet().y}`);
+          }
+          r = await step(job, `${need} ${item}`, chopTreeSkill, chopArgs);
+        }
         if (r.status === 'failed' && r.cause === 'not_found_nearby') {
           // No tree within reach: go looking for one, then chop again.
           const found = await step(job, `find ${item}`, exploreForSkill, { target: names.length > 1 ? 'logs' : item });
@@ -234,6 +247,25 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
       aim = fluidAimPoint(blockAt, eye(), src, fluid);
     }
     if (!aim) {
+      // A source in a recess under rock (cave water): open the block over it, then the one between it and the bot, so
+      // the bucket can be aimed down at its surface.
+      const me = bot.entity.position;
+      const sx = Math.sign(Math.floor(me.x) - src.x);
+      const sz = Math.sign(Math.floor(me.z) - src.z);
+      for (const cell of [src.offset(0, 1, 0), src.offset(sx, 1, sz)]) {
+        if (aim) break;
+        const b = bot.blockAt(cell) as any;
+        if (!b || b.boundingBox !== 'block' || /bedrock|obsidian|chest|furnace|crafting_table/.test(b.name) || eye().distanceTo(cell.offset(0.5, 0.5, 0.5)) > 4.4) continue;
+        try {
+          await bot.dig(b, true);
+        } catch {
+          continue;
+        }
+        aim = fluidAimPoint(blockAt, eye(), src, fluid);
+      }
+      if (aim) job.evidence.push(`opened the rock over the ${fluid} at ${src} to reach it`);
+    }
+    if (!aim) {
       job.evidence.push(`no clear line from the eye to the ${fluid} at ${src}; trying another`);
       continue;
     }
@@ -249,7 +281,7 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
       job.ctx.log(`[obtain] filled a bucket with ${fluid} at ${src}`);
       return;
     }
-    job.evidence.push(`the bucket did not fill at the ${fluid} at ${src}; trying another`);
+    job.evidence.push(`the bucket did not fill at the ${fluid} at ${src} (eye ${eye().floored()}, aimed at ${aim.x.toFixed(2)} ${aim.y.toFixed(2)} ${aim.z.toFixed(2)}, block there now ${bot.blockAt(src)?.name}); trying another`);
   }
   throw new ObtainStop(`Used the bucket on up to six ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
 }

@@ -78,8 +78,17 @@ export async function equipFastest(bot: any, block: any): Promise<void> {
   if (best && bot.heldItem?.type !== best.type) await bot.equip(best, 'hand').catch(() => undefined);
 }
 
-/** Digs a staircase up toward `toward` until open air is above the head, at most `maxSteps` steps. */
-export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+/** True when nothing solid stands over `at`'s head all the way up (open sky), as far as the loaded world shows. */
+export function skyAbove(blockAt: BlockAtFn, at: Cell, top = 320): boolean {
+  for (let y = at.y + 2; y < top; y++) if (isSolid(blockAt(at.x, y, at.z))) return false;
+  return true;
+}
+
+/**
+ * Digs a staircase up toward `toward` until open air is above the head (`sky`: open sky, not just a cave's headroom),
+ * at most `maxSteps` steps.
+ */
+export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
@@ -87,7 +96,7 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
   for (; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     const at = feet();
-    if (openAbove(blockAt, at)) return { steps, stop: 'open' };
+    if (sky ? skyAbove(blockAt, at) : openAbove(blockAt, at)) return { steps, stop: 'open' };
     const plan = stairStep(blockAt, at, stepToward(at, toward));
     if ('unsafe' in plan) return { steps, stop: 'unsafe', detail: plan.unsafe };
     for (const c of plan.clear) {
