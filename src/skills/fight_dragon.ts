@@ -68,11 +68,12 @@ export function dragonHealth(dragon: any): number | null {
 /**
  * Where to stand to strike a perched dragon: PERCH_STAND blocks from its centre, on the bot's side, and the farthest
  * from its centre a swing still lands. The server takes a hit up to 6 blocks from the struck part's box; the body's box
- * reaches about 2.5 blocks out, so 5 blocks off is in reach, and swings go out to 7.5. Closer was inside the body: a live
- * fight stood at 5 blocks for 20 s waiting to get to 4.2 and never swung, and another at 6.6 with a 6.5 limit.
+ * reaches about 2.5 blocks out. Live swings landed from 4.3 to 6.4 blocks off its centre and never from 7.1 (the bot
+ * stands lower than the dragon on the portal), and an unhurt dragon's head bites about twice a second: so 4.5 to stand,
+ * 6.5 to swing.
  */
-const PERCH_STAND = 5;
-const STRIKE_REACH = 7.5;
+const PERCH_STAND = 4.5;
+const STRIKE_REACH = 6.5;
 export function perchApproach(dragon: { x: number; y: number; z: number }, me: { x: number; z: number }): { x: number; z: number } {
   const dx = me.x - dragon.x;
   const dz = me.z - dragon.z;
@@ -349,6 +350,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     let crystalsBroken = 0;
     let swings = 0;
     let lastApple = 0;
+    /** The dragon's health at the last swing, and swings in a row that did not lower it. */
+    let lastStrikeHealth: number | null = null;
+    let dryStrikes = 0;
     /** The dragon's health when its current perch began (null while it flies). */
     let perchStartHealth: number | null = null;
     /** The dragon's height on the last pass, to tell a take-off. */
@@ -619,6 +623,17 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           const sy = Math.floor(bot.entity.position.y);
           await travel(ctx, spot.x, sy, spot.z, 1.5, 4000);
         } else {
+          // Swings that do not lower its health are out of reach (and its head bites meanwhile): step in closer.
+          const hpNow = dragonHealth(dragon);
+          if (hpNow !== null && lastStrikeHealth !== null && hpNow >= lastStrikeHealth) dryStrikes++;
+          else dryStrikes = 0;
+          lastStrikeHealth = hpNow;
+          if (dryStrikes >= 6) {
+            dryStrikes = 0;
+            note('dry', `six swings without hurting it at ${d.toFixed(1)} blocks: stepping in`);
+            const n = Math.hypot(bot.entity.position.x - dragon.position.x, bot.entity.position.z - dragon.position.z) || 1;
+            await travel(ctx, dragon.position.x + ((bot.entity.position.x - dragon.position.x) / n) * 3.5, Math.floor(bot.entity.position.y), dragon.position.z + ((bot.entity.position.z - dragon.position.z) / n) * 3.5, 1, 3000);
+          }
           await bestWeaponInHand(bot);
           await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true, reach: STRIKE_REACH });
           note('strike', `struck the perched dragon (${swings} swings); dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
