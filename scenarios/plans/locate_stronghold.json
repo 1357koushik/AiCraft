@@ -12,16 +12,23 @@
     "give dragonai bread 32",
     "give dragonai torch 64",
     "give dragonai cobblestone 64",
-    "give dragonai water_bucket 1"
+    "give dragonai water_bucket 1",
+    "give dragonai oak_boat 1"
   ],
   "plan": {
-    "notes": "audit1-d: from the world spawn with 16 eyes of ender and digging tools, find the stronghold by throwing eyes, triangulating and walking, then dig down until a portal frame or stronghold brick is in sight. Daylight is held, but mobs spawn as usual. The server's /locate decides whether the bot ended at the stronghold.",
+    "notes": "audit1-d: from the world spawn with 16 eyes of ender, digging tools and a boat (the way on seed 20261109 crosses water near z 1100, where two runs stood swimming), find the stronghold by throwing eyes, triangulating and walking, then dig down until a portal frame or stronghold brick is in sight. Daylight is held, but mobs spawn as usual. The server's /locate decides whether the bot ended at the stronghold.",
     "steps": [
-      { "skill": "locate_stronghold", "args": {} }
+      {
+        "skill": "locate_stronghold",
+        "args": {}
+      }
     ]
   },
   "expect": {
-    "nearStructure": { "structure": "minecraft:stronghold", "range": 64 },
+    "nearStructure": {
+      "structure": "minecraft:stronghold",
+      "range": 64
+    },
     "maxDeaths": 0
   }
 }
