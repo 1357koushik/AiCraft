@@ -237,6 +237,16 @@ export function foodFor(bot: any): string {
 
 /** hunt's search radius: the herd counted for food must be the one hunt will touch. */
 const HUNT_RADIUS = 46;
+/** Within this of the bot hunt counts the animals it must leave alive (its SPARE_RADIUS is 32). */
+const SPARE_COUNT_RADIUS = 30;
+
+/** The middle of the `kind` animals within `radius`, or null. */
+export function herdCentre(bot: any, kind: string, radius: number): { x: number; z: number } | null {
+  const me = bot.entity?.position;
+  const ps = (Object.values(bot.entities ?? {}) as any[]).filter((e) => e?.name === kind && e.position && me && e.position.distanceTo(me) <= radius).map((e) => e.position);
+  if (!ps.length) return null;
+  return { x: ps.reduce((a: number, p: any) => a + p.x, 0) / ps.length, z: ps.reduce((a: number, p: any) => a + p.z, 0) / ps.length };
+}
 
 /** The raw meat each farm animal drops, and every cooked meat. */
 const RAW_FROM: Record<string, string> = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
@@ -283,7 +293,19 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       exhausted.clear();
       continue;
     }
-    const [kind, n] = best;
+    const [kind] = best;
+    // hunt keeps its spared animals counted within 32 blocks (it takes from 48): with the herd 32-48 off it counted none
+    // alive and refused. Go to the middle of the herd first, then ask for the kills hunt will allow.
+    if ((herdsNear(bot, SPARE_COUNT_RADIUS)[kind] ?? 0) <= 1) {
+      const c = herdCentre(bot, kind, HUNT_RADIUS);
+      if (c) await walkXZ(job.ctx, { walked: 0, last: null }, c.x, c.z, 4, () => (herdsNear(bot, SPARE_COUNT_RADIUS)[kind] ?? 0) > 2);
+    }
+    const n = herdsNear(bot, SPARE_COUNT_RADIUS)[kind] ?? 0;
+    if (n <= 1) {
+      exhausted.add(kind);
+      job.evidence.push(`the ${kind} herd is too spread out to take any and leave one`);
+      continue;
+    }
     // Kills, not items: asked for 7 mutton from 4 sheep with one spared, hunt refused before starting, every round.
     const kills = Math.min(left, n - 1);
     const rawBefore = held(bot, [RAW_FROM[kind]]);

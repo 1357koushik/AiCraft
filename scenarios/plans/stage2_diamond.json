@@ -1,6 +1,6 @@
 {
   "id": "stage2_diamond",
-  "description": "audit1-f stage 2, from the stage_iron checkpoint (what stage 1 earned from a fresh spawn, nothing given): eight cooked meat, a diamond pickaxe, full iron armour worn, and a water bucket. Saved as the stage_diamond checkpoint for stage 3.",
+  "description": "audit1-f stage 2, from the stage_iron checkpoint (what stage 1 earned from a fresh spawn, nothing given): six cooked meat, a diamond pickaxe, full iron armour worn, and a water bucket. Saved as the stage_diamond checkpoint for stage 3.",
   "seed": "20261109",
   "checkpoint": "stage_iron/{seed}",
   "timeoutSec": 3000,
@@ -8,7 +8,7 @@
   "plan": {
     "notes": "Food first, cooked from the nearest farm animal (the ladder never gathered any, and stage 3 starved deep down), then the bucket filled at water (it breaks falls on the way down: a run without it was knocked into a ravine and died), then iron armour (worn as it is made: three runs died to skeletons in the caves on the way to diamonds without it), then diamonds at depth, all by obtain.",
     "steps": [
-      { "skill": "obtain", "args": { "item": "food", "count": 8 } },
+      { "skill": "obtain", "args": { "item": "food", "count": 6 } },
       { "skill": "obtain", "args": { "item": "water_bucket", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_chestplate", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_leggings", "count": 1 } },
