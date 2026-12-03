@@ -41,24 +41,24 @@ The project is in Phase 9 (Hardening). Checks below run on fixed world seeds (20
 | 2 | The LLM decision loop | done |
 | 3 | Getting any item, exploring (up to 2048 blocks, boats), remembering places | done |
 | 4 | Working with an owner: chat, a task queue, follow, give, guard, standing orders | done (except friends/pets lists) |
-| 5 | Staying alive: nights, food, armor, death recovery, branch mining, combat LOS | done (`guard_night` 2/3, diamond armor 1/1 live seed) |
+| 5 | Staying alive: nights, food, armor, death recovery, branch mining, combat LOS | done (lifetime `guard_night` 20/42, 6/6 since the Wave 2 creeper fix; `obtain_diamond_armor` 3/8, passed on every seed) |
 | 6 | Building, parametric designs, library smelters, farms, golems, storage sorting | implemented; core and smelter hut plans 3/3 live (`>2,000`-block resume unit-tested) |
 | 7 | Trading, enchanting, anvil, loom, brewing, taming, milking, shearing, fishing | implemented; core station, anvil/loom/brewing and animal plans 3/3 live |
-| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | **the Ender Dragon killed on all three seeds** (`beat_game_from_end`, server-judged, 0 deaths) from the End arrival with a given enchanted kit; the stronghold found live from the world spawn on two of three seeds; portals and bartering in prepared arenas. Not yet from a fresh spawn |
-| 9 | Hardening: regression matrix with failure labels, script typecheck, live bugfixes | active (`quick` matrix 14/14 on seed 20261109; 67 test files / 802 tests green) |
+| 8 | Nether and End portals, piglin bartering, End crystals, dragon/stronghold skills | **the Ender Dragon killed on all three seeds** (`beat_game_from_end`, server-judged, 0 deaths) from the End arrival with a given enchanted kit and, as it turned out, mob spawning off (re-running with it on); the stronghold reached from the world spawn on two of three seeds under a horizontal check (re-running under a 3D one); portals and bartering in prepared arenas. Not yet from a fresh spawn |
+| 9 | Hardening: regression matrix with failure labels, script typecheck, live bugfixes | active (full matrix 55/61 on seed 20261109 only, 2026-12-02; 88 test files / 955 tests green) |
 
 ### Results checked by the server
 
 | Request | Result |
 | --- | --- |
-| "craft a stone pickaxe" from an empty inventory | 6 of 6, median 4 LLM calls |
-| "get me 4 sand" / iron ingots from scratch / full diamond armor from iron pickaxes | 3 of 3 / 4 of 4 / 1 of 1 (seed 20261109, 26 diamonds) |
-| "give me 5 oak logs" (checked in the owner's inventory) | 9 of 9 |
-| "protect me from zombies" / "guard creeper" / "guard me for the night" | 3 of 3 / 3 of 3 / 2 of 3 (no deaths and no craters on any seed; on seed 7 the owner took 12 hp against a limit of 6) |
+| "craft a stone pickaxe" from an empty inventory | lifetime 44 of 53 (brain `stone_pickaxe`) |
+| "get me 4 sand" / iron ingots from scratch / full diamond armor from iron pickaxes | lifetime 4 of 4 / 5 of 10 / 3 of 8 (each passed on every seed) |
+| "give me 5 oak logs" (checked in the owner's inventory) | lifetime 5 of 7 (`bring_logs`) |
+| "protect me from zombies" / "guard creeper" / "guard me for the night" | lifetime 31 of 42 (`guard_me`) / 15 of 16 / 20 of 42 (6 of 6 since the Wave 2 creeper fix) |
 | Snow and iron golems, 30-block hut build, 41-block smelter hut, crop farm + storage sort | 3 of 3 each (`phase6_*` + brain `build_golems`) |
 | Enchanting, smithing netherite, grindstone, anvil, loom, brewing, sheep shear, cow milk, wolf tame | 3 of 3 each (`phase7_interactions`, `phase7_stations_full`, `phase7_animals_trade`) |
-| Build/enter Nether portal, piglin barter, activate/enter End portal, End crystal arena | in prepared arenas, with the materials given: lifetime `phase8_end_portal` 7 of 7, `phase8_nether_portal` 6 of 9, `phase8_barter` 4 of 10, `phase8_dragon_crystals` 3 of 11 (hollow passes counted as failures; see STATUS) |
-| Regression matrix (`npm run matrix -- --suite quick --seeds 20261109`) | 14 of 14 across all 12 capability families |
+| Build/enter Nether portal, piglin barter, activate/enter End portal, End crystal arena | in prepared arenas, with the materials given: lifetime `phase8_end_portal` 7 of 7, `phase8_nether_portal` 6 of 9, `phase8_barter` 4 of 10, `phase8_dragon_crystals` 6 of 14 (3 of 3 since its fix) |
+| Regression matrix (`npm run matrix -- --suite quick --seeds 20261109`) | 14 of 14 on 2026-11-29; the latest quick run (`matrix_resume_check_quick`) was 13 of 14 |
 | 2 hours of mixed chat requests with two disconnects and two LLM outages | ended alive with every world check passing |
 
 The full list of remaining gaps (including unassisted fresh-spawn End kill, stronghold triangulation, cartography/beacon/lectern/fishing live checks, and >2,000-block resumed builds) is under "Known issues" in [docs/STATUS.md](docs/STATUS.md).
