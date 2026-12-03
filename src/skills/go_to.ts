@@ -160,6 +160,8 @@ function targetOf(a: GoToArgs): { x: number; y: number; z: number } | null {
 
 /** Hop length and most hops per try for hopToward. */
 const HOP = 14;
+/** How far to the side a detour around something on the line goes. */
+const DETOUR = 8;
 const MAX_HOPS = 12;
 
 const inEnd = (bot: Bot) => String((bot as any).game?.dimension ?? '').includes('the_end');
@@ -245,7 +247,24 @@ async function hopToward(ctx: SkillContext, target: { x: number; y: number; z: n
     last = await travel(ctx, hx + 0.5, hy, hz + 0.5, flat <= HOP ? range : 3);
     if (!last.ok) {
       notes.push(`hop ${i + 1} to ${hx} ${hy} ${hz} failed: ${last.message}`);
-      return last;
+      // Something stands on the line (an obsidian tower lies straight between the arrival platform and the centre):
+      // step to one side of it, then the other, and carry on from there.
+      let around = false;
+      for (const side of [1, -1]) {
+        const q = bot.entity.position;
+        const ux = (target.x - q.x) / (Math.hypot(target.x - q.x, target.z - q.z) || 1);
+        const uz = (target.z - q.z) / (Math.hypot(target.x - q.x, target.z - q.z) || 1);
+        const dx = Math.floor(q.x + ux * 6 - uz * DETOUR * side);
+        const dz = Math.floor(q.z + uz * 6 + ux * DETOUR * side);
+        const dy = standY(bot, dx, dz, Math.floor(q.y)) ?? Math.floor(q.y);
+        const r = await travel(ctx, dx + 0.5, dy, dz + 0.5, 3);
+        notes.push(`detour ${side > 0 ? 'left' : 'right'} to ${dx} ${dy} ${dz}: ${r.ok ? 'ok' : r.message}`);
+        if (r.ok) {
+          around = true;
+          break;
+        }
+      }
+      if (!around) return last;
     }
   }
   if (last) notes.push(`hopped to ${fmt(bot.entity.position)}`);
