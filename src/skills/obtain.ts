@@ -97,6 +97,11 @@ function chooseOption(bot: Bot, options: string[]): string {
   return nearest?.option ?? options[0];
 }
 
+/** The wood a log-like item is of: "stripped_birch_wood" -> "birch". */
+export function woodOf(name: string): string {
+  return name.replace(/^stripped_/, '').replace(/_(log|wood|stem|hyphae)$/, '');
+}
+
 async function acquire(job: Job, item: string, count: number, alternatives?: string[]): Promise<void> {
   const bot = job.ctx.bot;
   const names = alternatives?.length ? alternatives : [item];
@@ -111,7 +116,12 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
 
       // Logs come from trees.
       if (names.every(isLog) || isLog(item)) {
-        const chopArgs = names.length > 1 ? { count: need } : { count: need, log: item };
+        // Several names of one wood (birch log, birch wood, stripped birch log) still mean that wood: chopping any tree
+        // for them got oak, which never counted, round after round (stage 1 on seed 20261109).
+        const woods = new Set(names.map(woodOf));
+        const oneWood = woods.size === 1 ? [...woods][0] : null;
+        const plainLog = oneWood ? names.find((n) => n === `${oneWood}_log` || n === `${oneWood}_stem`) ?? `${oneWood}_log` : null;
+        const chopArgs = names.length > 1 ? (plainLog ? { count: need, log: plainLog } : { count: need }) : { count: need, log: item };
         let r = await step(job, `${need} ${item}`, chopTreeSkill, chopArgs);
         if (r.status === 'failed' && r.cause === 'not_found_nearby') {
           // No tree within reach: go looking for one, then chop again.

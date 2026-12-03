@@ -10,3 +10,13 @@ describe('a new crafting table from what is held', () => {
     expect(canMakeTable([])).toBe(false);
   });
 });
+
+describe('one wood under several names', () => {
+  it('reads the wood a log-like item is of', async () => {
+    const { woodOf } = await import('../../src/skills/obtain.js');
+    expect(woodOf('stripped_birch_wood')).toBe('birch');
+    expect(woodOf('birch_log')).toBe('birch');
+    expect(woodOf('crimson_stem')).toBe('crimson');
+    expect(woodOf('dark_oak_log')).toBe('dark_oak');
+  });
+});
