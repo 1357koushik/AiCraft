@@ -73,6 +73,9 @@ export function dragonHealth(dragon: any): number | null {
  * 6.5 to swing.
  */
 const PERCH_STAND = 4.5;
+/** The head part's distance from the dragon's centre, and how far beside it the bot stands to hit it. */
+const HEAD_OUT = 6.5;
+const HEAD_SIDE = 2.5;
 const STRIKE_REACH = 6.5;
 export function perchApproach(dragon: { x: number; y: number; z: number }, me: { x: number; z: number }): { x: number; z: number } {
   const dx = me.x - dragon.x;
@@ -86,6 +89,27 @@ export function perchApproach(dragon: { x: number; y: number; z: number }, me: {
  * the other, and bites whoever stands there: the bot lost 16 health in 2 s walking in along it), the side nearer the
  * bot first, then the far side, then the two ends.
  */
+/**
+ * Where the perched dragon's head is, from its position and mineflayer yaw: the game puts the head part 6.5 blocks
+ * out at (sin(rotY), -cos(rotY)) in its own yaw, which mineflayer reports as yaw = pi - rotY, so (sin(yaw), cos(yaw)).
+ */
+export function dragonHeadAt(dragon: { x: number; y: number; z: number }, yaw: number): { x: number; y: number; z: number } {
+  return { x: dragon.x + Math.sin(yaw) * HEAD_OUT, y: dragon.y + 1, z: dragon.z + Math.cos(yaw) * HEAD_OUT };
+}
+
+/**
+ * Spots beside the perched dragon's head, nearer side first: from there the head part (full damage, unlike the body's
+ * quarter, which one surviving crystal heals as fast as it comes off) is in reach, and the bot stays out of the line of
+ * the breath it sends straight ahead.
+ */
+export function headSpots(dragon: { x: number; y: number; z: number }, yaw: number, me: { x: number; z: number }): Array<{ x: number; z: number }> {
+  const h = dragonHeadAt(dragon, yaw);
+  const px = Math.cos(yaw);
+  const pz = -Math.sin(yaw);
+  const near = (me.x - h.x) * px + (me.z - h.z) * pz >= 0 ? 1 : -1;
+  return [near, -near].map((s) => ({ x: h.x + px * s * HEAD_SIDE, z: h.z + pz * s * HEAD_SIDE }));
+}
+
 export function perchSides(dragon: { x: number; z: number }, yaw: number, me: { x: number; z: number }): Array<{ x: number; z: number }> {
   const ax = -Math.sin(yaw);
   const az = -Math.cos(yaw);
@@ -249,9 +273,10 @@ export function fountainTopY(blockAt: (p: Vec3) => any): number | null {
  * right after the dragon (parts are id + 1 .. id + 8, head first), and it accepts a hit when within reach. Swings
  * alternate head and body, so a head out of reach still leaves every other swing landing on the body.
  */
-export function dragonMeleeTarget(dragon: any, swing = 0): any {
+export function dragonMeleeTarget(dragon: any, swing = 0, head?: { x: number; y: number; z: number }): any {
   if (swing % 2 === 1 || typeof dragon?.id !== 'number') return dragon;
-  return { id: dragon.id + 1, name: 'ender_dragon_head', position: dragon.position, height: 1, isValid: dragon.isValid };
+  const position = head && dragon.position?.constructor ? new dragon.position.constructor(head.x, head.y, head.z) : dragon.position;
+  return { id: dragon.id + 1, name: 'ender_dragon_head', position, height: 1, isValid: dragon.isValid };
 }
 
 function isCrystalGone(bot: Bot, crystal: any): boolean {
@@ -609,7 +634,10 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         // its perches).
         const clouds = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'area_effect_cloud' && e.position) as any[];
         const covered = (p: { x: number; z: number }) => clouds.find((e) => Math.hypot(e.position.x - p.x, e.position.z - p.z) <= ((e.metadata?.[8] as number) ?? 3) + 2);
-        const sides = perchSides(dragon.position, (dragon as any).yaw ?? 0, bot.entity.position);
+        const yaw = (dragon as any).yaw ?? 0;
+        const head = dragonHeadAt(dragon.position, yaw);
+        const nearHead = Math.hypot(bot.entity.position.x - head.x, bot.entity.position.z - head.z) <= HEAD_SIDE + 1.5;
+        const sides = [...headSpots(dragon.position, yaw, bot.entity.position), ...perchSides(dragon.position, yaw, bot.entity.position)];
         const spot = sides.find((p) => !covered(p)) ?? sides[0];
         const cloud = covered(spot);
         if (cloud) {
@@ -619,7 +647,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
           if (d < TAKEOFF_CLEAR) await retreatFrom(ctx, dragon.position, 1200);
           else if (Math.hypot(bot.entity.position.x - cloud.position.x, bot.entity.position.z - cloud.position.z) < 10) await retreatFrom(ctx, cloud.position, 1200);
           else await sleep(300);
-        } else if (d > STRIKE_REACH) {
+        } else if (!(nearHead || d <= STRIKE_REACH)) {
           const sy = Math.floor(bot.entity.position.y);
           await travel(ctx, spot.x, sy, spot.z, 1.5, 4000);
         } else {
@@ -635,7 +663,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
             await travel(ctx, dragon.position.x + ((bot.entity.position.x - dragon.position.x) / n) * 3.5, Math.floor(bot.entity.position.y), dragon.position.z + ((bot.entity.position.z - dragon.position.z) / n) * 3.5, 1, 3000);
           }
           await bestWeaponInHand(bot);
-          await meleeStrike(bot, dragonMeleeTarget(dragon, swings++), { crit: canJumpCrit(bot), sprintReset: true, reach: STRIKE_REACH });
+          // Beside the head: every swing at the head part. Elsewhere: head and body by turns.
+          swings++;
+          await meleeStrike(bot, dragonMeleeTarget(dragon, nearHead ? 0 : swings, head), { crit: canJumpCrit(bot), sprintReset: true, reach: nearHead ? 4.5 : STRIKE_REACH });
           note('strike', `struck the perched dragon (${swings} swings); dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
           // Its wings push whoever is near every tick, outward and up, except for the 10 ticks after it is hurt: a swing
           // every ~11 ticks keeps that window nearly closed. At 13 ticks the pushes stacked and threw bots 60 blocks up.
