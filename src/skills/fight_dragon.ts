@@ -68,11 +68,11 @@ export function dragonHealth(dragon: any): number | null {
 /**
  * Where to stand to strike a perched dragon: PERCH_STAND blocks from its centre, on the bot's side, and the farthest
  * from its centre a swing still lands. The server takes a hit up to 6 blocks from the struck part's box; the body's box
- * reaches about 2.5 blocks out, so 5 blocks off is in reach. Closer was inside the body: the last live fight stood at 5
- * blocks for 20 s waiting to get to 4.2 and never swung.
+ * reaches about 2.5 blocks out, so 5 blocks off is in reach, and swings go out to 7.5. Closer was inside the body: a live
+ * fight stood at 5 blocks for 20 s waiting to get to 4.2 and never swung, and another at 6.6 with a 6.5 limit.
  */
 const PERCH_STAND = 5;
-const STRIKE_REACH = 6.5;
+const STRIKE_REACH = 7.5;
 export function perchApproach(dragon: { x: number; y: number; z: number }, me: { x: number; z: number }): { x: number; z: number } {
   const dx = me.x - dragon.x;
   const dz = me.z - dragon.z;

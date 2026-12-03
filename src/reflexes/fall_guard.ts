@@ -120,10 +120,15 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
       return;
     }
     topY = Math.max(topY ?? e.position.y, e.position.y);
-    if (dim.includes('nether') || (e.velocity?.y ?? 0) > -0.4) return;
+    if (dim.includes('nether')) return;
+    const vy = e.velocity?.y ?? 0;
     const ground = groundBelow(bot, e.position);
     if (ground === null) return;
-    const fall = topY - ground;
+    // Thrown upward (a dragon's wings) high enough to be hurt coming down: get ready on the way up. Arming only once
+    // falling lost the ticks spent equipping and looking down, and a 42-block fall ended 0.7 s after it armed.
+    const launched = vy > 0.5 && e.position.y - ground > 4;
+    if (!launched && vy > -0.4) return;
+    const fall = launched ? Math.max(ALWAYS_CLUTCH, topY - ground) : topY - ground;
     if (!shouldClutch(fall, bot.health)) return;
     const water = bot.inventory.items().find((i) => i.name === 'water_bucket');
     if (!water && !placed) return;
