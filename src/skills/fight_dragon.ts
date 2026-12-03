@@ -378,8 +378,14 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       const dragon = findEntity(bot, 'ender_dragon', 128);
       if (!dragon) {
         if (Math.hypot(bot.entity.position.x, bot.entity.position.z) > 24 && !needsVoidBridge(bot)) {
-          note('no_dragon', 'no dragon in sight: going to the centre');
-          if (inEnd && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10) await toIsland();
+          const seen = [...new Set(Object.values(bot.entities ?? {}).map((e: any) => e?.name).filter(Boolean))].join(', ');
+          note('no_dragon', `no dragon in sight (entities seen: ${seen}): going to the centre`);
+          if (offIsland()) {
+            if (islandTries >= MAX_ISLAND_TRIES) {
+              return { status: 'failed', cause: 'unreachable', message: `No dragon in sight and could not get onto the island in ${islandTries} tries.`, fix: 'go_to 0 64 0 first', evidence };
+            }
+            await toIsland();
+          }
           else await travel(ctx, 0, 64, 0, 12);
           continue;
         }

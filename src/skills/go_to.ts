@@ -102,6 +102,7 @@ export async function travel(ctx: SkillContext, x: number, y: number, z: number,
   const watchdog = new ProgressWatchdog(STALL_MS, distanceLeft(ctx.bot, x, y, z));
   const measure = () => distanceLeft(ctx.bot, x, y, z);
   let replans = 0;
+  let emptyLegs = 0;
 
   for (let leg = 0; leg < 200; leg++) {
     if (ctx.signal.aborted) return result(false, 'Cancelled while walking.', 'interrupted');
@@ -132,10 +133,20 @@ export async function travel(ctx: SkillContext, x: number, y: number, z: number,
       if (/cancel|stopped|changed/i.test(r.error)) return result(false, `The walk was cut short (${r.error}).`, ctx.signal.aborted ? 'interrupted' : 'no_progress');
       return result(false, `The pathfinder failed: ${r.error}`, /too long|timeout|timed out/i.test(r.error) ? 'no_progress' : 'unknown');
     }
-    watchdog.touch();
+    // mineflayer-pathfinder resolves goto as a success when the path it found is empty (nowhere to move), so a goal
+    // "reached" short of its range is no arrival: the dragon fight took "Arrived, 48.95 blocks from the target" for
+    // one, many times a second. Check the distance.
     if (goal instanceof goals.GoalNear) {
+      if (measure() > range + 1.5) return result(false, `The pathfinder found no way closer (an empty path), ${measure().toFixed(1)} blocks from the target.`, 'unreachable');
+      watchdog.touch();
       return result(true, 'Arrived.');
     }
+    const wp = goal as any;
+    if (typeof wp.x === 'number' && Math.hypot(bot.entity.position.x - (wp.x + 0.5), bot.entity.position.z - (wp.z + 0.5)) > 6) {
+      if (emptyLegs++ >= 1) return result(false, `The pathfinder found no way toward the next waypoint (an empty path), ${measure().toFixed(1)} blocks from the target.`, 'unreachable');
+      continue;
+    }
+    watchdog.touch();
   }
   return result(false, 'Too many legs; the target is farther than 12000 blocks or the bot keeps being pushed back.', 'no_progress');
 }
