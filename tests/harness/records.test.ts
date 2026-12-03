@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatRecords, parseRunId, summarizeRecords, recordedStatus } from '../../src/harness/records.js';
+import { formatRecords, parseRunId, summarizeRecords, recordedStatus, unfinishedReason } from '../../src/harness/records.js';
 import { failUnfinished } from '../../src/harness/judged_run.js';
 
 describe('lifetime records', () => {
@@ -29,5 +29,18 @@ describe('runs that did not finish', () => {
     expect(failUnfinished({ status: 'PASS', reason: 'All expectations confirmed by the server.' }, 'plan stopped: Stopped at step 1 (go_to)')).toMatchObject({ status: 'FAIL' });
     expect(failUnfinished({ status: 'PASS', reason: 'ok' }, undefined).status).toBe('PASS');
     expect(failUnfinished({ status: 'ERROR', reason: 'x' }, 'plan stopped').status).toBe('ERROR');
+  });
+});
+
+describe('plans meant to stop', () => {
+  const stopped = (at: number, cause: string) => ({ outcome: 'stopped', message: 'Stopped', stoppedAt: at - 1, steps: Array.from({ length: at }, (_, i) => ({ result: { cause: i === at - 1 ? cause : undefined } })) });
+  it('counts a negative test as finished only when it stops at the declared step with the declared cause', () => {
+    const want = { atStep: 2, cause: 'missing_tool' };
+    expect(unfinishedReason(stopped(2, 'missing_tool'), want)).toBeNull();
+    expect(unfinishedReason(stopped(1, 'unreachable'), want)).toMatch(/stopped at step 1/);
+    expect(unfinishedReason(stopped(2, 'unreachable'), want)).toMatch(/meant to stop/);
+    expect(unfinishedReason({ outcome: 'completed', steps: [] }, want)).toMatch(/completed/);
+    expect(recordedStatus('PASS', stopped(2, 'missing_tool'), want)).toBe('PASS');
+    expect(unfinishedReason({ outcome: 'completed', steps: [] })).toBeNull();
   });
 });

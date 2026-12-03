@@ -37,5 +37,9 @@
       "picked_up:cobblestone": ">=3"
     },
     "maxDeaths": 0
+  },
+  "expectStop": {
+    "atStep": 2,
+    "cause": "missing_tool"
   }
 }

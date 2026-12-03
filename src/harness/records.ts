@@ -34,8 +34,35 @@ function readJson(file: string): any {
  * The status a run counts as. A plan PASS whose plan stopped at a failed step counts as FAIL: before verdicts
  * refused it (2026-12-03), 39 such runs were judged PASS because their end checks happened to hold.
  */
-export function recordedStatus(status: string, steps: { outcome?: string } | null): string {
-  return status === 'PASS' && steps?.outcome && steps.outcome !== 'completed' ? 'FAIL' : status;
+export function recordedStatus(status: string, steps: { outcome?: string; stoppedAt?: number; steps?: Array<{ result?: { cause?: string } }> } | null, expectStop?: ExpectStop): string {
+  if (status !== 'PASS' || !steps?.outcome) return status;
+  return unfinishedReason(steps as any, expectStop) ? 'FAIL' : status;
+}
+
+/** A plan that is meant to stop: at this step (1-based), and with this cause when given (a negative test). */
+export interface ExpectStop {
+  atStep: number;
+  cause?: string;
+}
+
+/**
+ * Why a plan run counts as unfinished, or null when it finished as intended: completed, or stopped exactly where
+ * `expectStop` says (mine_basics must stop at step 2 with missing_tool).
+ */
+export function unfinishedReason(p: { outcome: string; message?: string; stoppedAt?: number; steps: Array<{ result?: { cause?: string } }> }, expectStop?: ExpectStop): string | null {
+  if (!expectStop) return p.outcome === 'completed' ? null : `plan ${p.outcome}: ${p.message ?? ''}`;
+  if (p.outcome === 'completed') return `the plan was meant to stop at step ${expectStop.atStep}${expectStop.cause ? ` (${expectStop.cause})` : ''}, but it completed`;
+  const at = (p.stoppedAt ?? -1) + 1;
+  const cause = p.steps[p.stoppedAt ?? -1]?.result?.cause;
+  if (at !== expectStop.atStep || (expectStop.cause && cause !== expectStop.cause)) {
+    return `the plan was meant to stop at step ${expectStop.atStep}${expectStop.cause ? ` (${expectStop.cause})` : ''}, but stopped at step ${at}${cause ? ` (${cause})` : ''}: ${p.message ?? ''}`;
+  }
+  return null;
+}
+
+/** A negative test's expected stop from the scenario file as it is now, for runs saved before the field existed. */
+function scenarioExpectStop(kind: string, scenario: string): ExpectStop | undefined {
+  return kind === 'plan' ? readJson(path.resolve('scenarios', 'plans', `${scenario}.json`))?.expectStop : undefined;
 }
 
 /** Reads every run folder under `runsDir` that has a verdict. */
@@ -65,7 +92,7 @@ export function readRunRecords(runsDir: string): RunRecord[] {
         }
       }
     }
-    out.push({ scenario: id.scenario, kind: id.kind, seed: seed ?? 'random', status: recordedStatus(verdict.status, readJson(path.join(dir, 'steps.json'))), runId, commit: verdict.commit });
+    out.push({ scenario: id.scenario, kind: id.kind, seed: seed ?? 'random', status: recordedStatus(verdict.status, readJson(path.join(dir, 'steps.json')), readJson(path.join(dir, 'plan.json'))?.expectStop ?? scenarioExpectStop(id.kind, id.scenario)), runId, commit: verdict.commit });
   }
   return out.sort((a, b) => a.runId.slice(a.kind.length + 1).localeCompare(b.runId.slice(b.kind.length + 1)));
 }

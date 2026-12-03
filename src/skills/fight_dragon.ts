@@ -65,6 +65,8 @@ function isSolidBlock(b: any): boolean {
 export function needsVoidBridge(bot: Bot): boolean {
   const pos = bot?.entity?.position;
   if (!pos) return false;
+  // The void is the End's: the overworld crystal arena once "bridged" off its sky platform and ran out of blocks.
+  if (!String((bot as any).game?.dimension ?? 'minecraft:the_end').includes('the_end')) return false;
   if (pos.distanceTo(new Vec3(0, 64, 0)) <= 65) return false;
   if (typeof bot.blockAt !== 'function') return false;
 

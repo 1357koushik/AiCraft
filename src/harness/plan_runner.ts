@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { ExpectStop, unfinishedReason } from './records.js';
 import path from 'path';
 import type { Verdict } from '../oracle/session.js';
 import { TaskExpectations, validateExpectations } from '../oracle/expect.js';
@@ -26,6 +27,8 @@ export interface PlanSpec {
   events?: WorldEvent[];
   /** Restart the bot (as a new process would, memory from disk) after this many steps, then run the rest. */
   restartAfterStep?: number;
+  /** A negative test: the plan must stop at this step (1-based), with this cause when given. */
+  expectStop?: ExpectStop;
 }
 
 export interface PlanRunOutput {
@@ -80,7 +83,7 @@ export async function runPlanSpec(spec: PlanSpec, opts: { registry?: SkillRegist
       const p: PlanRunResult = planResult;
       return {
         endReason: `plan ${p.outcome}: ${p.message}`,
-        unfinished: p.outcome === 'completed' ? undefined : `plan ${p.outcome}: ${p.message}`,
+        unfinished: unfinishedReason(p, spec.expectStop) ?? undefined,
         summaryMarkdown: [
           '',
           '## Steps',
