@@ -769,7 +769,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         }
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 60) {
         // In flight is the time to use the bow (a perched dragon shrugs arrows off), at any range it reaches.
-        note('shoot_dragon', `shooting the flying dragon at ${dragon.position.floored()}`);
+        note('shoot_dragon', `shooting the flying dragon at ${dragon.position.floored()}; dragon health ${dragonHealth(dragon) ?? '?'}, arrows ${bagCounts(bot).arrow ?? 0}`);
         if (!(await equipItem(bot, 'bow', 'hand'))) {
           await shootBowAt(bot, dragon, 1000, { stopIf: () => body.reflexActive, longRange: true });
         }
