@@ -63,6 +63,9 @@ describe('boat driving', () => {
     // The hull's corner (0.7 out) reaches the bank at x 10.
     expect(boatFits(blockAt, 9.5, 62.4, 0.5)).toBe(false);
     expect(boatFits(blockAt, 8.9, 62.4, 0.5)).toBe(true);
+    // Kelp under the surface is water to a boat.
+    const kelpy = (x: number, y: number): any => (x < 10 && (y === 61 || y === 62) ? { name: y === 62 ? 'kelp' : 'kelp_plant', boundingBox: 'empty' } : blockAt(x, y));
+    expect(boatFits(kelpy, 5.5, 62.4, 0.5)).toBe(true);
   });
 });
 

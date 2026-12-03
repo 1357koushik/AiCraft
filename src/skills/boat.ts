@@ -23,7 +23,8 @@ export function shouldUseBoat(waterAhead: number, hasBoat: boolean, flatDist: nu
   return hasBoat && flatDist >= 10 && waterAhead >= 5;
 }
 
-const isWaterBlock = (b: any): boolean => Boolean(b) && (b.name === 'water' || b.name === 'flowing_water');
+/** Water, or a plant that grows in it (kelp and seagrass fill the cell with water: a boat floats over them). */
+const isWaterBlock = (b: any): boolean => Boolean(b) && /^(water|flowing_water|kelp|kelp_plant|seagrass|tall_seagrass|sea_pickle|bubble_column)$/.test(b.name);
 
 /** Counts water columns along the horizontal heading from the bot's feet/surface, up to `maxCheck` blocks. */
 export function waterStretchAhead(bot: Bot, dx: number, dz: number, maxCheck = 12): number {
