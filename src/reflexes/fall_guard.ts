@@ -11,6 +11,8 @@ import { body } from './body.js';
 
 /** Falls at least this long are always clutched. */
 const ALWAYS_CLUTCH = 12;
+/** How long to rest in the water after landing before scooping it back up. */
+const SETTLE_MS = 400;
 /** Water can be placed this far below the feet (the block reach from the eyes). */
 const PLACE_REACH = 4.5;
 
@@ -39,12 +41,14 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
   let busy = false;
   /** Bucket in hand and looking straight down: from here on the reflex only uses the bucket, with no waits. */
   let ready = false;
+  let landedAt: number | null = null;
 
   const reset = () => {
     topY = null;
     armed = false;
     placed = false;
     ready = false;
+    landedAt = null;
   };
 
   const onTick = async () => {
@@ -52,6 +56,12 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     if (!e || busy) return;
     const dim = String((bot as any).game?.dimension ?? '');
     if (e.onGround || e.isInWater) {
+      // Take the water back only once settled in it: scooped the moment the client touched it, the water was gone on
+      // the server before the landing, and the seed 7 fight died on bare ground with the clutch done.
+      if (placed) {
+        landedAt ??= Date.now();
+        if (Date.now() - landedAt < SETTLE_MS || Math.abs(e.velocity?.y ?? 0) > 0.1) return;
+      }
       if (placed) {
         // Down: take the water back.
         busy = true;
