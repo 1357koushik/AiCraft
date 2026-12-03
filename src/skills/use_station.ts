@@ -1,9 +1,9 @@
 import { z } from 'zod';
+import { findOrMakePlacementSpot } from './station_spot.js';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { ProgressWatchdog, Precondition, SkillContext, SkillDefinition, SkillOutcome, FailureCause } from './contract.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
-import { findSafePlacementSpot } from '../actions/techniques.js';
 import { getRecipes, resolveTag } from '../knowledge/vanilla.js';
 import { ContainerError, closeContainer, moveBetween, openContainer } from './container_io.js';
 import { travel } from './go_to.js';
@@ -322,7 +322,7 @@ async function placeStation(ctx: SkillContext, name: string, evidence: string[])
   const bot = ctx.bot;
   const item = bot.inventory.items().find((i) => i.name === name);
   if (!item) return null;
-  const spot = findSafePlacementSpot(bot);
+  const spot = await findOrMakePlacementSpot(ctx, evidence);
   if (!spot) return null;
   await bot.equip(item, 'hand');
   try {

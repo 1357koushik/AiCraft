@@ -1,8 +1,8 @@
 import { z } from 'zod';
+import { findOrMakePlacementSpot } from './station_spot.js';
 import type { Bot } from 'mineflayer';
 import { getAllRecipesForItem } from '../actions/crafting.js';
 import { craftReliably, CraftError } from '../actions/reliable_craft.js';
-import { findSafePlacementSpot } from '../actions/techniques.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { resolveTag } from '../knowledge/vanilla.js';
 import { goTo, GoalReachBlock, eyeDistance } from './world.js';
@@ -149,7 +149,7 @@ async function placeTable(ctx: SkillContext): Promise<any | null> {
   const bot = ctx.bot;
   const item = bot.inventory.items().find((i) => i.name === 'crafting_table');
   if (!item) return null;
-  const spot = findSafePlacementSpot(bot);
+  const spot = await findOrMakePlacementSpot(ctx, []);
   if (!spot) return null;
   await bot.equip(item, 'hand');
   try {
