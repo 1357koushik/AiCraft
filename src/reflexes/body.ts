@@ -13,6 +13,10 @@ class BodyControl extends EventEmitter {
    * held: a breath step-out ending mid-fall let the dragon fight swing, swapping the sword in for the clutch's bucket.
    */
   private holders: string[] = [];
+  /** When each hold was taken, in step with `holders`. */
+  private since: number[] = [];
+  /** Holds that outlived MAX_HOLD_MS and were dropped, for the log. */
+  dropped: Array<{ reason: string; heldMs: number }> = [];
   private releasedAt = 0;
   /** The skill running now (set by runSkill), so a reflex can leave some work to it: guard handles creepers. */
   activeSkill: string | null = null;
@@ -27,7 +31,26 @@ class BodyControl extends EventEmitter {
   bridging = false;
 
   get reflexActive(): boolean {
+    this.dropStale();
     return this.holders.length > 0;
+  }
+
+  /**
+   * Drops holds older than MAX_HOLD_MS. No reflex needs the body that long; one that never let go (a block placement
+   * awaiting an update that never came) stood the bot still until a zombie killed it, and every skill waited on it.
+   */
+  private dropStale(now = Date.now()): void {
+    for (let i = this.holders.length - 1; i >= 0; i--) {
+      if (now - this.since[i] <= MAX_HOLD_MS) continue;
+      this.dropped.push({ reason: this.holders[i], heldMs: now - this.since[i] });
+      this.emit('dropped', this.holders[i], now - this.since[i]);
+      this.holders.splice(i, 1);
+      this.since.splice(i, 1);
+      if (!this.holders.length) {
+        this.releasedAt = now;
+        this.emit('release');
+      }
+    }
   }
 
   /** The reflex that took the body last, or null. */
@@ -42,6 +65,7 @@ class BodyControl extends EventEmitter {
 
   takeover(reason: string): void {
     this.holders.push(reason);
+    this.since.push(Date.now());
     this.emit('takeover', reason);
   }
 
@@ -51,6 +75,7 @@ class BodyControl extends EventEmitter {
     const i = reason === undefined ? this.holders.length - 1 : this.holders.lastIndexOf(reason);
     if (i < 0) return;
     this.holders.splice(i, 1);
+    this.since.splice(i, 1);
     if (this.holders.length) return;
     this.releasedAt = Date.now();
     this.emit('release');
@@ -70,5 +95,8 @@ class BodyControl extends EventEmitter {
     });
   }
 }
+
+/** The longest a reflex may hold the body before the hold is dropped. */
+export const MAX_HOLD_MS = 60000;
 
 export const body = new BodyControl();

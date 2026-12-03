@@ -177,6 +177,9 @@ export function setWalkFloor(y: number | null): void {
 /** Extra path cost for a block under the walk floor. */
 export const BELOW_FLOOR_COST = 40;
 
+/** How long a walk waits for reflexes before counting the time against its progress again. */
+const REFLEX_PAUSE_MAX_MS = 90000;
+
 export async function goTo(ctx: SkillContext, goal: any, remaining: () => number, stuckMs = 8000, canDig = true, thinkMs?: number, swim = false): Promise<GoResult> {
   const bot: any = ctx.bot;
   if (!bot.pathfinder) return { ok: false, reason: 'error', detail: 'pathfinder plugin not loaded' };
@@ -207,6 +210,7 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       }
     );
   let done: Promise<boolean> = start();
+  const goStart = Date.now();
   let lastPos = bot.entity.position.clone();
   let still = Date.now();
   let nudges = 0;
@@ -214,7 +218,7 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     const finished = await Promise.race([done, sleep(250).then(() => null)]);
     // While a reflex holds the body the walk is paused inside pathfinder.goto (see src/reflexes/guard.ts);
     // that time is not lack of progress.
-    if (body.reflexActive) {
+    if (body.reflexActive && Date.now() - goStart < REFLEX_PAUSE_MAX_MS) {
       watchdog.touch();
       continue;
     }

@@ -39,7 +39,8 @@ export async function takeCover(bot: Bot, attacker: { position: Vec3 }): Promise
     if (!item) break;
     try {
       await bot.equip(item, 'hand');
-      await bot.placeBlock(below, new Vec3(0, 1, 0));
+      // Bounded: placeBlock waits for a block update that may never come, and the reflex held the body all that time.
+      await Promise.race([bot.placeBlock(below, new Vec3(0, 1, 0)), new Promise((r) => setTimeout(r, 1500))]);
     } catch {
       // the world decides below
     }

@@ -95,6 +95,8 @@ export interface ReflexEvent {
 }
 
 const REFLEX_IMMEDIATE_DIST = 3.2;
+/** The longest one reflex action may run before the guard gives up on it and lets the others act again. */
+const REFLEX_ACT_MAX_MS = 45000;
 
 /** Natural healing runs only at this food level or above. */
 const REGEN_FOOD = 18;
@@ -574,13 +576,25 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   };
   bot.on('entityHurt', onHurt);
 
+  const onDropped = (reason: string, heldMs: number) => onEvent({ reflex: reason, detail: `hold dropped after ${Math.round(heldMs / 1000)} s` });
+  body.on('dropped', onDropped);
   const act = async (reason: string, fn: () => Promise<void>) => {
     busy = true;
     body.takeover(reason);
     stopEverything(bot);
     onEvent({ reflex: reason, detail: 'took over' });
     try {
-      await fn();
+      // Bounded: a reflex whose awaits never finished (a block placement waiting on an update) kept every other reflex
+      // out and the bot standing still until it was killed.
+      let timer: NodeJS.Timeout | undefined;
+      const timedOut = await Promise.race([
+        fn().then(() => false),
+        new Promise<boolean>((r) => {
+          timer = setTimeout(() => r(true), REFLEX_ACT_MAX_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (timedOut) onEvent({ reflex: reason, detail: `gave up after ${REFLEX_ACT_MAX_MS / 1000} s` });
     } catch (err) {
       onEvent({ reflex: reason, detail: `error: ${(err as Error).message}` });
     } finally {
@@ -753,5 +767,6 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     ProgressWatchdog.isPaused = () => false;
     clearInterval(timer);
     bot.off('entityHurt', onHurt);
+    body.off('dropped', onDropped);
   };
 }
