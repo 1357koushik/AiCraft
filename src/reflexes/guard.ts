@@ -35,7 +35,12 @@ const WEAPONS = ['netherite_sword', 'diamond_sword', 'iron_sword', 'stone_sword'
  */
 const FIGHTING_PICKS = ['netherite_pickaxe', 'diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe'];
 const FIGHT_ITEMS = [...WEAPONS, ...FIGHTING_PICKS];
-const BAD_FOOD = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chorus_fruit', 'suspicious_stew', 'golden_apple', 'enchanted_golden_apple']);
+const BAD_FOOD = new Set(['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chorus_fruit', 'suspicious_stew', 'golden_apple', 'enchanted_golden_apple', 'chicken']);
+/**
+ * Raw meat a furnace makes better: eaten only when nothing else is held. Eaten raw while it waited for the furnace,
+ * stage 2 on seed 42 had nothing left to cook ("no input to load").
+ */
+const RAW_MEAT = new Set(['beef', 'porkchop', 'mutton', 'rabbit', 'cod', 'salmon']);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -475,9 +480,11 @@ function bestFood(bot: Bot): any | null {
   for (const it of bot.inventory.items()) {
     const f = foods[it.name];
     if (!f || BAD_FOOD.has(it.name)) continue;
-    if (f.foodPoints > bestPoints) {
+    // Raw meat ranks below any cooked or ready food.
+    const points = RAW_MEAT.has(it.name) ? f.foodPoints / 100 : f.foodPoints;
+    if (points > bestPoints) {
       best = it;
-      bestPoints = f.foodPoints;
+      bestPoints = points;
     }
   }
   return best;
