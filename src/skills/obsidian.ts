@@ -18,6 +18,16 @@ const isSolid = (b: any) => Boolean(b && b.boundingBox === 'block');
 const WORK_FROM_LAVA = 10;
 const FLAMMABLE = /(_log|_planks|_leaves|_wool|grass|hay|bookshelf|tnt|vine|_carpet)$/;
 
+/** Still lava blocks within `radius` the bot can stand next to on solid ground, nearest first. */
+export function findLavaSources(bot: any, radius: number): Vec3[] {
+  const id = bot.registry.blocksByName.lava?.id;
+  if (id === undefined) return [];
+  const me = bot.entity.position;
+  return (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 64 }) as Vec3[])
+    .filter((p) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => isSolid(bot.blockAt(p.offset(dx, 0, dz))) && !bot.blockAt(p.offset(dx, 1, dz))?.name?.includes('lava')))
+    .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
+}
+
 /** The nearest still lava block within `radius` that the bot can stand next to on solid ground, or null. */
 export function findLavaSource(bot: any, radius: number): Vec3 | null {
   const id = bot.registry.blocksByName.lava?.id;
@@ -79,15 +89,45 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
 
     // 1. A bucket of lava.
     if (!count(bot, 'lava_bucket')) {
-      const src = findLavaSource(bot, 64);
-      if (!src) return { made: made(), stop: 'no_lava' };
-      // Aim at its surface: aimed at its middle, the line clipped the pool's edge block and the bucket stayed empty.
-      const centre = src.offset(0.5, 0.9, 0.5);
-      await goTo(ctx, new goals.GoalNear(src.x, src.y + 1, src.z, 2), () => bot.entity.position.offset(0, 1.62, 0).distanceTo(centre), 15000, true);
-      if (bot.entity.position.offset(0, 1.62, 0).distanceTo(centre) > 4.4) return { made: made(), stop: 'failed', detail: `could not get within reach of the lava at ${src}` };
+      // Up to four sources, each aimed along a clear line (one aimed blind left the bucket empty on seed 7).
       const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
-      await useBucketOn(bot, 'bucket', fluidAimPoint(blockAt, bot.entity.position.offset(0, 1.62, 0), src, 'lava') ?? centre);
-      if (!count(bot, 'lava_bucket')) return { made: made(), stop: 'failed', detail: `used the bucket on the lava at ${src} but got no lava` };
+      const eye = () => bot.entity.position.offset(0, 1.62, 0);
+      const sources = findLavaSources(bot, 64).slice(0, 4);
+      if (!sources.length) return { made: made(), stop: 'no_lava' };
+      let src: Vec3 | null = null;
+      for (const cand of sources) {
+        if (ctx.signal.aborted) return { made: made(), stop: 'aborted' };
+        const centre = cand.offset(0.5, 0.9, 0.5);
+        await goTo(ctx, new goals.GoalNear(cand.x, cand.y + 1, cand.z, 2), () => eye().distanceTo(centre), 15000, true);
+        if (eye().distanceTo(centre) > 4.4) {
+          evidence.push(`could not get within reach of the lava at ${cand}`);
+          continue;
+        }
+        let aim = fluidAimPoint(blockAt, eye(), cand, 'lava');
+        if (!aim) {
+          // Rock over it: open the block above it, then look again.
+          const over = bot.blockAt(cand.offset(0, 1, 0)) as any;
+          if (over && over.boundingBox === 'block' && !/bedrock|obsidian/.test(over.name) && eye().distanceTo(cand.offset(0.5, 1.5, 0.5)) < 4.4) {
+            try {
+              await bot.dig(over, true);
+            } catch {
+              // try the next source
+            }
+            aim = fluidAimPoint(blockAt, eye(), cand, 'lava');
+          }
+        }
+        if (!aim) {
+          evidence.push(`no clear line to the lava at ${cand}`);
+          continue;
+        }
+        await useBucketOn(bot, 'bucket', aim);
+        if (count(bot, 'lava_bucket')) {
+          src = cand;
+          break;
+        }
+        evidence.push(`used the bucket on the lava at ${cand} but got no lava`);
+      }
+      if (!src) return { made: made(), stop: 'failed', detail: `no lava came of ${sources.length} source(s)` };
       evidence.push(`filled a bucket with lava at ${src}`);
       // Well away from the lava before working: the poured water spreads several blocks before it is taken back, and
       // 5 blocks off it ran into the pool and hardened it.
