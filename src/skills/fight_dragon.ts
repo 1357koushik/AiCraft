@@ -394,7 +394,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     const portalOpen = () => portalId !== undefined && portalAtFountain((bot.findBlocks?.({ matching: portalId, maxDistance: 96, count: 32 }) ?? []) as Vec3[]);
     // What the fight is doing, at most once per 5 s for the same thing, so a live run can be read afterwards.
     const lastNote = new Map<string, number>();
+    let lastNoted = 'nothing yet';
     const note = (key: string, text: string) => {
+      lastNoted = text;
       if (Date.now() - (lastNote.get(key) ?? 0) < 5000) return;
       lastNote.set(key, Date.now());
       ctx.log(`[fight_dragon] ${text}`);
@@ -413,7 +415,44 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     };
     if (inEnd && !args.crystalsOnly && Math.hypot(bot.entity.position.x, bot.entity.position.z) > ISLAND_RANGE + 10) await toIsland();
 
-    while (Date.now() < deadline && !ctx.signal.aborted) {
+    // The win is watched apart from the loop below: the first kill (seed 20261109) earned the advancement while the loop
+    // sat in some await and never got back to its portal check, so the run would have timed out unfinished.
+    let finished = false;
+    let lastLoopAt = Date.now();
+    let stuckLogged = false;
+    const victory = new Promise<SkillOutcome>((resolve) => {
+      let sawZero = false;
+      let goneSince: number | null = null;
+      const timer = setInterval(() => {
+        if (finished || ctx.signal.aborted) {
+          clearInterval(timer);
+          return;
+        }
+        // A loop stuck in an await would never reach its own deadline check: time out from here too.
+        if (Date.now() > deadline + 5000) {
+          clearInterval(timer);
+          evidence.push(`crystals broken: ${crystalsBroken}`);
+          resolve({ status: 'partial', cause: 'no_progress', message: `Dragon fight timed out after ${args.timeoutSec} s.`, evidence });
+          return;
+        }
+        if (!stuckLogged && Date.now() - lastLoopAt > 30000) {
+          stuckLogged = true;
+          ctx.log(`[fight_dragon] the fight loop has not come round for 30 s; last thing it noted: ${lastNoted}; reflex holding the body: ${body.reflexActive}`);
+        }
+        const dragon = findEntity(bot, 'ender_dragon', 256);
+        if (dragon && dragonHealth(dragon) === 0) sawZero = true;
+        if (!dragon && sawZero) goneSince ??= Date.now();
+        const portal = portalOpen();
+        if (portal || (goneSince !== null && Date.now() - goneSince > 15000)) {
+          clearInterval(timer);
+          evidence.push(`crystals broken: ${crystalsBroken}; ${portal ? 'exit portal lit at the fountain' : 'the dragon reached 0 health and was gone'}`);
+          resolve({ status: 'done', message: `The Ender Dragon is dead: ${portal ? 'the exit portal is open' : 'it reached 0 health and is gone'} (broke ${crystalsBroken} crystal(s)).`, evidence });
+        }
+      }, 2000);
+    });
+    const fightLoop = async (): Promise<SkillOutcome> => {
+    while (!finished && Date.now() < deadline && !ctx.signal.aborted) {
+      lastLoopAt = Date.now();
       // Died (respawned in the overworld) or otherwise out of the End: the fight is over, and lost.
       if (inEnd && !String((bot as any).game?.dimension ?? '').includes('the_end')) {
         evidence.push(`crystals broken: ${crystalsBroken}`);
@@ -691,5 +730,12 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     evidence.push(`crystals broken: ${crystalsBroken}`);
     if (ctx.signal.aborted) return { status: 'interrupted', cause: 'interrupted', message: 'Dragon fight cancelled.', evidence };
     return { status: 'partial', cause: 'no_progress', message: `Dragon fight timed out after ${args.timeoutSec} s.`, evidence };
+    };
+    try {
+      return await Promise.race([fightLoop(), victory]);
+    } finally {
+      finished = true;
+      bot.clearControlStates();
+    }
   },
 };
