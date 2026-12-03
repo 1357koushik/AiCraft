@@ -262,6 +262,18 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const target = held(bot, COOKED_MEATS) + count;
   let walks = 0;
   const exhausted = new Set<string>();
+  // Animals are on the surface: from a hole at y 49 the chase found no path, and seed 7 stood still through six
+  // 25 s attempts at sheep above it. Dig up to the open sky first.
+  const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
+  const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
+  if ((bot.game as any)?.dimension?.includes('overworld') !== false && !skyAbove(blockAtC, feet())) {
+    await leaveWater(job.ctx);
+    for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      if (skyAbove(blockAtC, feet()) || job.ctx.signal.aborted) break;
+      const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
+      job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}`);
+    }
+  }
   for (let round = 0; round < 12 && held(bot, COOKED_MEATS) < target; round++) {
     if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
     // Cook any raw meat already held first.
