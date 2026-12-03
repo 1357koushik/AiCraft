@@ -213,7 +213,7 @@ export function bowAim(from: Vec3, target: Vec3, targetVel?: Vec3): { yaw: numbe
  * Draws a held bow and shoots `target`, aiming with bowAim from the bot's eyes at the target's upper body and leading it
  * by its velocity. Out to 28 blocks, or 60 with `longRange` (End crystals, a far blaze); false when out of reach.
  */
-export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050, opts: { longRange?: boolean } = {}): Promise<boolean> {
+export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050, opts: { longRange?: boolean; stopIf?: () => boolean } = {}): Promise<boolean> {
   if (!hasBowAndArrows(bot) || !target?.position || (target as any).isValid === false) return false;
   const dist = target.position.distanceTo(bot.entity.position);
   if (dist < 4 || dist > (opts.longRange ? 60 : 28)) return false;
@@ -230,6 +230,9 @@ export async function shootBowAt(bot: Bot, target: Entity, chargeMs = 1050, opts
     const until = Date.now() + chargeMs;
     while (Date.now() < until && (target as any).isValid !== false) {
       await sleep(100);
+      // Something else took the body (a reflex eating): leave the hand alone. Releasing the bow here once cancelled
+      // the reflex's meal every time, and the blaze arena run burned to death with food in its bag.
+      if (opts.stopIf?.()) return false;
       const a = aim();
       if (a) await bot.look(a.yaw, a.pitch, true);
     }

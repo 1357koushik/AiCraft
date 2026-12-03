@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { body } from '../reflexes/body.js';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { bestWeaponInHand, dropAhead } from '../reflexes/guard.js';
@@ -343,7 +344,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         note(`crystal_${crystal.id}`, `crystal at ${crystal.position.floored()}, ${d.toFixed(0)} blocks: ${mode}`);
         if (mode === 'bow') {
           if (!(await equipItem(bot, 'bow', 'hand'))) {
-            if (await shootBowAt(bot, crystal, 1100, { longRange: true })) {
+            if (await shootBowAt(bot, crystal, 1100, { longRange: true, stopIf: () => body.reflexActive })) {
               for (let i = 0; i < 8 && !isCrystalGone(bot, crystal) && !ctx.signal.aborted; i++) {
                 await sleep(100);
               }
@@ -452,7 +453,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
       } else if (hasBowAndArrows(bot) && dragon.position.distanceTo(bot.entity.position) <= 28) {
         note('shoot_dragon', `shooting the flying dragon at ${dragon.position.floored()}`);
         if (!(await equipItem(bot, 'bow', 'hand'))) {
-          await shootBowAt(bot, dragon, 1000);
+          await shootBowAt(bot, dragon, 1000, { stopIf: () => body.reflexActive });
         }
         await sleep(300);
       } else {

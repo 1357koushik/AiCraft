@@ -83,6 +83,12 @@ export function fireExit(blockAt: BlockAt, me: { x: number; y: number; z: number
   return null;
 }
 
+/** True when the entity is on fire (bit 0 of its shared flags, metadata index 0). */
+export function isBurning(e: any): boolean {
+  const flags = e?.metadata?.[0];
+  return typeof flags === 'number' && (flags & 0x01) !== 0;
+}
+
 /** Reads the hazards around the bot from its entity list. */
 function hazardsOf(bot: Bot): Hazard[] {
   const out: Hazard[] = [];
@@ -122,10 +128,39 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       running = false;
     }
   };
+  const putOut = async () => {
+    running = true;
+    body.takeover('fire');
+    onEvent({ reflex: 'fire', detail: 'burning: putting it out with the water bucket' });
+    try {
+      const water = bot.inventory.items().find((i) => i.name === 'water_bucket');
+      if (!water) return;
+      await bot.equip(water, 'hand');
+      await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+      bot.activateItem();
+      await new Promise((r) => setTimeout(r, 400));
+      const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
+      if (bucket) {
+        await bot.equip(bucket, 'hand');
+        await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+        bot.activateItem();
+      }
+    } catch {
+      // the next tick tries again
+    } finally {
+      lastPutOut = Date.now();
+      body.release();
+      running = false;
+    }
+  };
+  let lastPutOut = 0;
   const onTick = async () => {
     if (running || !bot.entity) return;
     const fire = fireExit(blockAt, bot.entity.position);
     if (fire) return stepOutOfFire(fire);
+    // Set alight (a blaze's fireball): burning ignores armour. Water puts it out, except in the Nether.
+    const dimension = String((bot as any).game?.dimension ?? '');
+    if (isBurning(bot.entity) && !dimension.includes('nether') && Date.now() - lastPutOut > 2000 && bot.inventory.items().some((i) => i.name === 'water_bucket')) return putOut();
     if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
     const me = bot.entity.position;
     const h = hazardAt(me, hazardsOf(bot));

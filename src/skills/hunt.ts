@@ -331,8 +331,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (FLYING.has(e.name) && d > BOW_MIN && hasBowAndArrows(ctx.bot) && d <= 28 && hasLineOfSight(ctx.bot, e)) {
           stopPathfinder(ctx.bot);
           goalFor = null;
-          if (Date.now() - lastSwing >= 1200 && !(await equipItem(ctx.bot, 'bow', 'hand'))) {
-            if (await shootBowAt(ctx.bot, e)) {
+          if (Date.now() - lastSwing >= 1200 && !body.reflexActive && !(await equipItem(ctx.bot, 'bow', 'hand')) && !body.reflexActive) {
+            if (await shootBowAt(ctx.bot, e, 1050, { stopIf: () => body.reflexActive })) {
               lastSwing = Date.now();
               // An arrow kill is the bot's kill too: count it and collect what it drops.
               lastSwingAt.set(e.id, lastSwing);
