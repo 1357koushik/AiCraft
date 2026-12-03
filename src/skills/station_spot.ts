@@ -13,9 +13,9 @@ const SOFT = /^(dirt|grass_block|coarse_dirt|podzol|rooted_dirt|mud|sand|red_san
  * feet that has solid ground under it; else step a few blocks to each side and look again. One attempt at a free spot
  * was all there was, and stage 1 on seed 42 stopped at "could not place the furnace" boxed in by a tree.
  */
-export async function findOrMakePlacementSpot(ctx: SkillContext, evidence: string[]): Promise<Spot | null> {
+export async function findOrMakePlacementSpot(ctx: SkillContext, evidence: string[], exclude: (p: Vec3) => boolean = () => false): Promise<Spot | null> {
   const bot = ctx.bot;
-  let spot = findSafePlacementSpot(bot);
+  let spot = findSafePlacementSpot(bot, exclude);
   if (spot) return spot;
   const feet = bot.entity.position.floored();
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -29,7 +29,7 @@ export async function findOrMakePlacementSpot(ctx: SkillContext, evidence: strin
     } catch {
       continue;
     }
-    spot = findSafePlacementSpot(bot);
+    spot = findSafePlacementSpot(bot, exclude);
     if (spot) return spot;
   }
   for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
@@ -42,7 +42,7 @@ export async function findOrMakePlacementSpot(ctx: SkillContext, evidence: strin
     bot.clearControlStates();
     await sleep(200);
     if (bot.entity.position.distanceTo(start) < 1) continue;
-    spot = findSafePlacementSpot(bot);
+    spot = findSafePlacementSpot(bot, exclude);
     if (spot) {
       evidence.push(`moved to ${bot.entity.position.floored()} to find room for a station`);
       return spot;

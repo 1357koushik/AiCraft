@@ -361,7 +361,9 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
       if (toSign() > REACHED && !ctx.signal.aborted) {
         // Seen from the sea, 60 blocks under it (seed 20261109's lies under the ocean): no path goes down through the
         // water. Go ashore, dig down to its level and tunnel across.
-        const land = nearestLand((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, bot.entity.position.x, bot.entity.position.z);
+        // The nearest land in sight, else the last dry ground walked on (seed 20261109's lies 25 blocks under an ocean
+        // that runs on for 200 blocks: tunnel in from the shore under the sea floor).
+        const land = nearestLand((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, bot.entity.position.x, bot.entity.position.z, 160) ?? walk.lastLand ?? null;
         if (land) {
           const ashore = await walkXZ(ctx, walk, land.x + 0.5, land.z + 0.5, 2, () => false);
           evidence.push(`went ashore at ${land.x} ${land.y} ${land.z} to dig down: ${ashore}`);
@@ -370,7 +372,8 @@ export const locateStrongholdSkill: SkillDefinition<LocateArgs> = {
             evidence.push(`dug down to y ${sign.position.y}: ${down.status}${down.cause ? ` (${down.cause})` : ''}`);
           }
           // Tunnel across in legs (one long dig path takes the pathfinder too long to plan).
-          for (let leg = 0; leg < 16 && toSign() > REACHED && !ctx.signal.aborted; leg++) {
+          const legs = Math.min(60, Math.ceil(Math.hypot(sign.position.x - bot.entity.position.x, sign.position.z - bot.entity.position.z) / 16) + 6);
+          for (let leg = 0; leg < legs && toSign() > REACHED && !ctx.signal.aborted; leg++) {
             const me = bot.entity.position;
             const d = Math.hypot(sign.position.x - me.x, sign.position.z - me.z);
             const step = Math.min(16, d);

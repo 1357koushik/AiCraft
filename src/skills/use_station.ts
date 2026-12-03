@@ -322,18 +322,30 @@ async function placeStation(ctx: SkillContext, name: string, evidence: string[])
   const bot = ctx.bot;
   const item = bot.inventory.items().find((i) => i.name === name);
   if (!item) return null;
-  const spot = await findOrMakePlacementSpot(ctx, evidence);
-  if (!spot) return null;
-  await bot.equip(item, 'hand');
-  try {
-    await bot.placeBlock(spot.refBlock, spot.placeVector);
-  } catch {
-    // Mineflayer can time out waiting for the block update although the server placed it; the world decides.
+  // Up to three spots: a placement the server refuses (a bat in the cell, a late block update) left stage 2 on seed 7
+  // with a furnace in the bag and nowhere to smelt.
+  const failed: string[] = [];
+  for (let attempt = 0; attempt < 3 && !ctx.signal.aborted; attempt++) {
+    const spot = await findOrMakePlacementSpot(ctx, evidence, (p) => failed.includes(p.toString()));
+    if (!spot) return null;
+    const held = bot.inventory.items().find((i) => i.name === name);
+    if (!held) return null;
+    await bot.equip(held, 'hand');
+    try {
+      await bot.placeBlock(spot.refBlock, spot.placeVector);
+    } catch {
+      // Mineflayer can time out waiting for the block update although the server placed it; the world decides.
+    }
+    let placed = bot.blockAt(spot.placePos);
+    for (let t = 0; t < 5 && placed?.name !== name; t++) {
+      await bot.waitForTicks(4);
+      placed = bot.blockAt(spot.placePos);
+    }
+    evidence.push(`placed ${name} at ${spot.placePos}: ${placed?.name}`);
+    if (placed?.name === name) return placed;
+    failed.push(spot.placePos.toString());
   }
-  await bot.waitForTicks(4);
-  const placed = bot.blockAt(spot.placePos);
-  evidence.push(`placed ${name} at ${spot.placePos}: ${placed?.name}`);
-  return placed?.name === name ? placed : null;
+  return null;
 }
 
 interface Acquired {

@@ -9,6 +9,7 @@ import { installVoidGuard } from './void_guard.js';
 import { installBreathGuard } from './breath_guard.js';
 import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
+import { ARCHERS as COVER_FROM, takeCover } from './cover.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 
 /**
@@ -530,6 +531,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   ProgressWatchdog.isPaused = () => body.reflexActive;
   let busy = false;
   const outOfReach = new Map<number, number>();
+  let lastCoverAt = 0;
   let lastHurtBy: Entity | null = null;
   let lastHurtAt = 0;
 
@@ -672,6 +674,17 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 4. Fight a hostile mob that is close, or whatever just hit us.
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
+    // An archer shooting from beyond sword reach: put two blocks between it and the bot, rather than stand in its fire.
+    if (recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6) && bot.entity.onGround && Date.now() - lastCoverAt > 4000 && hasLineOfSight(bot, recentAttacker)) {
+      lastCoverAt = Date.now();
+      const archer = recentAttacker;
+      void act('cover', async () => {
+        const n = await takeCover(bot, archer);
+        onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${n} block(s) of cover` });
+        await bestWeaponInHand(bot);
+      });
+      return;
+    }
     // Never the dragon: fight_dragon times its swings to its hurt window and stance; a reflex swing put the sword in the
     // hand mid-clutch once.
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.name !== 'ender_dragon' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;

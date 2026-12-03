@@ -221,6 +221,8 @@ export interface Walk {
   /** Blocks walked so far, summed over all legs. */
   walked: number;
   last: { x: number; z: number } | null;
+  /** The last dry ground the bot stood on (not water): where to dig down from when what it seeks lies under the sea. */
+  lastLand?: { x: number; y: number; z: number };
 }
 
 export type WalkEnd = 'arrived' | 'stopped' | 'no_path' | 'stuck' | 'aborted' | 'error';
@@ -276,6 +278,10 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       const p = bot.entity.position;
       if (walk.last) walk.walked += Math.hypot(p.x - walk.last.x, p.z - walk.last.z);
       walk.last = { x: p.x, z: p.z };
+      if (bot.entity.onGround && !(bot.entity as any).isInWater) {
+        const under = bot.blockAt(p.offset(0, -0.5, 0)) as any;
+        if (under && under.boundingBox === 'block' && !/water|ice|leaves/.test(under.name)) walk.lastLand = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+      }
       if (!stoppedEarly && Date.now() - lastLook > 1000) {
         lastLook = Date.now();
         if (stop()) {

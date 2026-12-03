@@ -1500,7 +1500,7 @@ export function cellTouchesBody(pos: { x: number; y: number; z: number }, cell: 
   return pos.x + 0.3 > cell.x + eps && pos.x - 0.3 < cell.x + 1 - eps && pos.z + 0.3 > cell.z + eps && pos.z - 0.3 < cell.z + 1 - eps && pos.y + 1.8 > cell.y + eps && pos.y < cell.y + 1 - eps;
 }
 
-export function findSafePlacementSpot(bot: Bot): { placePos: Vec3; refBlock: any; placeVector: Vec3 } | null {
+export function findSafePlacementSpot(bot: Bot, exclude: (p: Vec3) => boolean = () => false): { placePos: Vec3; refBlock: any; placeVector: Vec3 } | null {
   if (!bot.entity || !bot.blockAt) return null;
   const feetPos = bot.entity.position.floored();
 
@@ -1553,6 +1553,7 @@ export function findSafePlacementSpot(bot: Bot): { placePos: Vec3; refBlock: any
 
   for (const off of candidateOffsets) {
     const targetPos = feetPos.plus(off);
+    if (exclude(targetPos)) continue;
 
     // Target position cannot be inside the bot's own column at feet or head level
     if (targetPos.x === feetPos.x && targetPos.z === feetPos.z && (targetPos.y === feetPos.y || targetPos.y === feetPos.y + 1)) {
