@@ -369,7 +369,10 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   bot.on('entityDead', onDead);
   try {
   // A lit fuse or a creeper at arm's length ends the fight at once, so the next tick can flee (explosions come first).
-  while (Date.now() < until && !targetDead && target.isValid !== false && bot.health > 6 && !explosiveEmergency(bot)) {
+  // With a golden apple in the bag, break off sooner so the eat path gets its turn: a fight with endermen ran a bot from
+  // 20 health to dead over 30 s with three apples, the fight holding the body all the way down.
+  const breakAt = () => (bot.inventory.items().some((i) => i.name === 'golden_apple' || i.name === 'enchanted_golden_apple') ? APPLE_HEALTH : 6);
+  while (Date.now() < until && !targetDead && target.isValid !== false && bot.health > breakAt() && !explosiveEmergency(bot)) {
     // While guarding, a creeper walking up is guard's job; staying on this mob would let it reach the owner.
     if (target.name !== 'creeper' && creeperForGuard(bot, body.activeSkill)) {
       handedOver = true;
