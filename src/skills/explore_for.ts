@@ -6,6 +6,7 @@ import { runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contrac
 import { descendSkill } from './descend.js';
 import { goTo, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
+import { digStairsUp, skyAbove } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 
 /**
@@ -285,6 +286,7 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       return flatTo(wx, wz);
     };
     walk.last = { x: bot.entity.position.x, z: bot.entity.position.z };
+    const legStartY = bot.entity.position.y;
     let r;
     try {
       // canDig false: exploring never tunnels, it goes around.
@@ -308,6 +310,15 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
     remaining(); // count the last stretch
     if (ctx.signal.aborted) return 'aborted';
     if (stoppedEarly) return 'stopped';
+    // The goal is only x and z, so a leg can go down into a ravine and on through caves (seed 42's stronghold search
+    // ended at y -26, shot by skeletons). Well below where the leg began and out of the sky: climb back up first.
+    const feet = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) };
+    const blockAtC = (bx: number, by: number, bz: number) => bot.blockAt(new Vec3(bx, by, bz)) as any;
+    if ((bot.game as any)?.dimension?.includes('overworld') && feet.y < legStartY - 6 && !skyAbove(blockAtC, feet)) {
+      const up = await digStairsUp(ctx, { x, z }, 120, true);
+      ctx.log(`[explore_for] went ${Math.round(legStartY - feet.y)} blocks down into a cave; dug back up toward the sky: ${up.stop} after ${up.steps} steps (y ${Math.floor(bot.entity.position.y)})`);
+      if (ctx.signal.aborted) return 'aborted';
+    }
     if (!r.ok) ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed: ${r.reason} ${r.detail ?? ''} (at ${bot.entity.position.x.toFixed(0)} ${bot.entity.position.y.toFixed(0)} ${bot.entity.position.z.toFixed(0)})`);
     if (!r.ok) return r.reason === 'no_path' ? 'no_path' : r.reason === 'stuck' ? 'stuck' : r.reason === 'aborted' ? 'aborted' : 'error';
   }
