@@ -3,6 +3,7 @@ import { techniquePillarUp } from '../actions/techniques.js';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
 import { noFloorColumn, BlockAt } from './void_guard.js';
+import { FluidBlockAt, fluidAimPoint } from '../skills/fluid_aim.js';
 
 /**
  * Dragon breath: the lingering purple cloud (an area_effect_cloud) the dragon leaves with its fireball and breathes
@@ -245,11 +246,20 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       await bot.look(bot.entity.yaw, -Math.PI / 2, true);
       bot.activateItem();
       await new Promise((r) => setTimeout(r, 400));
-      const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
-      if (bucket) {
+      // Take the water back from the nearest source it can see: straight down took nothing once the water had run off,
+      // and stage 3 on seed 7 then had no water bucket to cast obsidian with.
+      const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+      for (let tries = 0; tries < 3 && !bot.inventory.items().some((i) => i.name === 'water_bucket'); tries++) {
+        const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
+        if (!bucket) break;
+        const eye = bot.entity.position.offset(0, 1.62, 0);
+        const sources = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 8 }) as Vec3[]).sort((a, b) => a.distanceTo(eye) - b.distanceTo(eye));
+        const aim = sources.map((s) => fluidAimPoint(blockAt, eye, s, 'water')).find(Boolean);
         await bot.equip(bucket, 'hand');
-        await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+        if (aim) await bot.lookAt(aim, true);
+        else await bot.look(bot.entity.yaw, -Math.PI / 2, true);
         bot.activateItem();
+        await new Promise((r) => setTimeout(r, 300));
       }
     } catch {
       // the next tick tries again

@@ -154,9 +154,17 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
       // Obsidian: cast from lava and water (natural obsidian lies by lava, which mine refuses, and no recipe makes it).
       if (item === 'obsidian') {
         if (!held(bot, ['diamond_pickaxe', 'netherite_pickaxe'])) await acquire(job, 'diamond_pickaxe', 1);
+        // The empty bucket first, the water last: the stage 3 run poured its water out on a fire while it mined the
+        // iron for the second bucket, and reached the casting with two empty ones.
+        if (!held(bot, ['bucket', 'lava_bucket']) || (!held(bot, ['water_bucket']) && held(bot, ['bucket']) < 2)) await acquire(job, 'bucket', 1);
         if (!held(bot, ['water_bucket'])) await acquire(job, 'water_bucket', 1);
-        if (!held(bot, ['bucket', 'lava_bucket'])) await acquire(job, 'bucket', 1);
-        const r = await castObsidian(job.ctx, need, job.evidence);
+        let r = await castObsidian(job.ctx, need, job.evidence);
+        if (r.stop === 'no_tools' && r.made < need) {
+          // Lost a tool on the way (water used on a fire): get it back and cast again.
+          if (!held(bot, ['water_bucket'])) await acquire(job, 'water_bucket', 1);
+          if (!held(bot, ['bucket', 'lava_bucket'])) await acquire(job, 'bucket', 1);
+          r = await castObsidian(job.ctx, need, job.evidence);
+        }
         job.ctx.log(`[obtain] cast ${r.made} obsidian (${r.stop}${r.detail ? `: ${r.detail}` : ''})`);
         if (r.stop === 'no_lava') {
           // Lava is common deep down: go to the lava lakes' level and try again.
