@@ -136,7 +136,12 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     // The last ticks: no awaits, so no tick is lost. At terminal speed the bot covers about 4 blocks a tick, and the
     // live fight once put the water down at 0.0 blocks up, too late. From the predicted reach on, use the bucket every
     // tick (out of reach it does nothing) until the bot lands.
-    if (armed && ready && bot.heldItem?.name === 'water_bucket' && height <= PLACE_REACH - (e.velocity?.y ?? 0) * 2) {
+    // Ready (bucket in hand, looking down): from here only the height check and the bucket, every tick, with no awaits.
+    // Re-awaiting the look each tick let `busy` skip the next one, and at 3.9 blocks a tick that stepped over the
+    // window: a 59-block fall placed no water at all.
+    const lookingDown = Math.abs((bot.entity.pitch ?? 0) + Math.PI / 2) < 0.15;
+    if (armed && bot.heldItem?.name === 'water_bucket' && lookingDown) {
+      if (height > PLACE_REACH - (e.velocity?.y ?? 0) * 2) return;
       bot.activateItem();
       if (!placed) {
         waterAt = { x: Math.floor(e.position.x), y: ground, z: Math.floor(e.position.z) };

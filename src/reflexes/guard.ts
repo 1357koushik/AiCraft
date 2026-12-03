@@ -641,7 +641,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 4. Fight a hostile mob that is close, or whatever just hit us.
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
-    const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
+    // Never the dragon: fight_dragon times its swings to its hurt window and stance; a reflex swing put the sword in the
+    // hand mid-clutch once.
+    const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.name !== 'ender_dragon' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
     // Bare fists do 1 damage: a brawl with a healthy zombie only trades the bot's health for nothing (shelter_adjacent
     // seed 42 lost 12 hp punching for 15 s before the shelter even started). Step away instead.
     if (fightTarget && !body.holdFight && !worthBrawling(hasFightingItem(bot), fightTarget)) {
