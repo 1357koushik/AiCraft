@@ -450,6 +450,13 @@ function nearDragon(bot: Bot): boolean {
   });
 }
 
+/** True when the bot stands inside a breath cloud right now. */
+function inBreath(bot: Bot): boolean {
+  const me = bot.entity?.position;
+  if (!me) return false;
+  return Object.values(bot.entities ?? {}).some((e: any) => e?.name === 'area_effect_cloud' && e.position && Math.abs(e.position.y - me.y) <= 3 && Math.hypot(e.position.x - me.x, e.position.z - me.z) <= (typeof e.metadata?.[8] === 'number' ? e.metadata[8] : 3) + 0.5);
+}
+
 /** In an emergency a golden apple first: it can always be eaten and heals at once (absorption, regeneration). */
 function emergencyFood(bot: Bot): any | null {
   return bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple') ?? bestFood(bot);
@@ -626,7 +633,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Badly hurt with a golden apple: eat it whatever the hunger (it can always be eaten, and heals at once). At full food
     // the emergency path below never ate, and a fight walked from 4 health to dead with four golden apples.
     const apple = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple');
-    if (apple && bot.health <= APPLE_HEALTH && !nearDragon(bot) && bot.entity.onGround && Date.now() - lastAppleAt > 8000) {
+    // Only standing in the breath itself stops it (the breath reflex steps out first); a fight that skipped it near the
+    // dragon or a cloud went from 11 health to dead with four golden apples.
+    if (apple && bot.health <= APPLE_HEALTH && !inBreath(bot) && bot.entity.onGround && Date.now() - lastAppleAt > 8000) {
       lastAppleAt = Date.now();
       void act('eat', async () => {
         await withInventoryLock(async () => {
