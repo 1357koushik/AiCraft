@@ -169,5 +169,23 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
     void onTick();
   };
   bot.on('physicsTick', tick);
-  return () => bot.off('physicsTick', tick);
+  // Diagnostics: what throws the bot upward. The server sends the bot's own velocity (1/8000 block per tick); a strong
+  // upward one is logged with what is near, at most once a second.
+  let lastPushLog = 0;
+  const onVelocity = (p: any) => {
+    if (!bot.entity || p?.entityId !== bot.entity.id) return;
+    const vy = (p.velocityY ?? p.velocity?.y ?? 0) / 8000;
+    if (vy < 0.5 || Date.now() - lastPushLog < 1000) return;
+    lastPushLog = Date.now();
+    const me = bot.entity.position;
+    const dragon: any = Object.values(bot.entities ?? {}).find((x: any) => x?.name === 'ender_dragon');
+    const vx = (p.velocityX ?? p.velocity?.x ?? 0) / 8000;
+    const vz = (p.velocityZ ?? p.velocity?.z ?? 0) / 8000;
+    onEvent({ reflex: 'fall', detail: `server pushed the bot up: velocity ${vx.toFixed(2)} ${vy.toFixed(2)} ${vz.toFixed(2)} at ${me.floored()}${dragon ? `, dragon ${dragon.position.distanceTo(me).toFixed(1)} away at ${dragon.position.floored()}` : ''}` });
+  };
+  (bot as any)._client?.on?.('entity_velocity', onVelocity);
+  return () => {
+    bot.off('physicsTick', tick);
+    (bot as any)._client?.off?.('entity_velocity', onVelocity);
+  };
 }
