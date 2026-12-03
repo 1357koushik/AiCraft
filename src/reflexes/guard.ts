@@ -8,6 +8,7 @@ import { installArmorUpkeep } from './armor.js';
 import { installVoidGuard } from './void_guard.js';
 import { installBreathGuard } from './breath_guard.js';
 import { installFallGuard } from './fall_guard.js';
+import { installEndermanGaze } from './enderman_gaze.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 
 /**
@@ -106,6 +107,9 @@ export function shouldEat(health: number, food: number, threatNear: boolean): bo
   if (threatNear || food >= 20) return false;
   return food <= 14 || (health < 20 && food < REGEN_FOOD);
 }
+
+/** At or below this health a held golden apple is eaten whatever the hunger. */
+const APPLE_HEALTH = 8;
 
 /** Low health for eating under pressure, and the gap a mob must keep for the 1.6 s it takes (a zombie covers ~3.7). */
 const EMERGENCY_EAT_HEALTH = 10;
@@ -562,6 +566,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
   };
 
+  let lastAppleAt = 0;
   const tick = () => {
     if (busy || !bot.entity) return;
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
@@ -618,6 +623,20 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
     // Low on health with the nearest mob still a few blocks off: eat first, then deal with it (fleeing never heals).
     const nearestD = threat ? threat.position.distanceTo(pos) : recentAttacker ? recentAttacker.position.distanceTo(pos) : null;
+    // Badly hurt with a golden apple: eat it whatever the hunger (it can always be eaten, and heals at once). At full food
+    // the emergency path below never ate, and a fight walked from 4 health to dead with four golden apples.
+    const apple = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple');
+    if (apple && bot.health <= APPLE_HEALTH && !nearDragon(bot) && bot.entity.onGround && Date.now() - lastAppleAt > 8000) {
+      lastAppleAt = Date.now();
+      void act('eat', async () => {
+        await withInventoryLock(async () => {
+          await bot.equip(apple, 'hand');
+          await bot.consume();
+        });
+        await bestWeaponInHand(bot);
+      });
+      return;
+    }
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
     if (shouldEatUnderPressure(bot.health, bot.food, nearestD) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
@@ -685,10 +704,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   const stopBreath = installBreathGuard(bot, onEvent);
   // And a long fall (a dragon's fling): water bucket clutch.
   const stopFall = installFallGuard(bot, onEvent);
+  // Never meet an enderman's eyes while walking.
+  const stopGaze = installEndermanGaze(bot);
   return () => {
     stopVoid();
     stopBreath();
     stopFall();
+    stopGaze();
     stopArmor();
     ProgressWatchdog.isPaused = () => false;
     clearInterval(timer);
