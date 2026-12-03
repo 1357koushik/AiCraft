@@ -49,6 +49,7 @@ function findWaterSpot(bot: Bot, dx: number, dz: number): Vec3 | null {
   const len = Math.hypot(dx, dz) || 1;
   const ux = dx / len;
   const uz = dz / len;
+  let fallback: Vec3 | null = null;
   for (let d = 1; d <= 4; d++) {
     const cx = Math.floor(me.x + ux * d);
     const cz = Math.floor(me.z + uz * d);
@@ -56,10 +57,14 @@ function findWaterSpot(bot: Bot, dx: number, dz: number): Vec3 | null {
       const pos = new Vec3(cx, Math.floor(me.y) + dy, cz);
       const b = bot.blockAt(pos);
       const above = bot.blockAt(pos.offset(0, 1, 0));
-      if (isWaterBlock(b) && above && (above.name === 'air' || above.name === 'cave_air')) return pos;
+      if (!(isWaterBlock(b) && above && (above.name === 'air' || above.name === 'cave_air'))) continue;
+      // Water on all four sides too: a boat set down against the bank wedged there and never moved (seed 42).
+      const open = [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([ox, oz]) => isWaterBlock(bot.blockAt(pos.offset(ox, 0, oz))));
+      if (open) return pos;
+      fallback ??= pos;
     }
   }
-  return null;
+  return fallback;
 }
 
 function nearestBoatEntity(bot: Bot, near: Vec3, maxDist = 5): any | null {
@@ -197,6 +202,7 @@ export async function crossWaterByBoat(
     let shore: { x: number; z: number } | null = null;
     let shoreUntil = 0;
     let detours = 0;
+    let unwedged = false;
     while (Date.now() < until && !ctx.signal.aborted) {
       if (body.reflexActive) {
         await body.waitForRelease(ctx.signal);
@@ -241,6 +247,20 @@ export async function crossWaterByBoat(
       const moved = bot.entity.position.distanceTo(lastPos);
       lastPos = bot.entity.position.clone();
       if (moved < 0.05) {
+        // Not moving in the first seconds: back off and turn once, it may be wedged against the bank.
+        if (stuckTicks === 10 && !unwedged) {
+          unwedged = true;
+          ctx.log(`[boat] not moving (${bot.vehicle ? 'seated' : 'NOT seated'}, boat at ${boat.position?.floored?.()}); backing off and turning`);
+          bot.setControlState('forward', false);
+          bot.setControlState('back', true);
+          bot.moveVehicle(0, -1);
+          await sleep(800);
+          bot.setControlState('back', false);
+          await bot.look(yaw + Math.PI / 2, 0, true);
+          bot.setControlState('forward', true);
+          bot.moveVehicle(0, 1);
+          await sleep(800);
+        }
         if (++stuckTicks >= 16) {
           // Bumped into a bank too high to step onto, or caught on something: make for the nearest land instead of
           // getting out into the water (twice at most).

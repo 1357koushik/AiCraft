@@ -165,12 +165,28 @@ export async function nudgeFree(bot: Bot): Promise<void> {
   await sleep(100);
 }
 
+/**
+ * A height below which walking is made very costly (not forbidden), or null. Exploring sets it a few blocks under where
+ * each leg starts: the goal is only x and z, and the cheapest path often ran down a ravine into caves (seed 42's
+ * stronghold search died at y -26; seed 20261109's to a stalagmite at y 28).
+ */
+let walkFloor: number | null = null;
+export function setWalkFloor(y: number | null): void {
+  walkFloor = y;
+}
+/** Extra path cost for a block under the walk floor. */
+export const BELOW_FLOOR_COST = 40;
+
 export async function goTo(ctx: SkillContext, goal: any, remaining: () => number, stuckMs = 8000, canDig = true, thinkMs?: number, swim = false): Promise<GoResult> {
   const bot: any = ctx.bot;
   if (!bot.pathfinder) return { ok: false, reason: 'error', detail: 'pathfinder plugin not loaded' };
   if (ctx.signal.aborted) return { ok: false, reason: 'aborted' };
   const movements = updatePathfinderMovements(ctx.bot);
   if (movements) movements.canDig = canDig;
+  if (movements) {
+    const floor = walkFloor;
+    (movements as any).exclusionAreasStep = floor === null ? [] : [(b: any) => (b?.position && b.position.y < floor ? BELOW_FLOOR_COST : 0)];
+  }
   if (movements && swim) {
     // Wading across shallow water is allowed (explore_for); it stays expensive in the path cost, lava stays avoided.
     for (const n of ['water', 'flowing_water']) {

@@ -286,6 +286,11 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
   throw new ObtainStop(`Used the bucket on up to six ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
 }
 
+/** True when `item` comes from an ore that is dug deep (diamond, redstone), directly or by smelting its raw form. */
+export function minedDeep(item: string): boolean {
+  return waysToGet(item).some((w) => w.kind === 'mine' && w.blocks.some((b: string) => deepTargetY(b) !== null));
+}
+
 async function viaCrafting(job: Job, item: string, need: number, way: { station: string; makes: number; inputs: { item: string; count: number; options?: string[] }[] }): Promise<void> {
   const bot = job.ctx.bot;
   const times = Math.ceil(need / way.makes);
@@ -300,6 +305,9 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
     const short = way.inputs.filter((input) => held(bot, input.options ?? [input.item]) < input.count * times);
     if (!short.length) break;
     if (pass >= 4) throw new ObtainStop(`Could not hold all the ingredients for ${item} at once.`, 'no_progress');
+    // Whatever is mined deep (diamonds) last: dug out first, the bot was left at y -18 needing one more stick, with the
+    // only trees in reach in caves (stage 2, seeds 7 and 20261109).
+    short.sort((a, b) => Number(minedDeep(a.item)) - Number(minedDeep(b.item)));
     for (const input of short) {
       const options = input.options ?? [input.item];
       const want = input.count * times - held(bot, options);

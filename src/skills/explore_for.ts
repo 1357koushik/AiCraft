@@ -4,7 +4,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';
 import { runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { descendSkill } from './descend.js';
-import { goTo, sleep } from './world.js';
+import { goTo, setWalkFloor, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
 import { digStairsUp, skyAbove } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
@@ -294,6 +294,8 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
     walk.last = { x: bot.entity.position.x, z: bot.entity.position.z };
     const legStartY = bot.entity.position.y;
     let r;
+    // In the overworld, keep the walk near the surface it starts on (see setWalkFloor).
+    setWalkFloor((bot.game as any)?.dimension?.includes('overworld') ? Math.floor(legStartY) - 6 : null);
     try {
       // canDig false: exploring never tunnels, it goes around.
       r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 15000, false, 8000, true);
@@ -311,6 +313,7 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
         }
       }
     } finally {
+      setWalkFloor(null);
       ctx.signal.removeEventListener('abort', onParent);
     }
     remaining(); // count the last stretch

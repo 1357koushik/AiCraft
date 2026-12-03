@@ -554,6 +554,19 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         best = e;
       }
     }
+    // Nobody that close: an arrow. Blame the nearest archer that can see the bot (seed 20261109's stage 2 lost 15 health
+    // to a skeleton across a cave and no reflex ever looked at it).
+    if (!best) {
+      let archerD = 24;
+      for (const e of Object.values(bot.entities)) {
+        if (e === bot.entity || !e.position || !e.name || !COVER_FROM.has(e.name) || (e as any).isValid === false) continue;
+        const d = e.position.distanceTo(bot.entity.position);
+        if (d < archerD && hasLineOfSight(bot, e)) {
+          archerD = d;
+          best = e;
+        }
+      }
+    }
     if (best) {
       lastHurtBy = best;
       lastHurtAt = Date.now();
