@@ -100,6 +100,42 @@ export function isBurning(e: any): boolean {
   return typeof flags === 'number' && (flags & 0x01) !== 0;
 }
 
+/**
+ * A dragon fireball closing on the bot within 24 blocks, as the sideways heading to step out of its line (the side
+ * with floor, nearer side first); null when none is coming. `seen` keeps each fireball's last position.
+ */
+function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: number } | null {
+  const me = bot.entity.position;
+  const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  let out: { x: number; z: number } | null = null;
+  const live = new Set<number>();
+  for (const e of Object.values(bot.entities ?? {}) as any[]) {
+    if (e?.name !== 'dragon_fireball' || !e.position) continue;
+    live.add(e.id);
+    const prev = seen.get(e.id);
+    seen.set(e.id, e.position.clone());
+    if (!prev || out) continue;
+    const d = e.position.distanceTo(me);
+    if (d > 24 || d >= prev.distanceTo(me)) continue;
+    const vx = e.position.x - prev.x;
+    const vz = e.position.z - prev.z;
+    const n = Math.hypot(vx, vz);
+    if (n < 0.01) continue;
+    // Across its line, on the side the bot already is, else the other; never over the void.
+    const px = -vz / n;
+    const pz = vx / n;
+    const side = (me.x - e.position.x) * px + (me.z - e.position.z) * pz >= 0 ? 1 : -1;
+    for (const s of [side, -side]) {
+      if (![1, 2, 3].some((k) => noFloorColumn(blockAt, me.x + px * s * k, me.y, me.z + pz * s * k))) {
+        out = { x: px * s, z: pz * s };
+        break;
+      }
+    }
+  }
+  for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
+  return out;
+}
+
 /** Reads the hazards around the bot from its entity list. */
 function hazardsOf(bot: Bot): Hazard[] {
   const out: Hazard[] = [];
@@ -172,6 +208,35 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     }
   };
   let lastPutOut = 0;
+  /** Last seen positions of dragon fireballs, to tell where each is heading. */
+  const fireballSeen = new Map<number, Vec3>();
+  const sidestep = async (dir: { x: number; z: number }) => {
+    running = true;
+    body.takeover('breath');
+    onEvent({ reflex: 'breath', detail: 'dragon fireball heading this way: stepping aside' });
+    try {
+      try {
+        (bot as any).pathfinder?.setGoal?.(null);
+        bot.deactivateItem();
+      } catch {
+        // nothing to stop
+      }
+      await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
+      bot.setControlState('forward', true);
+      bot.setControlState('sprint', true);
+      const until = Date.now() + 900;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 100));
+        bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
+        const p = bot.entity.position;
+        if (noFloorColumn(blockAt, p.x + dir.x, p.y, p.z + dir.z)) break;
+      }
+    } finally {
+      bot.clearControlStates();
+      body.release();
+      running = false;
+    }
+  };
   const onTick = async () => {
     if (running || !bot.entity) return;
     const fire = fireExit(blockAt, bot.entity.position);
@@ -181,6 +246,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     if (isBurning(bot.entity) && !dimension.includes('nether') && Date.now() - lastPutOut > 2000 && bot.inventory.items().some((i) => i.name === 'water_bucket')) return putOut();
     if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
     const me = bot.entity.position;
+    // A dragon fireball flies straight at where the bot was when it left: step across its line early. A fight standing
+    // still to shoot took one square on and lost 20 health in 3 s in the cloud it left.
+    const incoming = incomingFireball(bot, fireballSeen);
+    if (incoming) return sidestep(incoming);
     const h = hazardAt(me, hazardsOf(bot));
     if (!h) return;
     const dir = escapeHeading(blockAt, me, h.pos);
