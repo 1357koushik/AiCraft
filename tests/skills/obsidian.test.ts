@@ -32,3 +32,21 @@ describe('casting obsidian', () => {
     expect(findLavaSource(bot, 32)).toBeNull();
   });
 });
+
+describe('lava stand', () => {
+  it('finds a stand on the shore of a lava lake, never in or level with the lava', async () => {
+    const { lavaStand } = await import('../../src/skills/obsidian.js');
+    const { Vec3 } = await import('vec3');
+    // Lava fills x >= 0 at y -55; stone floor everywhere below; the shore (x < 0) is stone up to y -55, air above.
+    const blockAt = (p: any) => {
+      if (p.y <= -56) return { name: 'stone', boundingBox: 'block' };
+      if (p.y === -55) return p.x >= 0 ? { name: 'lava', boundingBox: 'empty' } : { name: 'stone', boundingBox: 'block' };
+      return { name: 'air', boundingBox: 'empty' };
+    };
+    const bot: any = { blockAt, entity: { position: new Vec3(-6, -54, 0) } };
+    const stand = lavaStand(bot, new Vec3(0, -55, 0))!;
+    expect(stand).not.toBeNull();
+    expect(stand.x).toBeLessThan(0);
+    expect(stand.y).toBe(-54);
+  });
+});

@@ -107,15 +107,17 @@ export function lavaStand(bot: any, src: Vec3): Vec3 | null {
   const surface = src.offset(0.5, 0.9, 0.5);
   const me = bot.entity.position;
   let best: { p: Vec3; d: number } | null = null;
-  for (let dx = -3; dx <= 3; dx++)
-    for (let dz = -3; dz <= 3; dz++)
-      for (const dy of [1, 2, 0]) {
+  for (let dx = -4; dx <= 4; dx++)
+    for (let dz = -4; dz <= 4; dz++)
+      for (const dy of [1, 2, 0, 3]) {
         const p = src.offset(dx, dy, dz);
         if (dx === 0 && dz === 0) continue;
         const floor = bot.blockAt(p.offset(0, -1, 0));
         if (!isSolid(floor) || isLava(p.offset(0, -1, 0))) continue;
         if (isSolid(bot.blockAt(p)) || isSolid(bot.blockAt(p.offset(0, 1, 0))) || isLava(p) || isLava(p.offset(0, 1, 0))) continue;
-        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oz]) => isLava(p.offset(ox, 0, oz)) || isLava(p.offset(ox, -1, oz)))) continue;
+        // No lava level with the feet (one step would be into it); lava beside the floor, one down, is the lake's edge:
+        // refusing it left no stand anywhere on a lava lake's shore at y -55 (seed 42).
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oz]) => isLava(p.offset(ox, 0, oz)) || isLava(p.offset(ox, 1, oz)))) continue;
         if (p.offset(0.5, 1.62, 0.5).distanceTo(surface) > 4.3) continue;
         const d = p.distanceTo(me);
         if (!best || d < best.d) best = { p, d };
@@ -154,7 +156,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
       // Up to four sources, each aimed along a clear line (one aimed blind left the bucket empty on seed 7).
       const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
       const eye = () => bot.entity.position.offset(0, 1.62, 0);
-      const sources = findLavaSources(bot, 64).slice(0, 4);
+      const sources = findLavaSources(bot, 64).slice(0, 12);
       if (!sources.length) return { made: made(), stop: 'no_lava' };
       let src: Vec3 | null = null;
       for (const cand of sources) {
