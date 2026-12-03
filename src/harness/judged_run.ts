@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { installVehicleFix } from '../connection/vehicle_fix.js';
 import { execSync } from 'child_process';
 import { manifestFromRun, refuseToSave, resolveCheckpoint, writeCheckpoint } from './checkpoint.js';
 import { startStallWatch } from './stall_watch.js';
@@ -160,6 +161,7 @@ export function errorVerdict(message: string): Verdict {
 
 async function connectBot(port: number, username: string): Promise<Bot> {
   const bot = mineflayer.createBot({ host: '127.0.0.1', port, username, version: '1.21.6', auth: 'offline' });
+  installVehicleFix(bot);
   bot.loadPlugin(pathfinder);
   applyProtocolFixes(bot);
   await new Promise<void>((resolve, reject) => {

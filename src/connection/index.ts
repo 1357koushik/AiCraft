@@ -1,4 +1,5 @@
 import mineflayer, { Bot } from 'mineflayer';
+import { installVehicleFix } from './vehicle_fix.js';
 import { pathfinder } from 'mineflayer-pathfinder';
 import minecraftData from 'minecraft-data';
 import { AppConfig } from '../config/index.js';
@@ -70,6 +71,7 @@ export class ConnectionManager {
       let bot: Bot;
       try {
         bot = mineflayer.createBot(options);
+        installVehicleFix(bot);
       } catch (err: any) {
         this.logger.error({ err }, `Failed creating Mineflayer client: ${err.message}`);
         reject(err);
