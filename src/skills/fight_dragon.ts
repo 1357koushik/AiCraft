@@ -330,6 +330,8 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
     let lastApple = 0;
     /** The dragon's health when its current perch began (null while it flies). */
     let perchStartHealth: number | null = null;
+    /** The dragon's height on the last pass, to tell a take-off. */
+    let lastDragonY: number | null = null;
     // Shots at each crystal that did not break it. A caged crystal (iron bars) stops arrows: after MAX_CRYSTAL_SHOTS
     // it is left standing, since the dragon dies without it, at worst healing a little near that tower.
     const crystalShots = new Map<number, number>();
@@ -527,7 +529,17 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         await sleep(500);
         continue;
       }
-      if (!isDragonPerched(dragon.position, fountainY ?? 64)) perchStartHealth = null;
+      if (!isDragonPerched(dragon.position, fountainY ?? 64)) {
+        perchStartHealth = null;
+        // Just lifted off and still close: keep clear of its wings while it climbs.
+        if (lastDragonY !== null && dragon.position.y - lastDragonY > 0.25 && dragon.position.distanceTo(bot.entity.position) < TAKEOFF_CLEAR) {
+          note('takeoff', 'the dragon is climbing close by: getting clear');
+          lastDragonY = dragon.position.y;
+          await retreatFrom(ctx, dragon.position, 1500);
+          continue;
+        }
+        lastDragonY = dragon.position.y;
+      }
       if (isDragonPerched(dragon.position, fountainY ?? 64)) {
         const d = dragon.position.distanceTo(bot.entity.position);
         note('perched', `dragon perched at ${dragon.position.floored()}, ${d.toFixed(1)} blocks away; dragon health ${dragonHealth(dragon) ?? '?'}, bot health ${bot.health.toFixed(0)}`);
@@ -536,7 +548,10 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         // get clear and let it go.
         const hp = dragonHealth(dragon);
         if (perchStartHealth === null && hp !== null) perchStartHealth = hp;
-        const rising = ((dragon as any).velocity?.y ?? 0) > 0.05;
+        // Rising, from its own height between passes: mineflayer gets no velocity for the dragon (the seed 7 fight saw
+        // 0 and was lifted 61 blocks by a dragon that had taken no damage, leaving on its own timer).
+        const rising = lastDragonY !== null && dragon.position.y - lastDragonY > 0.25;
+        lastDragonY = dragon.position.y;
         if ((hp !== null && perchStartHealth !== null && perchStartHealth - hp >= PERCH_DAMAGE) || rising) {
           if (d < TAKEOFF_CLEAR) {
             note('takeoff', `the dragon is about to take off (health ${hp ?? '?'}, ${rising ? 'rising' : `took ${perchStartHealth! - (hp ?? 0)} this perch`}): getting clear`);
@@ -563,7 +578,9 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         if (cloud) {
           // Its breath lies where the bot would stand: keep off until it clears, rather than walk back into it.
           note('perch_cloud', 'dragon breath at the attack spot: waiting it out');
-          if (Math.hypot(bot.entity.position.x - cloud.position.x, bot.entity.position.z - cloud.position.z) < 10) await retreatFrom(ctx, cloud.position, 1200);
+          // Wait well clear of the dragon too: waiting 7 blocks off, the seed 7 fight was in its wings when it left.
+          if (d < TAKEOFF_CLEAR) await retreatFrom(ctx, dragon.position, 1200);
+          else if (Math.hypot(bot.entity.position.x - cloud.position.x, bot.entity.position.z - cloud.position.z) < 10) await retreatFrom(ctx, cloud.position, 1200);
           else await sleep(300);
         } else if (d > STRIKE_REACH) {
           const sy = Math.floor(bot.entity.position.y);
