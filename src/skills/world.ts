@@ -174,6 +174,11 @@ let walkFloor: number | null = null;
 export function setWalkFloor(y: number | null): void {
   walkFloor = y;
 }
+let allowPillar = false;
+/** Lets the pathfinder pillar straight up (jump and place a block beneath) on the walks that follow, or not. */
+export function setAllowPillar(on: boolean): void {
+  allowPillar = on;
+}
 /** Extra path cost for a block under the walk floor. */
 export const BELOW_FLOOR_COST = 40;
 /** In the Nether, cells below this are not walked into (the lava sea's top is y 31). */
@@ -205,8 +210,20 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   const bot: any = ctx.bot;
   if (!bot.pathfinder) return { ok: false, reason: 'error', detail: 'pathfinder plugin not loaded' };
   if (ctx.signal.aborted) return { ok: false, reason: 'aborted' };
-  const movements = updatePathfinderMovements(ctx.bot);
+  const movements = updatePathfinderMovements(ctx.bot, { allowPillaring: allowPillar });
   if (movements) movements.canDig = canDig;
+  // A drop's landing cell is not seen by the step costs: stage 4 on seed 20261109 dropped from y 35 into the lava sea
+  // at y 30. In the Nether, no landing below NETHER_FLOOR (unless the bot is already lower).
+  if (movements && !(movements as any).__netherLanding) {
+    const orig = (movements as any).getLandingBlock.bind(movements);
+    (movements as any).getLandingBlock = (node: any, dir: any) => {
+      const land = orig(node, dir);
+      const b: any = ctx.bot;
+      if (land?.position && String(b.game?.dimension ?? '').includes('nether') && land.position.y < Math.min(NETHER_FLOOR, Math.floor(b.entity.position.y))) return null;
+      return land;
+    };
+    (movements as any).__netherLanding = true;
+  }
   if (movements) {
     // The floor is read when each block is costed, not fixed here: the movements outlive this walk, and hunt's follow
     // goal (set on the pathfinder directly) went on paying an old walk's floor.
