@@ -176,6 +176,10 @@ export function setWalkFloor(y: number | null): void {
 }
 /** Extra path cost for a block under the walk floor. */
 export const BELOW_FLOOR_COST = 40;
+/** In the Nether, cells below this are not walked into (the lava sea's top is y 31). */
+export const NETHER_FLOOR = 34;
+/** Over the pathfinder's 100 move-cost limit: such a move is never taken. */
+const NETHER_BELOW_COST = 1000;
 
 /**
  * Extra path cost for a cell with pointed dripstone hanging within 4 blocks over it: a stalactite falls when its
@@ -209,6 +213,9 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     (movements as any).exclusionAreasStep = [
       (b: any) => dripstoneOver(ctx.bot, b),
       (b: any) => (walkFloor !== null && b?.position && b.position.y < walkFloor ? BELOW_FLOOR_COST : 0),
+      // The Nether's lava sea (top at y 31): no path goes down to its shores unless the bot is there already. A cost was
+      // not enough: stage 4 on seed 20261109 walked from y 41 down into it on 5 health looking for the spawner.
+      (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.min(NETHER_FLOOR, Math.floor(ctx.bot.entity.position.y)) ? NETHER_BELOW_COST : 0),
     ];
   }
   if (movements && swim) {
