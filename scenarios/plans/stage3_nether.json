@@ -6,18 +6,57 @@
   "timeoutSec": 3600,
   "setup": [],
   "plan": {
-    "notes": "Obsidian by casting (lava in a pit, water beside it), flint from gravel, iron from the stage before or mined, then the portal.",
+    "notes": "Obsidian by casting (lava in a pit, water beside it), flint from gravel, iron from the stage before or mined, then the portal. A golden helmet before the portal, worn in the Nether so piglins leave the bot alone (stage 5 on seed 42 went from 13.6 health to 2.7 in two seconds among piglins in iron); gold ore is commonest where the bot casts its obsidian, deep down.",
     "steps": [
-      { "skill": "obtain", "args": { "item": "food", "count": 4 }, "bestEffort": true },
-      { "skill": "obtain", "args": { "item": "obsidian", "count": 10 } },
-      { "skill": "obtain", "args": { "item": "flint_and_steel", "count": 1 } },
-      { "skill": "portal", "args": { "action": "build_nether" } },
-      { "skill": "portal", "args": { "action": "enter_nether" } }
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 4
+        },
+        "bestEffort": true
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "obsidian",
+          "count": 10
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "flint_and_steel",
+          "count": 1
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "golden_helmet",
+          "count": 1
+        },
+        "bestEffort": true
+      },
+      {
+        "skill": "portal",
+        "args": {
+          "action": "build_nether"
+        }
+      },
+      {
+        "skill": "portal",
+        "args": {
+          "action": "enter_nether"
+        }
+      }
     ]
   },
   "expect": {
     "dimension": "minecraft:the_nether",
-    "advancements": ["story/enter_the_nether"],
+    "advancements": [
+      "story/enter_the_nether"
+    ],
     "maxDeaths": 0
   }
 }

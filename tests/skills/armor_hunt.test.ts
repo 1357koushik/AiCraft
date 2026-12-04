@@ -291,3 +291,14 @@ describe('hunt with nothing spared', () => {
     expect(pickTargets(sheep, ['sheep'], me, me, 1, new Map(), 0, new Set()).targets.length).toBe(0);
   });
 });
+
+describe('gold for piglins', () => {
+  it('wears a golden helmet over iron in the Nether only', async () => {
+    const { planArmorUpgrades } = await import('../../src/reflexes/armor.js');
+    const worn = { head: 'iron_helmet', torso: 'iron_chestplate', legs: undefined, feet: undefined } as any;
+    expect(planArmorUpgrades(['golden_helmet'], worn, true)).toEqual([{ slot: 'head', item: 'golden_helmet', replaces: 'iron_helmet' }]);
+    expect(planArmorUpgrades(['golden_helmet'], worn, false)).toEqual([]);
+    // Back in the overworld, iron again.
+    expect(planArmorUpgrades(['iron_helmet'], { ...worn, head: 'golden_helmet' }, false)).toEqual([{ slot: 'head', item: 'iron_helmet', replaces: 'golden_helmet' }]);
+  });
+});

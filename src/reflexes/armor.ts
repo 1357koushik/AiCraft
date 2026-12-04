@@ -55,8 +55,14 @@ export interface Upgrade {
 }
 
 /** Pure decision: which piece (if any) to put on in each armor slot, given what is held and what is worn. */
-export function planArmorUpgrades(held: string[], worn: Record<ArmorSlot, string | undefined>): Upgrade[] {
+export function planArmorUpgrades(held: string[], worn: Record<ArmorSlot, string | undefined>, nether = false): Upgrade[] {
   const out: Upgrade[] = [];
+  // In the Nether a piece of gold keeps piglins from attacking; a golden helmet has the same 2 points as iron. Stage 5
+  // on seed 42 went from 13.6 health to 2.7 in two seconds among piglins in iron.
+  const armorScore = (name: string | undefined, kind: 'helmet' | 'chestplate' | 'leggings' | 'boots') => {
+    const s = baseArmorScore(name, kind);
+    return s !== null && nether && kind === 'helmet' && name === 'golden_helmet' ? s + 100 : s;
+  };
   for (const { slot, kind } of SLOTS) {
     const now = worn[slot];
     if (slot === 'torso' && now === 'elytra') continue; // never take off an elytra
@@ -71,6 +77,7 @@ export function planArmorUpgrades(held: string[], worn: Record<ArmorSlot, string
   }
   return out;
 }
+const baseArmorScore = armorScore;
 
 const CHECK_MS = 3000;
 
@@ -97,7 +104,7 @@ export async function armorUpkeepOnce(bot: Bot, log: (line: string) => void = ()
   const slots: any[] = (bot.inventory as any).slots ?? [];
   const held = bot.inventory.items().filter((i: any) => i.slot > 8 && i.slot < 45).map((i: any) => i.name);
   const worn = { head: slots[5]?.name, torso: slots[6]?.name, legs: slots[7]?.name, feet: slots[8]?.name } as Record<ArmorSlot, string | undefined>;
-  const jobs: Array<{ slot: EquipSlot; item: string; text: string }> = planArmorUpgrades(held, worn).map((u) => ({ slot: u.slot, item: u.item, text: `${u.item}${u.replaces ? ` over ${u.replaces}` : ''}` }));
+  const jobs: Array<{ slot: EquipSlot; item: string; text: string }> = planArmorUpgrades(held, worn, String((bot as any).game?.dimension ?? '').includes('nether')).map((u) => ({ slot: u.slot, item: u.item, text: `${u.item}${u.replaces ? ` over ${u.replaces}` : ''}` }));
   if (!slots[45] && held.includes('shield')) jobs.push({ slot: 'off-hand', item: 'shield', text: 'shield' });
   for (const job of jobs) {
     if (!quiet()) break; // a reflex or a window appeared: stop swapping
