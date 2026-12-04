@@ -764,6 +764,8 @@ function evaluate(bot: Bot, args: ShelterArgs): Precondition {
   const walls = planEnclosure(view, feet);
   const hole = planDigDown(view, feet);
   const choice = chooseMethod(walls, hole, totalHeld(blocks));
+  // Beside a portal the run steps off and builds there: the check must not stop it first (seed 7's night shelter).
+  if (choice.method === 'none' && /nether_portal|obsidian/.test(choice.why ?? '')) return { ok: true };
   if (choice.method === 'none') return { ok: false, cause: 'blocked', message: `Cannot enclose the bot here. ${choice.why}`, fix: 'move to flat open ground or a spot with solid walls, then try again' };
   if (choice.short > 0) {
     const have = totalHeld(blocks);
