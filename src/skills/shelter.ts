@@ -630,7 +630,12 @@ async function digHole(ctx: Ctx, feet: Cell, plan: Extract<DigPlan, { ok: true }
       await sleep(300);
       continue;
     }
-    if (!next.dig) continue;
+    // Both cells open but the bot not down in them yet: wait for it to drop. A bare `continue` here never let a timer
+    // run, and the stall watch stopped seed 7's stage 4 at its first step (digHole, 20 s without a turn).
+    if (!next.dig) {
+      await sleep(100);
+      continue;
+    }
     if (!(await digBlock(ctx, next.dig, evidence))) return failed(`Could not dig ${viewOf(bot).describe(next.dig)} at ${key(next.dig)}.`);
     await waitDropTo(ctx, next.dig);
   }
