@@ -706,7 +706,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       const left = need - 2 - (held(bot, [item]) - start);
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: Math.min(left, 2) });
-      if (r.status === 'failed' && r.cause !== 'not_found_nearby') break;
+      if (r.status === 'failed' && r.cause !== 'not_found_nearby' && r.cause !== 'too_dangerous') break;
     }
   }
   // Endermen wander: none in sight is a walk to new ground, not the end (up to six walks of 64 blocks).

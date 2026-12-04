@@ -182,6 +182,9 @@ function heldCount(bot: Bot, item: string): number {
   return countItems(bot, (n) => n === item);
 }
 
+/** Below this health a hunt for drops (rods, pearls) stops and hands back to heal. */
+const HUNT_MIN_HEALTH = 10;
+
 export const huntSkill: SkillDefinition<HuntArgs> = {
   name: 'hunt',
   summary:
@@ -292,6 +295,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (pending.length) {
           await collectKills();
           continue;
+        }
+        // Too hurt to go on: hand back so the caller can back off and heal. At a blaze spawner seed 42 killed three and
+        // fought on at 3 to 5 health until it burned to death.
+        if ((bot.health ?? 20) < HUNT_MIN_HEALTH && args.item) {
+          return finish({ status: gained() > 0 ? 'partial' : 'failed', cause: 'too_dangerous', message: `stopped hunting at ${Math.round(bot.health ?? 0)} health to heal; killed ${killText()}, gained ${gained()} ${unit} of ${args.count}.` });
         }
         const now = Date.now();
         const me: Vec3 = bot.entity.position;
