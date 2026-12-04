@@ -767,7 +767,15 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         const outcome = await fight(bot, fightTarget, onEvent);
         if (outcome === 'killed') outOfReach.set(fightTarget.id, Date.now() + 3000);
         else if (outcome === 'handed_over') outOfReach.set(fightTarget.id, Date.now() + 2000);
-        else if (outcome === 'unreachable') outOfReach.set(fightTarget.id, Date.now() + OUT_OF_REACH_MS);
+        else if (outcome === 'unreachable') {
+          // The rest of its kind close by are as hard to reach (cave spiders from a spawner in cobwebs): each one fought
+          // in turn for 15 s kept the bot from a 9 s dig for twelve minutes on seed 7.
+          const until = Date.now() + OUT_OF_REACH_MS;
+          for (const e of Object.values(bot.entities) as any[]) {
+            if (e?.name === fightTarget.name && e.position && e.position.distanceTo(fightTarget.position) < 10) outOfReach.set(e.id, until);
+          }
+          outOfReach.set(fightTarget.id, until);
+        }
       });
       return;
     }

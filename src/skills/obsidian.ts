@@ -291,7 +291,8 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     // aborted") and the whole stage stopped with the obsidian still in the pit.
     let mined = false;
     let lastErr = '';
-    for (let attempt = 0; attempt < 3 && !mined && !ctx.signal.aborted; attempt++) {
+    // Eight: cave spiders from a spawner broke into every 9 s dig with a 15 s fight, three tries in a row (seed 7 again).
+    for (let attempt = 0; attempt < 8 && !mined && !ctx.signal.aborted; attempt++) {
       if (body.reflexActive) await body.waitForRelease(ctx.signal);
       const block = bot.blockAt(pit);
       if (block?.name !== 'obsidian') {
