@@ -732,10 +732,15 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const sp = spawnerAt;
     const start = held(bot, [item]);
     for (let round = 0; round < 10 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
+      // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
+      // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 14) {
-        await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
-        const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-        job.evidence.push(`backed off from the spawner to heal: ${rest.message}`);
+        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
+        job.evidence.push(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
+        if (sh.status !== 'done' || (bot.health ?? 20) < 14) {
+          const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+          job.evidence.push(`rested by the spawner: ${rest.message}`);
+        }
       }
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
       // reach of every blaze.
