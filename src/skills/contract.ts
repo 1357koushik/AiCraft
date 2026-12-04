@@ -230,6 +230,12 @@ export async function runSkill<A>(def: SkillDefinition<A>, ctx: SkillContext, ra
 export const StepSchema = z.object({
   skill: z.string().min(1),
   args: z.record(z.unknown()).default({}),
+  /**
+   * A step worth doing but not needed to go on (food before a hunt): when it ends partial or failed the plan carries
+   * on instead of stopping. Never for the step the plan is for. Seed 42's sparse animals stopped stage 5 at its food
+   * seven times before the pearl hunt began.
+   */
+  bestEffort: z.boolean().optional(),
 });
 export type Step = z.infer<typeof StepSchema>;
 
@@ -294,6 +300,10 @@ export async function runPlan(raw: unknown, registry: SkillRegistry, ctx: SkillC
     records.push({ index: i, step, result });
     ctx.log(`[plan] step ${i + 1} -> ${result.status}${result.cause ? ` (${result.cause})` : ''}: ${result.message}`);
     if (result.status !== 'done') {
+      if (step.bestEffort && result.status !== 'interrupted' && !ctx.signal.aborted) {
+        ctx.log(`[plan] step ${i + 1} is best effort: going on after ${result.status}`);
+        continue;
+      }
       return { outcome: 'stopped', steps: records, stoppedAt: i, message: `Stopped at step ${i + 1} (${step.skill}): ${result.message}` };
     }
   }
