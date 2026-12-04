@@ -331,7 +331,7 @@ export function dryStands(blockAt: BlockAtFn, feet: Cell, radius = 8): Cell[] {
 }
 
 /** Moves the bot off liquid-touching ground to the nearest dry stand (digging if it must); true when dry. */
-export async function leaveWater(ctx: SkillContext, radius = 8): Promise<boolean> {
+export async function leaveWater(ctx: SkillContext, radius = 14): Promise<boolean> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
@@ -340,7 +340,9 @@ export async function leaveWater(ctx: SkillContext, radius = 8): Promise<boolean
   for (const c of dryStands(blockAt, feet(), radius).slice(0, 5)) {
     if (ctx.signal.aborted) return false;
     const target = new Vec3(c.x + 0.5, c.y, c.z + 0.5);
-    await goTo(ctx, new goals.GoalBlock(c.x, c.y, c.z), () => bot.entity.position.distanceTo(target), 8000, true);
+    // Swimming allowed: from inside water a walk that avoids it has no way out (seed 20261109 floated on an underground
+    // lake and every walk out said "no path").
+    await goTo(ctx, new goals.GoalBlock(c.x, c.y, c.z), () => bot.entity.position.distanceTo(target), 10000, true, undefined, true);
     if (dry()) return true;
   }
   return dry();
