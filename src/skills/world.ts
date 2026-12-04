@@ -152,6 +152,17 @@ export async function nudgeFree(bot: Bot): Promise<void> {
   const p = bot.entity.position;
   const centre = new Vec3(Math.floor(p.x) + 0.5, p.y, Math.floor(p.z) + 0.5);
   const away = Math.hypot(centre.x - p.x, centre.z - p.z) < 0.05 ? p.offset(-Math.sin(bot.entity.yaw), 0, -Math.cos(bot.entity.yaw)) : centre;
+  // Not over a drop: a jump forward goes over a block, and seed 42's stage 4 hopped off its stuck spot at y 39 and fell
+  // nine blocks into the lava sea. Where the hop would land, there must be floor within three blocks.
+  const len = Math.hypot(away.x - p.x, away.z - p.z) || 1;
+  const ahead = { x: Math.floor(p.x + ((away.x - p.x) / len) * 1.2), z: Math.floor(p.z + ((away.z - p.z) / len) * 1.2) };
+  let floor = false;
+  for (let y = Math.floor(p.y) - 1; y >= Math.floor(p.y) - 3 && !floor; y--) {
+    const b: any = bot.blockAt(new Vec3(ahead.x, y, ahead.z));
+    if (b && /lava/.test(b.name)) break;
+    if (b && b.boundingBox === 'block') floor = true;
+  }
+  if (!floor) return;
   try {
     await bot.lookAt(away.offset(0, 1.6, 0), true);
   } catch {
