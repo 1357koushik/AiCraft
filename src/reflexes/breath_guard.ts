@@ -301,8 +301,29 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       running = false;
     }
   };
+  // Fire in the bot's own cells goes out with a punch. Stepping out needs a free cell beside it, and stage 4 on seed
+  // 20261109 burned to death in a pocket it had dug, with fire in it and no free cell around.
+  const punchOut = async (b: any) => {
+    running = true;
+    body.takeover('fire');
+    onEvent({ reflex: 'fire', detail: `standing in fire: punching it out at ${b.position}` });
+    try {
+      try {
+        (bot as any).pathfinder?.setGoal?.(null);
+      } catch {
+        // no pathfinder
+      }
+      await Promise.race([bot.dig(b, true).catch(() => undefined), new Promise((r) => setTimeout(r, 600))]);
+    } finally {
+      body.release('fire');
+      running = false;
+    }
+  };
   const onTick = async () => {
     if (running || !bot.entity) return;
+    const p = bot.entity.position;
+    const own = [bot.blockAt(p), bot.blockAt(p.offset(0, 1, 0))].find((b: any) => b && FIRE.test(b.name));
+    if (own) return punchOut(own);
     const fire = fireExit(blockAt, bot.entity.position);
     if (fire) return stepOutOfFire(fire);
     // Set alight (a blaze's fireball): burning ignores armour. Water puts it out, except in the Nether.

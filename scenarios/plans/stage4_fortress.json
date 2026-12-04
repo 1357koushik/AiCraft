@@ -6,8 +6,16 @@
   "timeoutSec": 3600,
   "setup": [],
   "plan": {
-    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool).",
+    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool). Food before resting: seed 7 came to stage 4 on 5 health with no food at all, and health does not come back below 18 food.",
     "steps": [
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 3
+        },
+        "bestEffort": true
+      },
       {
         "skill": "rest",
         "args": {
