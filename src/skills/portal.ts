@@ -280,6 +280,17 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const portal = findBlockNamed(bot, blockName, 48);
     if (!portal) return { status: 'failed', cause: 'not_found_nearby', message: `No ${blockName} within 48 blocks.`, evidence };
     const targetDim = args.action === 'enter_end' ? 'the_end' : startDim.includes('the_nether') ? 'overworld' : 'the_nether';
+    // Standing in the portal already (the bot came out of it): the game will not send it through again until it has
+    // left the portal, so step out first and come back in. Seed 7's stage 4 stood in its arrival portal for 15 s.
+    const inPortal = () => [bot.entity.position, bot.entity.position.offset(0, 1, 0)].some((p) => bot.blockAt(p)?.name === blockName);
+    if (inPortal()) {
+      for (const [dx, dz] of [[0, 2], [0, -2], [2, 0], [-2, 0]]) {
+        await travel(ctx, portal.position.x + dx, bot.entity.position.y, portal.position.z + dz, 0.6, 4000);
+        if (!inPortal()) break;
+      }
+      await sleep(1000);
+      evidence.push(`stepped out of the portal first (${inPortal() ? 'still in it' : 'out'})`);
+    }
     await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {

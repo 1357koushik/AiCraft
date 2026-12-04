@@ -278,6 +278,14 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     }
     if (finished !== null) {
       if (finished) return { ok: true, reason: 'arrived' };
+      // Let go of the keys: a walk that failed mid-step ("took too long to decide") left the bot walking on, and stage 4
+      // on seed 20261109 went straight off a ledge at y 36 into the lava sea the same second.
+      stopPathfinder(bot);
+      try {
+        bot.clearControlStates();
+      } catch {
+        // no controls
+      }
       if (ctx.signal.aborted) return { ok: false, reason: 'aborted' };
       const msg = String(failure ?? '');
       // Stopped by us (stop() rejects with "Path was stopped before it could be completed").

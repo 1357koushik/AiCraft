@@ -14,3 +14,14 @@ describe('plan steps run only if', () => {
     expect(stepApplies(step({ healthBelow: 16, dimension: 'the_nether' }), { health: 5, game: { dimension: 'minecraft:the_nether' } })).toBe(true);
   });
 });
+
+describe('plan steps run only if the bot lacks something', () => {
+  const step = (onlyIf?: any) => ({ skill: 'portal', args: {}, onlyIf }) as any;
+  const bot = (items: string[], health = 20) => ({ health, game: { dimension: 'minecraft:the_nether' }, inventory: { items: () => items.map((name) => ({ name })) } });
+  it('goes when hurt or without a shield, and not when neither', () => {
+    const c = { dimension: 'the_nether', anyOf: [{ healthBelow: 16 }, { lacks: 'shield' }] };
+    expect(stepApplies(step(c), bot(['shield'], 20))).toBe(false);
+    expect(stepApplies(step(c), bot(['shield'], 5))).toBe(true);
+    expect(stepApplies(step(c), bot([], 20))).toBe(true);
+  });
+});

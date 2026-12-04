@@ -241,16 +241,28 @@ export const StepSchema = z.object({
    * under it), `dimension` (the bot is in it: overworld, the_nether, the_end). Lets a stage go back through its portal
    * to eat only when it came in hurt (seed 7 reached stage 4 on 5 health with no food).
    */
-  onlyIf: z.object({ healthBelow: z.number().optional(), dimension: z.enum(['overworld', 'the_nether', 'the_end']).optional() }).optional(),
+  onlyIf: z
+    .object({
+      healthBelow: z.number().optional(),
+      dimension: z.enum(['overworld', 'the_nether', 'the_end']).optional(),
+      /** The bot holds none of this item. */
+      lacks: z.string().optional(),
+      /** At least one of these holds (each checked like the fields above). */
+      anyOf: z.array(z.object({ healthBelow: z.number().optional(), lacks: z.string().optional() })).optional(),
+    })
+    .optional(),
 });
 export type Step = z.infer<typeof StepSchema>;
 
 /** Whether a step's onlyIf holds for the bot now (true without one). */
-export function stepApplies(step: Step, bot: { health?: number; game?: { dimension?: string } }): boolean {
+export function stepApplies(step: Step, bot: { health?: number; game?: { dimension?: string }; inventory?: { items(): Array<{ name: string }> } }): boolean {
   const c = step.onlyIf;
   if (!c) return true;
-  if (c.healthBelow !== undefined && !((bot.health ?? 20) < c.healthBelow)) return false;
+  const lacks = (item: string) => !(bot.inventory?.items() ?? []).some((i) => i.name === item);
+  const one = (x: { healthBelow?: number; lacks?: string }) => (x.healthBelow === undefined || (bot.health ?? 20) < x.healthBelow) && (x.lacks === undefined || lacks(x.lacks));
+  if (!one(c)) return false;
   if (c.dimension && !String(bot.game?.dimension ?? '').endsWith(c.dimension)) return false;
+  if (c.anyOf && !c.anyOf.some(one)) return false;
   return true;
 }
 

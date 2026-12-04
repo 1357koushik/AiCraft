@@ -271,10 +271,15 @@ function setShield(bot: Bot, up: boolean): void {
 }
 
 const ARCHERS = new Set(['skeleton', 'stray', 'bogged']);
+const FIREBALL_THROWERS = new Set(['blaze', 'ghast']);
 /** A skeleton within 16 blocks with clear line of sight and its bow drawn (living-entity hand-state flag, metadata 8, bit 1). */
 function archerAiming(bot: Bot): boolean {
   for (const e of Object.values(bot.entities)) {
-    if (e === bot.entity || !e.position || !e.name || !ARCHERS.has(e.name) || e.position.distanceTo(bot.entity.position) > 16) continue;
+    if (e === bot.entity || !e.position || !e.name || e.position.distanceTo(bot.entity.position) > 16) continue;
+    // Blazes and ghasts throw fireballs with no drawn bow to watch for: in sight is aiming. At the spawner seed 42 took
+    // them unshielded until it burned to death on its pillar.
+    if (FIREBALL_THROWERS.has(e.name) && hasLineOfSight(bot, e)) return true;
+    if (!ARCHERS.has(e.name)) continue;
     const m: any = ((e as any).metadata ?? [])[8];
     const flags = m && typeof m === 'object' && 'value' in m ? m.value : m;
     if (typeof flags === 'number' && (flags & 1) !== 0 && hasLineOfSight(bot, e)) return true;
