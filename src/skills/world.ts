@@ -234,6 +234,11 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       // not enough: stage 4 on seed 20261109 walked from y 41 down into it on 5 health looking for the spawner.
       (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.min(NETHER_FLOOR, Math.floor(ctx.bot.entity.position.y)) ? NETHER_BELOW_COST : 0),
     ];
+    // Nor any block broken low in the Nether: stage 4 on seed 20261109 stood at y 36, dug down beneath itself and fell
+    // through to the lava sea at y 29.
+    (movements as any).exclusionAreasBreak = [
+      (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < NETHER_FLOOR + 2 ? NETHER_BELOW_COST : 0),
+    ];
   }
   if (movements && swim) {
     // Wading across shallow water is allowed (explore_for); it stays expensive in the path cost, lava stays avoided.

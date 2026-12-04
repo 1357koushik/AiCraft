@@ -10,6 +10,7 @@ import { burnTicks, useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY } from './descend.js';
 import { exploreForSkill, nearestBiomeXZ, walkXZ } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
+import { restSkill } from './rest.js';
 import { Vec3 } from 'vec3';
 import { goTo, setAllowPillar, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
@@ -624,6 +625,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // Blazes come from their spawner deep in a fortress; at the fortress's edge none came within 48 blocks (stage 4 on
   // seed 42). Find the spawner (searching the fortress when none is in sight) and wait a few blocks from it.
   const before = bot.entity.position.clone();
+  let spawnerAt: Vec3 | null = null;
   if (item === 'blaze_rod') {
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     if (!spawner) {
@@ -647,6 +649,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         job.evidence.push(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
       job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
+      spawnerAt = p;
     }
   }
   // Endermen come out at night in the overworld: in the day, wait for dusk (12 minutes at most). In the Nether there
@@ -678,7 +681,24 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
     job.evidence.push(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
-  let r = await step(job, `${need} ${item}`, huntSkill, { item, count: need });
+  let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need });
+  // At the spawner, two blazes at a time, backing off to heal between: seed 42 killed two, then went from 19 health to
+  // dead in ten seconds under their fire.
+  if (item === 'blaze_rod' && spawnerAt) {
+    const sp = spawnerAt;
+    const start = held(bot, [item]);
+    for (let round = 0; round < 10 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
+      if ((bot.health ?? 20) < 14) {
+        await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
+        const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+        job.evidence.push(`backed off from the spawner to heal: ${rest.message}`);
+        await goTo(job.ctx, new goals.GoalNear(sp.x, sp.y, sp.z, 5), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
+      }
+      const left = need - 2 - (held(bot, [item]) - start);
+      r = await step(job, `${left} ${item}`, huntSkill, { item, count: Math.min(left, 2) });
+      if (r.status === 'failed' && r.cause !== 'not_found_nearby') break;
+    }
+  }
   // Endermen wander: none in sight is a walk to new ground, not the end (up to six walks of 64 blocks).
   if (item === 'ender_pearl') {
     const start = held(bot, [item]);

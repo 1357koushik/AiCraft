@@ -6,7 +6,7 @@ import { inventoryLockBusy, settleInventory, withInventoryLock } from '../action
 import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
 import { installVoidGuard } from './void_guard.js';
-import { installBreathGuard } from './breath_guard.js';
+import { installBreathGuard, isBurning } from './breath_guard.js';
 import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, takeCover } from './cover.js';
@@ -729,7 +729,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         return;
       }
     }
-    if (bot.health <= 6 && (threat || recentAttacker)) {
+    // Burning, or under a blaze's or ghast's fire, the health goes faster than a fight can turn: seed 42's stage 4 went
+    // from 19 to dead in ten seconds at the spawner and only began to flee at 6.9. Get away sooner there.
+    const ranged = (e: any) => e && /^(blaze|ghast)$/.test(e.name ?? '');
+    const fleeAt = isBurning(bot.entity) || ranged(recentAttacker) || ranged(threat) ? 10 : 6;
+    if (bot.health <= fleeAt && (threat || recentAttacker)) {
       const from = (threat ?? recentAttacker)!;
       void act('flee', async () => moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16));
       return;
