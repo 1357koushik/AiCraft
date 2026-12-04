@@ -766,9 +766,9 @@ function evaluate(bot: Bot, args: ShelterArgs): Precondition {
   const walls = planEnclosure(view, feet);
   const hole = planDigDown(view, feet);
   const choice = chooseMethod(walls, hole, totalHeld(blocks));
-  // Beside a portal the run steps off and builds there: the check must not stop it first (seed 7's night shelter).
-  if (choice.method === 'none' && /nether_portal|obsidian/.test(choice.why ?? '')) return { ok: true };
-  if (choice.method === 'none') return { ok: false, cause: 'blocked', message: `Cannot enclose the bot here. ${choice.why}`, fix: 'move to flat open ground or a spot with solid walls, then try again' };
+  // Where it cannot enclose the bot (beside a portal, on a fortress bridge), the run moves a few blocks and tries there:
+  // the check must not stop it first (seed 7's night shelter, seed 20261109's healing by the blaze spawner).
+  if (choice.method === 'none') return { ok: true };
   if (choice.short > 0) {
     const have = totalHeld(blocks);
     return {
@@ -803,12 +803,13 @@ export const shelterSkill: SkillDefinition<ShelterArgs> = {
       let r = await runShelter({ bot: outer.bot, log: outer.log, signal: ac.signal, died: () => died }, args);
       // Beside a portal no enclosure can be built (a portal block is no wall, obsidian will not dig): step a few blocks
       // off and build there. Seed 7 comes out of its portal at night and was shot each time it could not shelter.
-      if (r.status !== 'done' && !died && !ac.signal.aborted && /nether_portal|obsidian/.test(r.message ?? '')) {
-        const me = outer.bot.entity.position;
-        for (const [dx, dz] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) {
-          const g = await goTo({ ...outer, signal: ac.signal }, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 8000, true);
-          if (g.ok) break;
-        }
+      // Any spot that cannot be enclosed (fences and open air on a fortress bridge left seed 20261109 to heal in the
+      // open under the blazes): try up to four spots a few blocks off, one after another.
+      const me = outer.bot.entity.position.clone();
+      for (const [dx, dz] of [[4, 0], [-4, 0], [0, 4], [0, -4]]) {
+        if (r.status === 'done' || died || ac.signal.aborted || !/Cannot enclose|not standing on solid ground/.test(r.message ?? '')) break;
+        const g = await goTo({ ...outer, signal: ac.signal }, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 8000, true);
+        if (!g.ok) continue;
         r = await runShelter({ bot: outer.bot, log: outer.log, signal: ac.signal, died: () => died }, args);
       }
       if (died) return { ...r, status: 'failed', cause: 'too_dangerous', message: `The bot died while sheltering and respawned elsewhere. ${r.message}`, fix: 'start again from the respawn point with more blocks, a weapon, and before the mobs arrive' };
