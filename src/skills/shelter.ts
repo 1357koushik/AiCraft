@@ -284,6 +284,8 @@ function breakablePlant(b: any): boolean {
 
 function isFullCube(b: any): boolean {
   if (!b || b.boundingBox !== 'block') return false;
+  // A little short of a block, but floor and wall alike to a mob: seed 7's Nether shelter was refused on soul sand.
+  if (/^(soul_sand|mud|farmland|dirt_path)$/.test(b.name)) return true;
   const shapes: number[][] | undefined = b.shapes;
   if (!shapes) return true;
   return shapes.length === 1 && shapes[0][0] <= 0.001 && shapes[0][1] <= 0.001 && shapes[0][2] <= 0.001 && shapes[0][3] >= 0.999 && shapes[0][4] >= 0.999 && shapes[0][5] >= 0.999;
