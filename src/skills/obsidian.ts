@@ -107,6 +107,13 @@ export function lavaStand(bot: any, src: Vec3): Vec3 | null {
   const surface = src.offset(0.5, 0.9, 0.5);
   const me = bot.entity.position;
   let best: { p: Vec3; d: number } | null = null;
+  // Failing an open one, a stand cut into the rock: on seed 42 the deep lava sat in a pocket sealed in deepslate,
+  // with air over it and no floor beside it anywhere.
+  let dug: { p: Vec3; d: number } | null = null;
+  const diggable = (q: Vec3) => {
+    const b = bot.blockAt(q);
+    return Boolean(b) && !/lava|water|bedrock|obsidian|chest|furnace|spawner/.test(b.name);
+  };
   for (let dx = -4; dx <= 4; dx++)
     for (let dz = -4; dz <= 4; dz++)
       for (const dy of [1, 2, 0, 3]) {
@@ -114,15 +121,19 @@ export function lavaStand(bot: any, src: Vec3): Vec3 | null {
         if (dx === 0 && dz === 0) continue;
         const floor = bot.blockAt(p.offset(0, -1, 0));
         if (!isSolid(floor) || isLava(p.offset(0, -1, 0))) continue;
-        if (isSolid(bot.blockAt(p)) || isSolid(bot.blockAt(p.offset(0, 1, 0))) || isLava(p) || isLava(p.offset(0, 1, 0))) continue;
+        if (isLava(p) || isLava(p.offset(0, 1, 0))) continue;
+        const closed = isSolid(bot.blockAt(p)) || isSolid(bot.blockAt(p.offset(0, 1, 0)));
+        if (closed && !(diggable(p) && diggable(p.offset(0, 1, 0)))) continue;
         // No lava level with the feet (one step would be into it); lava beside the floor, one down, is the lake's edge:
         // refusing it left no stand anywhere on a lava lake's shore at y -55 (seed 42).
         if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oz]) => isLava(p.offset(ox, 0, oz)) || isLava(p.offset(ox, 1, oz)))) continue;
         if (p.offset(0.5, 1.62, 0.5).distanceTo(surface) > 4.3) continue;
         const d = p.distanceTo(me);
-        if (!best || d < best.d) best = { p, d };
+        if (closed) {
+          if (!dug || d < dug.d) dug = { p, d };
+        } else if (!best || d < best.d) best = { p, d };
       }
-  return best?.p ?? null;
+  return best?.p ?? dug?.p ?? null;
 }
 
 async function useBucketOn(bot: any, item: string, at: Vec3): Promise<boolean> {

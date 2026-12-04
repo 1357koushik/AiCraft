@@ -50,3 +50,20 @@ describe('lava stand', () => {
     expect(stand.y).toBe(-54);
   });
 });
+
+describe('lava stand in rock', () => {
+  it('picks a stand to cut into the rock when the lava sits in a sealed pocket', async () => {
+    const { lavaStand } = await import('../../src/skills/obsidian.js');
+    const { Vec3 } = await import('vec3');
+    // Lava at y -55 for x 0..3, air over it to y -53, deepslate everywhere else.
+    const blockAt = (p: any) => {
+      if (p.y === -55 && p.x >= 0 && p.x <= 3 && p.z === 0) return { name: 'lava', boundingBox: 'empty' };
+      if (p.y >= -54 && p.y <= -53 && p.x >= 0 && p.x <= 3 && p.z === 0) return { name: 'air', boundingBox: 'empty' };
+      return { name: 'deepslate', boundingBox: 'block' };
+    };
+    const bot: any = { blockAt, entity: { position: new Vec3(-8, -54, 0) } };
+    const stand = lavaStand(bot, new Vec3(0, -55, 0))!;
+    expect(stand).not.toBeNull();
+    expect(blockAt(stand.offset(0, -1, 0)).name).toBe('deepslate');
+  });
+});
