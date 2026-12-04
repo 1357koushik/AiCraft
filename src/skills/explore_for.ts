@@ -247,6 +247,9 @@ async function stepOffByHand(bot: Bot, x: number, z: number): Promise<void> {
   }
 }
 
+/** Targets found on the surface, looked for from the open sky. */
+const SURFACE_TARGET = /(_log$|^logs$|village|^water$|sand$|^clay$|sugar_cane|pumpkin|melon|_leaves$)/;
+
 /** The Nether's walk floor: a few blocks over the lava sea. */
 export const NETHER_WALK_FLOOR = 36;
 
@@ -398,6 +401,24 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const bot = ctx.bot;
     const target = resolve(bot, a.target)!;
     const places = getPlaces();
+    // Things that grow or lie on the surface are looked for from the open sky: seed 20261109 went after a tree from
+    // underground by its portal at y 33, through caves for ten minutes, into lava. Off a portal first (its blocks over
+    // the head stop every staircase up), then a staircase up.
+    const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
+    const feetC = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+    if (/overworld/.test(String((bot.game as any)?.dimension ?? '')) && SURFACE_TARGET.test(a.target) && !skyAbove(blockAtC, feetC())) {
+      const portalNear = () => Boolean(bot.findBlock({ matching: (b: any) => b.name === 'nether_portal', maxDistance: 2 }));
+      const me = bot.entity.position.clone();
+      for (const [dx, dz] of [[0, 3], [0, -3], [3, 0], [-3, 0]]) {
+        if (!portalNear() || ctx.signal.aborted) break;
+        await goTo(ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 6000, true);
+      }
+      for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        if (skyAbove(blockAtC, feetC()) || ctx.signal.aborted) break;
+        const up = await digStairsUp(ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
+        ctx.log(`[explore_for] dug stairs up to the sky first: ${up.stop} after ${up.steps} steps, now at y ${feetC().y}`);
+      }
+    }
     const start = bot.entity.position.clone();
     const evidence: string[] = [`start ${fmtPos(start)}`, `target ${target.label} (${target.names.join(', ')})`];
     const walk: Walk = { walked: 0, last: null };

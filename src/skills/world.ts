@@ -223,6 +223,10 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   if (ctx.signal.aborted) return { ok: false, reason: 'aborted' };
   const movements = updatePathfinderMovements(ctx.bot, { allowPillaring: allowPillar });
   if (movements) movements.canDig = canDig;
+  // No bridging over the Nether's drops: seed 7's stage 4 bridged out at y 80 over the lava sea, a placement one block
+  // down did not take, and it walked off onto nothing (55 blocks into the lava). Blocks are placed there only when
+  // pillaring is asked for (up to a blaze spawner).
+  if (movements && String((ctx.bot as any).game?.dimension ?? '').includes('nether') && !allowPillar) (movements as any).scafoldingBlocks = [];
   // A drop's landing cell is not seen by the step costs: stage 4 on seed 20261109 dropped from y 35 into the lava sea
   // at y 30. In the Nether, no landing below NETHER_FLOOR (unless the bot is already lower).
   if (movements && !(movements as any).__netherLanding) {
