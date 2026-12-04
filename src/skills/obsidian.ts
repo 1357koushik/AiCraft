@@ -128,6 +128,10 @@ export function lavaStand(bot: any, src: Vec3): Vec3 | null {
         // refusing it left no stand anywhere on a lava lake's shore at y -55 (seed 42).
         if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oz]) => isLava(p.offset(ox, 0, oz)) || isLava(p.offset(ox, 1, oz)))) continue;
         if (p.offset(0.5, 1.62, 0.5).distanceTo(surface) > 4.3) continue;
+        // It must see the lava, its own two cells counted open (they are dug out first): a stand cut into the rock on the
+        // wrong side looked at stone, and seed 42 found "no clear line" from every one.
+        const opened = (x: number, y: number, z: number) => (x === p.x && z === p.z && (y === p.y || y === p.y + 1) ? { name: 'air', boundingBox: 'empty' } : bot.blockAt(new Vec3(x, y, z)));
+        if (!fluidAimPoint(opened as FluidBlockAt, p.offset(0.5, 1.62, 0.5), src, 'lava')) continue;
         const d = p.distanceTo(me);
         if (closed) {
           if (!dug || d < dug.d) dug = { p, d };

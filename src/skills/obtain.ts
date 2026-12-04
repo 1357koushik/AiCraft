@@ -170,9 +170,12 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         // source in sight was out of reach): lava is plentiful deep down; go there and cast on.
         const lavaShort = r.stop === 'no_lava' || (r.stop === 'failed' && /no lava came|within reach of the lava/.test(r.detail ?? ''));
         if (lavaShort && Math.floor(bot.entity.position.y) > -48) {
+          // Off wet ground first: at y 16 on seed 20261109 liquid beside every way down refused the stairs and the slant.
+          await leaveWater(job.ctx);
           const down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54, useBest: true });
           if (down.status !== 'done') {
             // The staircase refused (liquid or drops on every side at y 16 on seed 20261109): tunnel down on the slant.
+            await leaveWater(job.ctx);
             const y0 = Math.floor(bot.entity.position.y);
             const t = await tunnelToward(job.ctx, { x: Math.floor(bot.entity.position.x) + 80, y: -54, z: Math.floor(bot.entity.position.z) }, 2, (y0 + 54) * 2 + 10);
             job.evidence.push(`tunnelled down on the slant for lava: ${t.stop} after ${t.steps} steps, y ${y0} -> ${Math.floor(bot.entity.position.y)}`);
