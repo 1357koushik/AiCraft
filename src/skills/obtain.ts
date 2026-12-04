@@ -16,6 +16,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
+import { dropJunk } from './junk.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -116,6 +117,11 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   if (job.stack.includes(item)) throw new ObtainStop(`${item} needs itself further down the chain.`, 'invalid_args');
   if (job.stack.length >= MAX_DEPTH) throw new ObtainStop(`The chain for ${job.stack[0]} is deeper than ${MAX_DEPTH} steps.`, 'no_progress', 'obtain an intermediate item first');
   job.stack.push(item);
+  // Room in the bag first: digging fills it with stone, and a full bag picks up nothing (seed 42 cast ten obsidian and
+  // then could not take one gravel for flint).
+  // Never what is being fetched, or anything further up the chain (a furnace wanted its cobbled deepslate).
+  const dropped = await dropJunk(bot, 4, [item, ...names, ...job.stack]);
+  if (Object.keys(dropped).length) job.evidence.push(`dropped junk to make room: ${Object.entries(dropped).map(([n, c]) => `${c} ${n}`).join(', ')}`);
   try {
     for (let rounds = 0; held(bot, names) < target; rounds++) {
       if (rounds > 12) throw new ObtainStop(`Could not get ${count} ${item} after several rounds.`, 'no_progress');
