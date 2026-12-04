@@ -341,7 +341,9 @@ function harvestOk(bot: Bot, block: any): boolean {
 
 const cellOf = (bot: Bot): Cell => {
   const p = bot.entity.position;
-  return { x: Math.floor(p.x), y: Math.floor(p.y + 0.001), z: Math.floor(p.z) };
+  // +0.2: on soul sand (7/8 of a block) the feet are at y + 0.875, inside the soul sand's own cell, and the dig-down
+  // shelter on seed 7 took that for the cell the bot stood in ("the bot did not get into the hole").
+  return { x: Math.floor(p.x), y: Math.floor(p.y + 0.2), z: Math.floor(p.z) };
 };
 
 function heldBlocks(bot: Bot): HeldBlock[] {
