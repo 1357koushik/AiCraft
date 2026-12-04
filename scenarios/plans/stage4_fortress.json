@@ -6,16 +6,40 @@
   "timeoutSec": 3600,
   "setup": [],
   "plan": {
-    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating.",
+    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool).",
     "steps": [
-      { "skill": "explore_for", "args": { "target": "fortress", "maxDistance": 1024 } },
-      { "skill": "obtain", "args": { "item": "blaze_rod", "count": 8 } }
+      {
+        "skill": "rest",
+        "args": {
+          "health": 18,
+          "maxSec": 150
+        },
+        "bestEffort": true
+      },
+      {
+        "skill": "explore_for",
+        "args": {
+          "target": "fortress",
+          "maxDistance": 1024
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "blaze_rod",
+          "count": 8
+        }
+      }
     ]
   },
   "expect": {
     "dimension": "minecraft:the_nether",
-    "inventory": { "blaze_rod": ">=8" },
-    "stats": { "picked_up:blaze_rod": ">=8" },
+    "inventory": {
+      "blaze_rod": ">=8"
+    },
+    "stats": {
+      "picked_up:blaze_rod": ">=8"
+    },
     "maxDeaths": 0
   }
 }

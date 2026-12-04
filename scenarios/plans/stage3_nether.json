@@ -6,7 +6,7 @@
   "timeoutSec": 3600,
   "setup": [],
   "plan": {
-    "notes": "Obsidian by casting (lava in a pit, water beside it), flint from gravel, iron from the stage before or mined, then the portal. A golden helmet before the portal, worn in the Nether so piglins leave the bot alone (stage 5 on seed 42 went from 13.6 health to 2.7 in two seconds among piglins in iron); gold ore is commonest where the bot casts its obsidian, deep down.",
+    "notes": "Obsidian by casting (lava in a pit, water beside it), flint from gravel, iron from the stage before or mined, then the portal. A golden helmet before the portal, worn in the Nether so piglins leave the bot alone (stage 5 on seed 42 went from 13.6 health to 2.7 in two seconds among piglins in iron); gold ore is commonest where the bot casts its obsidian, deep down. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool).",
     "steps": [
       {
         "skill": "obtain",
@@ -35,6 +35,14 @@
         "args": {
           "item": "golden_helmet",
           "count": 1
+        },
+        "bestEffort": true
+      },
+      {
+        "skill": "rest",
+        "args": {
+          "health": 18,
+          "maxSec": 150
         },
         "bestEffort": true
       },

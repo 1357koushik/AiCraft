@@ -10,6 +10,7 @@ import { goToSkill } from './go_to.js';
 import { placeSkill } from './place.js';
 import { equipSkill } from './equip.js';
 import { eatSkill } from './eat.js';
+import { restSkill } from './rest.js';
 import { storeSkill } from './store.js';
 import { takeSkill } from './take.js';
 import { useStationSkill } from './use_station.js';
@@ -39,7 +40,7 @@ import { fightDragonSkill } from './fight_dragon.js';
  * The skill catalogue: every skill the step-plan runner (and later the LLM) can call.
  * A skill is added here only once it passes its live test.
  */
-export const ALL_SKILLS: SkillDefinition[] = [craftSkill, goToSkill, placeSkill, equipSkill, eatSkill, storeSkill, takeSkill, chopTreeSkill, mineSkill, collectDropsSkill, useStationSkill, useBlockSkill, inspectContainerSkill, comeToSkill, followSkill, giveSkill, guardSkill, huntSkill, exploreForSkill, rememberPlaceSkill, recoverItemsSkill, obtainSkill, sleepSkill, shelterSkill, descendSkill, clearSkill, buildSkill, farmSkill, sortStorageSkill, interactEntitySkill, fishSkill, portalSkill, barterSkill, locateStrongholdSkill, fightDragonSkill];
+export const ALL_SKILLS: SkillDefinition[] = [craftSkill, goToSkill, placeSkill, equipSkill, eatSkill, storeSkill, takeSkill, chopTreeSkill, mineSkill, collectDropsSkill, useStationSkill, useBlockSkill, inspectContainerSkill, comeToSkill, followSkill, giveSkill, guardSkill, huntSkill, exploreForSkill, rememberPlaceSkill, recoverItemsSkill, obtainSkill, sleepSkill, shelterSkill, descendSkill, clearSkill, buildSkill, farmSkill, sortStorageSkill, interactEntitySkill, fishSkill, portalSkill, barterSkill, locateStrongholdSkill, fightDragonSkill, restSkill];
 
 export function buildRegistry(skills: SkillDefinition[] = ALL_SKILLS): SkillRegistry {
   const registry: SkillRegistry = new Map();
