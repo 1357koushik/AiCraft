@@ -331,7 +331,17 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   // Shelter until morning first.
   const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
   if (String((bot as any).game?.dimension ?? '').includes('overworld') && tod >= 13000 && tod <= 23000) {
-    const sh = await step(job, 'shelter until morning before hunting', shelterSkill, { until: 'morning' });
+    let sh = await step(job, 'shelter until morning before hunting', shelterSkill, { until: 'morning' });
+    // Beside the portal it came through no shelter can be built (a portal block is no wall, obsidian will not dig):
+    // seed 7 came out at night every time and was shot by a skeleton. Step a few blocks off and try once more.
+    if (sh.status !== 'done' && !job.ctx.signal.aborted) {
+      const me = bot.entity.position;
+      for (const [dx, dz] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) {
+        const g = await goTo(job.ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 8000, true);
+        if (g.ok) break;
+      }
+      sh = await step(job, 'shelter until morning, a few blocks off', shelterSkill, { until: 'morning' });
+    }
     job.evidence.push(`night (time ${tod}): sheltered until morning: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
     // No shelter and food in the bag: do not hunt in the dark. Seed 42's stage 3 went after pigs at night when its
     // shelter failed and a creeper blew it up with its whole kit.
@@ -634,7 +644,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const seen: Vec3[] = [bot.entity.position.clone()];
       const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
       for (let hop = 0; hop < 12 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
-        const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 600 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 40);
+        const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 600 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 36);
         const next = floors.map((b) => ({ b, d: Math.min(...seen.map((s) => s.distanceTo(b))) })).filter((x) => x.d > 12).sort((a, c) => a.b.distanceTo(bot.entity.position) - c.b.distanceTo(bot.entity.position))[0];
         if (!next) break;
         const g = await goTo(job.ctx, new goals.GoalNear(next.b.x, next.b.y + 1, next.b.z, 2), () => bot.entity.position.distanceTo(next.b), 20000, true, 10000);

@@ -297,6 +297,17 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       evidence.push(`stepped out of the portal first (${inPortal() ? 'still in it' : 'out'})`);
     }
     await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
+    // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
+    // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
+    if (!inPortal()) {
+      const mid = portal.position.offset(0.5, 0, 0.5);
+      await bot.lookAt(mid.offset(0, 1.6, 0), true);
+      bot.setControlState('forward', true);
+      const until = Date.now() + 2000;
+      while (Date.now() < until && !inPortal() && !ctx.signal.aborted) await sleep(50);
+      bot.clearControlStates();
+      evidence.push(`walked into the portal by hand (${inPortal() ? 'in it' : 'still outside'})`);
+    }
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
       await sleep(250);
