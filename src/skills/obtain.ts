@@ -586,6 +586,19 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   const startHeld = held(bot, [item]);
   // The tool first: the search below may dig (deep ores) and the mining needs it anyway.
   const plan = toolPlanFor(way.blocks[0], blockRequiresTool(way.blocks[0]));
+  // Every mining call makes a new pickaxe when the old one wore out (a tunnel to an ore wore out seed 7's, and the
+  // mining after it stopped with missing_tool).
+  const mineOn = async (label: string, args: { block: string; count: number; maxDistance: number }): Promise<SkillResult> => {
+    let res = await step(job, label, mineSkill, args);
+    for (let again = 0; again < 2 && res.status !== 'done' && res.cause === 'missing_tool' && plan.requiresTool; again++) {
+      const tool = minimumTool(plan);
+      if (!tool) break;
+      job.ctx.log(`[obtain] ${args.block}: the tool is gone; making a ${tool} and mining on`);
+      await acquire(job, tool, 1);
+      res = await step(job, label, mineSkill, args);
+    }
+    return res;
+  };
   if (plan.requiresTool && !plan.workingTools.some((t) => held(bot, [t]) > 0)) {
     const tool = minimumTool(plan);
     if (!tool) throw new ObtainStop(`No tool can harvest ${way.blocks[0]}.`, 'missing_tool');
@@ -642,7 +655,7 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
       const t = await tunnelToward(job.ctx, { x: ore.position.x, y: ore.position.y, z: ore.position.z }, 2, 64);
       job.evidence.push(`tunnelled toward the ${ore.name} at ${ore.position}: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}`);
       const left = need - (held(bot, [item]) - startHeld);
-      if (left > 0) r = await step(job, `${left} ${item}`, mineSkill, { block: ore.name, count: item === 'flint' ? left * 8 : left, maxDistance: 64 });
+      if (left > 0) r = await mineOn(`${left} ${item}`, { block: ore.name, count: item === 'flint' ? left * 8 : left, maxDistance: 64 });
       if (held(bot, [item]) - startHeld >= need) return;
     }
   }
@@ -661,7 +674,7 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     // An ore within 4: the ores further off in sight may be the unreachable ones (stage 3 on seed 7 stopped at once on one).
     await branchMineForOre(job.ctx, way.blocks, 48, 4);
     const again = way.blocks.find((b) => bot.findBlock({ matching: (x: any) => x.name === b, maxDistance: 4 })) ?? nearBlock();
-    if (again) r = await step(job, `${need} ${item}`, mineSkill, { block: again, count: need, maxDistance: 64 });
+    if (again) r = await mineOn(`${need} ${item}`, { block: again, count: need, maxDistance: 64 });
   }
   if (r.status === 'failed') throw new ObtainStop(`Mining ${near} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
 }
