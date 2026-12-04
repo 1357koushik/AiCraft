@@ -329,10 +329,14 @@ export async function placeStation(ctx: SkillContext, name: string, evidence: st
   // with a furnace in the bag and nowhere to smelt.
   const failed: string[] = [];
   for (let attempt = 0; attempt < 3 && !ctx.signal.aborted; attempt++) {
+    // Never take the hand from a reflex: setting a table down mid-fight swapped it in over the sword again and again,
+    // and zombies took stage 5's bot from 14 health to dead in 20 s on seed 42.
+    if (body.reflexActive) await body.waitForRelease(ctx.signal);
     const spot = await findOrMakePlacementSpot(ctx, evidence, (p) => failed.includes(p.toString()));
     if (!spot) return null;
     const held = bot.inventory.items().find((i) => i.name === name);
     if (!held) return null;
+    if (body.reflexActive) await body.waitForRelease(ctx.signal);
     await bot.equip(held, 'hand');
     try {
       await bot.placeBlock(spot.refBlock, spot.placeVector);
