@@ -331,7 +331,13 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
   if (String((bot as any).game?.dimension ?? '').includes('overworld') && tod >= 13000 && tod <= 23000) {
     const sh = await step(job, 'shelter until morning before hunting', shelterSkill, { until: 'morning' });
-    job.evidence.push(`night (time ${tod}): sheltered until morning: ${sh.status}`);
+    job.evidence.push(`night (time ${tod}): sheltered until morning: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
+    // No shelter and food in the bag: do not hunt in the dark. Seed 42's stage 3 went after pigs at night when its
+    // shelter failed and a creeper blew it up with its whole kit.
+    const night = ((bot as any).time?.timeOfDay ?? 0) % 24000;
+    if (sh.status !== 'done' && night >= 13000 && night <= 23000 && held(bot, MEALS) > 0) {
+      throw new ObtainStop(`It is night, the shelter failed (${sh.message}), and the bot has ${held(bot, MEALS)} meal(s): not hunting in the dark.`, 'too_dangerous', 'hunt by day');
+    }
   }
   // Animals are on the surface: from a hole at y 49 the chase found no path, and seed 7 stood still through six
   // 25 s attempts at sheep above it. Dig up to the open sky first.
@@ -814,7 +820,7 @@ export const obtainSkill: SkillDefinition<ObtainArgs> = {
       try {
         await acquireFood(job, args.count);
       } catch (err) {
-        const got = held(ctx.bot, MEALS) - before;
+        const got = Math.max(0, held(ctx.bot, MEALS) - before);
         if (err instanceof ObtainStop) return { status: got > 0 ? 'partial' : err.cause === 'interrupted' ? 'interrupted' : 'failed', cause: err.cause, message: `${err.message} (got ${got} of ${args.count} meals)`, fix: err.fix, evidence: job.evidence };
         throw err;
       }
