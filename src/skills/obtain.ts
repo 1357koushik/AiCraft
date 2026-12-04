@@ -527,7 +527,8 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   const input = held(bot, [way.input]) >= need ? way.input : inputs.find((i) => held(bot, [i]) > 0) ?? way.input;
   let r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
   // The station in sight is out of reach: make one to set down where the bot stands, and smelt there.
-  if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'no_progress') && /Could not reach/.test(r.message ?? '') && held(bot, [station]) === 0) {
+  // Any cause: the pathfinder giving up ("took too long to decide") came back as unknown (stage 2 on seed 7).
+  if (r.status === 'failed' && /Could not reach/.test(r.message ?? '') && held(bot, [station]) === 0) {
     await acquire(job, station, 1);
     r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
   }
