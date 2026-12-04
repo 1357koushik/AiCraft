@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { placeStation } from './use_station.js';
 import type { Bot } from 'mineflayer';
+import { goals } from 'mineflayer-pathfinder';
 import { getAllRecipesForItem } from '../actions/crafting.js';
 import { craftReliably, CraftError } from '../actions/reliable_craft.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
@@ -146,11 +147,20 @@ async function walkTo(ctx: SkillContext, block: any, evidence: string[]): Promis
   return dist <= REACH;
 }
 
-async function placeTable(ctx: SkillContext): Promise<any | null> {
+async function placeTable(ctx: SkillContext, evidence: string[] = []): Promise<any | null> {
   // The station placer: up to three spots, rock dug for room. One try here left stage 2 on seed 7 with a table in the
-  // bag and no chestplate.
-  if (!ctx.bot.inventory.items().some((i) => i.name === 'crafting_table')) return null;
-  return placeStation(ctx, 'crafting_table', []);
+  // bag and no chestplate. Failing where the bot stands (by the portal on seed 42), it walks six blocks each way and
+  // tries again.
+  const bot = ctx.bot;
+  if (!bot.inventory.items().some((i) => i.name === 'crafting_table')) return null;
+  let table = await placeStation(ctx, 'crafting_table', evidence);
+  for (const [dx, dz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) {
+    if (table || ctx.signal.aborted || !bot.inventory.items().some((i) => i.name === 'crafting_table')) break;
+    const me = bot.entity.position;
+    await goTo(ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 6000, true);
+    table = await placeStation(ctx, 'crafting_table', evidence);
+  }
+  return table;
 }
 
 export const craftSkill: SkillDefinition<CraftArgs> = {
@@ -181,7 +191,7 @@ export const craftSkill: SkillDefinition<CraftArgs> = {
       }
       if (!table && !hasTableItem(bot) && canMakeTable(bot.inventory.items())) await makeTable(ctx, evidence);
       if (!table && hasTableItem(bot)) {
-        table = await placeTable(ctx);
+        table = await placeTable(ctx, evidence);
         if (table) placedBlocks.push({ x: table.position.x, y: table.position.y, z: table.position.z, block: 'crafting_table' });
       }
       if (!table) {
