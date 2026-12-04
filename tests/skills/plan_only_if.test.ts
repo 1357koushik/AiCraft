@@ -1,0 +1,16 @@
+import { describe, it, expect } from 'vitest';
+import { stepApplies } from '../../src/skills/contract.js';
+
+describe('plan steps run only if', () => {
+  const step = (onlyIf?: any) => ({ skill: 'rest', args: {}, onlyIf }) as any;
+  it('runs a step with no condition', () => {
+    expect(stepApplies(step(), { health: 20 })).toBe(true);
+  });
+  it('checks health and dimension', () => {
+    expect(stepApplies(step({ healthBelow: 16 }), { health: 5 })).toBe(true);
+    expect(stepApplies(step({ healthBelow: 16 }), { health: 20 })).toBe(false);
+    expect(stepApplies(step({ dimension: 'overworld' }), { game: { dimension: 'minecraft:overworld' } })).toBe(true);
+    expect(stepApplies(step({ dimension: 'overworld' }), { game: { dimension: 'minecraft:the_nether' } })).toBe(false);
+    expect(stepApplies(step({ healthBelow: 16, dimension: 'the_nether' }), { health: 5, game: { dimension: 'minecraft:the_nether' } })).toBe(true);
+  });
+});

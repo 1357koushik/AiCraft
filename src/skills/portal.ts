@@ -129,6 +129,10 @@ export function findPortalSite(blockAt: BlockAtFn, feet: { x: number; y: number;
   return best ? { base: best.base, dig: best.dig } : null;
 }
 
+/** Where the bot last came out of a portal, by dimension, to walk back to it. */
+const cameOutAt = new Map<string, { x: number; y: number; z: number }>();
+const dimOf = (bot: any): string => String(bot.game?.dimension ?? '');
+
 function findBlockNamed(bot: Bot, name: string, maxDistance = 32): any | null {
   const id = (bot.registry as any).blocksByName?.[name]?.id;
   if (id === undefined) return null;
@@ -148,7 +152,7 @@ function evaluate(bot: Bot, args: PortalArgs): Precondition {
     return { ok: true };
   }
   if (args.action === 'enter_nether') {
-    if (!findBlockNamed(bot, 'nether_portal', 48)) {
+    if (!findBlockNamed(bot, 'nether_portal', 48) && !cameOutAt.get(dimOf(bot))) {
       return { ok: false, cause: 'not_found_nearby', message: 'No lit nether_portal within 48 blocks.', fix: 'build_nether first or walk closer' };
     }
     return { ok: true };
@@ -267,7 +271,14 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     // enter_nether or enter_end
     const blockName = args.action === 'enter_nether' ? 'nether_portal' : 'end_portal';
     const startDim = String(bot.game?.dimension ?? '');
-    const portal = findBlockNamed(bot, blockName, 48)!;
+    // Back to the portal the bot came out of in this dimension when none is near (a food trip walked it away).
+    const back = cameOutAt.get(dimOf(bot));
+    if (blockName === 'nether_portal' && !findBlockNamed(bot, blockName, 48) && back) {
+      await travel(ctx, back.x, back.y, back.z, 3);
+      evidence.push(`walked back to the portal it came out of at ${back.x} ${back.y} ${back.z}`);
+    }
+    const portal = findBlockNamed(bot, blockName, 48);
+    if (!portal) return { status: 'failed', cause: 'not_found_nearby', message: `No ${blockName} within 48 blocks.`, evidence };
     const targetDim = args.action === 'enter_end' ? 'the_end' : startDim.includes('the_nether') ? 'overworld' : 'the_nether';
     await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
     const deadline = Date.now() + 15000;
@@ -277,6 +288,8 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const endDim = String(bot.game?.dimension ?? '');
     evidence.push(`dimension ${startDim} -> ${endDim}`);
     if (endDim && endDim !== startDim) {
+      const at = bot.entity.position.floored();
+      cameOutAt.set(dimOf(bot), { x: at.x, y: at.y, z: at.z });
       return { status: 'done', message: `Entered ${blockName}: now in ${endDim}.`, evidence };
     }
     return { status: 'failed', cause: 'no_progress', message: `Stood at ${blockName}, but dimension stayed ${startDim ?? 'unknown'} (wanted ${targetDim}).`, evidence };

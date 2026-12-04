@@ -236,8 +236,23 @@ export const StepSchema = z.object({
    * seven times before the pearl hunt began.
    */
   bestEffort: z.boolean().optional(),
+  /**
+   * Run the step only when all of these hold, else skip it (recorded as skipped): `healthBelow` (the bot's health is
+   * under it), `dimension` (the bot is in it: overworld, the_nether, the_end). Lets a stage go back through its portal
+   * to eat only when it came in hurt (seed 7 reached stage 4 on 5 health with no food).
+   */
+  onlyIf: z.object({ healthBelow: z.number().optional(), dimension: z.enum(['overworld', 'the_nether', 'the_end']).optional() }).optional(),
 });
 export type Step = z.infer<typeof StepSchema>;
+
+/** Whether a step's onlyIf holds for the bot now (true without one). */
+export function stepApplies(step: Step, bot: { health?: number; game?: { dimension?: string } }): boolean {
+  const c = step.onlyIf;
+  if (!c) return true;
+  if (c.healthBelow !== undefined && !((bot.health ?? 20) < c.healthBelow)) return false;
+  if (c.dimension && !String(bot.game?.dimension ?? '').endsWith(c.dimension)) return false;
+  return true;
+}
 
 export const StepPlanSchema = z.object({
   notes: z.string().optional(),
@@ -294,6 +309,10 @@ export async function runPlan(raw: unknown, registry: SkillRegistry, ctx: SkillC
     const step = v.plan.steps[i];
     if (ctx.signal.aborted) {
       return { outcome: 'stopped', steps: records, stoppedAt: i, message: `Plan cancelled before step ${i + 1} (${step.skill}).` };
+    }
+    if (!stepApplies(step, ctx.bot as any)) {
+      ctx.log(`[plan] step ${i + 1}/${v.plan.steps.length}: ${step.skill} skipped (only if ${JSON.stringify(step.onlyIf)})`);
+      continue;
     }
     ctx.log(`[plan] step ${i + 1}/${v.plan.steps.length}: ${step.skill} ${JSON.stringify(step.args)}`);
     const result = await runSkill(registry.get(step.skill)!, ctx, step.args);
