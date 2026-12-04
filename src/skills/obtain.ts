@@ -17,6 +17,7 @@ import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { dropJunk } from './junk.js';
+import { shelterSkill } from './shelter.js';
 import { eatSkill } from './eat.js';
 
 /**
@@ -306,6 +307,13 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const target = held(bot, COOKED_MEATS) + count;
   let walks = 0;
   const exhausted = new Set<string>();
+  // Animals are hunted by day: at night stage 5 on seed 42 went out for food and was killed by a witch, then a spider.
+  // Shelter until morning first.
+  const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
+  if (String((bot as any).game?.dimension ?? '').includes('overworld') && tod >= 13000 && tod <= 23000) {
+    const sh = await step(job, 'shelter until morning before hunting', shelterSkill, { until: 'morning' });
+    job.evidence.push(`night (time ${tod}): sheltered until morning: ${sh.status}`);
+  }
   // Animals are on the surface: from a hole at y 49 the chase found no path, and seed 7 stood still through six
   // 25 s attempts at sheep above it. Dig up to the open sky first.
   const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
