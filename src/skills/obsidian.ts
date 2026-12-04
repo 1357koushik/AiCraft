@@ -223,7 +223,14 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     }
 
     // 2. A pit: dig a solid block beside the bot whose sides and floor hold.
-    const pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
+    let pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
+    // None here: move a few blocks and look again (seed 42 cast six, then stood where no cell beside it would do).
+    for (let moves = 0; !pit && moves < 4 && !ctx.signal.aborted; moves++) {
+      const [dx, dz] = [[4, 0], [-4, 0], [0, 4], [0, -4]][moves];
+      const me = bot.entity.position;
+      await goTo(ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 6000, true);
+      pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
+    }
     if (!pit) return { made: made(), stop: 'no_pit', detail: 'no solid ground beside the bot to dig a pit in' };
     const pitBlock = bot.blockAt(pit);
     try {
