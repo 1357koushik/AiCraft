@@ -24,6 +24,16 @@ export const JUNK_KEEP: Record<string, number> = {
   poisonous_potato: 0,
   wheat_seeds: 0,
   clay_ball: 0,
+  // Picked up on the way and never used; with them seed 20261109's bag was too full to craft its shield or keep gold.
+  raw_copper: 0,
+  rail: 0,
+  nether_brick_fence: 0,
+  soul_sand: 0,
+  soul_soil: 0,
+  basalt: 0,
+  smooth_basalt: 0,
+  blackstone: 16,
+  sand: 16,
 };
 
 /** How many of each junk item to drop so that only the kept amounts remain, given the bag's counts. */

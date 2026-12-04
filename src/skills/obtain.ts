@@ -782,6 +782,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         if (back) {
           const g = await goTo(job.ctx, new goals.GoalNear(back.x, back.y, back.z, 1), () => bot.entity.position.distanceTo(back), 15000, true);
           job.evidence.push(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+        } else {
+          // No fortress floor on record (the spawner was found at once): anywhere 20 blocks off it that the pathfinder
+          // can reach. Seed 20261109 took three rods, then stayed by the spawner to heal and was fireballed dead.
+          const g = await goTo(job.ctx, new goals.GoalInvert(new goals.GoalNear(sp.x, sp.y, sp.z, 20)), () => Math.max(0, 20 - bot.entity.position.distanceTo(sp)), 15000, true);
+          job.evidence.push(`fell back 20 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         }
         const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
         job.evidence.push(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
