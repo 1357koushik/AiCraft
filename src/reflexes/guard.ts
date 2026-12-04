@@ -193,6 +193,17 @@ function stopEverything(bot: Bot): void {
  * (a fall that hurts), into lava, or into a column with nothing solid below (void or unloaded). Water below is a
  * safe landing. Used before the reflexes set forward/sprint, so a fight or a flight never runs the bot off a ledge.
  */
+/** A cell the head cannot breathe in: water, a water plant, a bubble column or a waterlogged block. */
+export function underWater(b: any): boolean {
+  if (!b) return false;
+  if (/^(water|flowing_water|kelp|kelp_plant|seagrass|tall_seagrass|sea_pickle|bubble_column)$/.test(b.name)) return true;
+  try {
+    return b.getProperties?.()?.waterlogged === true;
+  } catch {
+    return false;
+  }
+}
+
 export function dropAhead(bot: Bot, dx: number, dz: number): boolean {
   const len = Math.hypot(dx, dz);
   if (len < 1e-6) return false;
@@ -646,11 +657,20 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     // 2. Drowning: swim straight up until there is air.
-    if (head?.name === 'water' && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 12) {
+    // Kelp, seagrass and waterlogged blocks are water too: the reflex let go each time the head rose into kelp, the task
+    // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
+    const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
+    if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 12) {
       void act('drowning', async () => {
         const until = Date.now() + 8000;
-        while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name === 'water') {
+        while (Date.now() < until && underWater(eyeIn())) {
           await bot.look(bot.entity.yaw, Math.PI / 2, true);
+          bot.setControlState('jump', true);
+          await sleep(100);
+        }
+        // Breathe before handing back: a moment at the surface fills the air again.
+        const breathe = Date.now() + 2000;
+        while (Date.now() < breathe && ((bot as any).oxygenLevel ?? 20) < 20) {
           bot.setControlState('jump', true);
           await sleep(100);
         }
