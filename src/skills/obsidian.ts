@@ -3,6 +3,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { SkillContext } from './contract.js';
 import { goTo, sleep } from './world.js';
 import { pickUpDrops } from './collect_drops.js';
+import { body } from '../reflexes/body.js';
 import { runSkill } from './contract.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
@@ -271,12 +272,30 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     // 5. Mine it and pick it up.
     const beforeMine = count(bot, 'obsidian');
     const pick = bot.inventory.items().find((i: any) => /^(netherite|diamond)_pickaxe$/.test(i.name));
-    await bot.equip(pick, 'hand');
-    try {
-      await bot.dig(bot.blockAt(pit), true);
-    } catch (err) {
-      return { made: made(), stop: 'failed', detail: `could not mine the obsidian at ${pit}: ${(err as Error).message}` };
+    // Up to three tries, waiting out a reflex between them: a fight or a flee aborted the dig on seed 7 ("Digging
+    // aborted") and the whole stage stopped with the obsidian still in the pit.
+    let mined = false;
+    let lastErr = '';
+    for (let attempt = 0; attempt < 3 && !mined && !ctx.signal.aborted; attempt++) {
+      if (body.reflexActive) await body.waitForRelease(ctx.signal);
+      const block = bot.blockAt(pit);
+      if (block?.name !== 'obsidian') {
+        mined = true;
+        break;
+      }
+      if (bot.entity.position.offset(0, 1.62, 0).distanceTo(pit.offset(0.5, 0.5, 0.5)) > 4.4) {
+        await goTo(ctx, new goals.GoalNear(pit.x, pit.y + 1, pit.z, 2), () => bot.entity.position.distanceTo(pit), 8000, true);
+      }
+      const tool = bot.inventory.items().find((i: any) => /^(netherite|diamond)_pickaxe$/.test(i.name));
+      if (tool) await bot.equip(tool, 'hand').catch(() => undefined);
+      try {
+        await bot.dig(block, true);
+        mined = true;
+      } catch (err) {
+        lastErr = (err as Error).message;
+      }
     }
+    if (!mined) return { made: made(), stop: 'failed', detail: `could not mine the obsidian at ${pit}: ${lastErr}` };
     // It drops onto the pit floor, a block below the feet and out of pickup reach from the rim: walk into the pit for it.
     await pickUpDrops(ctx, { radius: 4, around: pit.offset(0.5, 0.5, 0.5), wanted: (n) => n === 'obsidian', windowMs: 8000 }).catch(() => undefined);
     if (count(bot, 'obsidian') <= beforeMine) {
