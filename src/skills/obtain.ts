@@ -692,7 +692,17 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
         const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
         job.evidence.push(`backed off from the spawner to heal: ${rest.message}`);
-        await goTo(job.ctx, new goals.GoalNear(sp.x, sp.y, sp.z, 5), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
+      }
+      // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
+      // reach of every blaze.
+      if (bot.entity.position.distanceTo(sp) > 12) {
+        setAllowPillar(true);
+        try {
+          const g = await goTo(job.ctx, new goals.GoalNear(sp.x, sp.y, sp.z, 5), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
+          job.evidence.push(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+        } finally {
+          setAllowPillar(false);
+        }
       }
       const left = need - 2 - (held(bot, [item]) - start);
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: Math.min(left, 2) });
