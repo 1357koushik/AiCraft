@@ -43,6 +43,8 @@ interface Job {
   evidence: string[];
   /** Items being obtained higher up the chain, to stop cycles (planks -> logs -> ... -> planks). */
   stack: string[];
+  /** The surface has been searched for lava once already in this job. */
+  searchedSurfaceLava?: boolean;
 }
 
 class ObtainStop extends Error {
@@ -169,6 +171,22 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         // No lava, or none of it reachable or fillable (stage 3 on seed 20261109 cast one from a small pool, then every
         // source in sight was out of reach): lava is plentiful deep down; go there and cast on.
         const lavaShort = r.stop === 'no_lava' || (r.stop === 'failed' && /no lava came|within reach of the lava/.test(r.detail ?? ''));
+        // First look for lava on the surface (pools are common there): every way down from seed 20261109's start ran
+        // into an underground lake, three runs in a row.
+        if (lavaShort && !job.searchedSurfaceLava) {
+          job.searchedSurfaceLava = true;
+          // Up to the open sky first: the search walks the surface.
+          const ft = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
+          const at = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
+          await leaveWater(job.ctx);
+          for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+            if (skyAbove(at, ft()) || job.ctx.signal.aborted) break;
+            const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
+            job.evidence.push(`dug stairs up to look for lava on the surface: ${up.stop} after ${up.steps} steps, now at y ${ft().y}`);
+          }
+          const found = await step(job, 'find lava on the surface', exploreForSkill, { target: 'lava', maxDistance: 384 });
+          if (found.status === 'done') continue;
+        }
         if (lavaShort && Math.floor(bot.entity.position.y) > -48) {
           // Off wet ground first: at y 16 on seed 20261109 liquid beside every way down refused the stairs and the slant.
           await leaveWater(job.ctx);
