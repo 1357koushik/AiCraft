@@ -7,6 +7,9 @@ type Spot = { placePos: Vec3; refBlock: any; placeVector: Vec3 };
 
 /** Blocks that can be dug away to make room for a station: soft ground and plants, never anything precious. */
 const SOFT = /^(dirt|grass_block|coarse_dirt|podzol|rooted_dirt|mud|sand|red_sand|gravel|snow|snow_block|moss_block|.*_leaves|short_grass|tall_grass|fern|large_fern|dead_bush|.*_flower|dandelion|poppy|vine)$/;
+/** Rock a pickaxe digs quickly, also dug for room when a pickaxe is held (a stone tunnel at y 36 had no soft block). */
+const ROCK = /^(stone|deepslate|cobblestone|cobbled_deepslate|andesite|diorite|granite|tuff|calcite|netherrack|dripstone_block)$/;
+const LIQUID = /^(water|lava|flowing_water|flowing_lava)$/;
 
 /**
  * A spot to place a station (furnace, crafting table): a free one if there is any; else dig a soft block beside the
@@ -22,7 +25,14 @@ export async function findOrMakePlacementSpot(ctx: SkillContext, evidence: strin
     const cell = feet.offset(dx, 0, dz);
     const b: any = bot.blockAt(cell);
     const below: any = bot.blockAt(cell.offset(0, -1, 0));
-    if (!b || !SOFT.test(b.name) || below?.boundingBox !== 'block') continue;
+    const pick = bot.inventory.items().some((i: any) => /_pickaxe$/.test(i.name));
+    if (!b || !(SOFT.test(b.name) || (pick && ROCK.test(b.name))) || below?.boundingBox !== 'block') continue;
+    // Never open a cell beside a liquid: it would pour in where the station should go.
+    if ([[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]].some(([x, y, z]) => LIQUID.test((bot.blockAt(cell.offset(x, y, z)) as any)?.name ?? ''))) continue;
+    if (pick && ROCK.test(b.name)) {
+      const tool = bot.inventory.items().find((i: any) => /_pickaxe$/.test(i.name));
+      if (tool) await bot.equip(tool, 'hand').catch(() => undefined);
+    }
     try {
       await bot.dig(b, true);
       evidence.push(`dug the ${b.name} at ${cell} to make room for a station`);
