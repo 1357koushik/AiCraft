@@ -12,7 +12,7 @@
       { "skill": "obtain", "args": { "item": "water_bucket", "count": 1 } },
       { "skill": "obtain", "args": { "item": "food", "count": 4 } },
       { "skill": "obtain", "args": { "item": "logs", "count": 6 } },
-      { "skill": "obtain", "args": { "item": "stick", "count": 4 } },
+      { "skill": "obtain", "args": { "item": "stick", "count": 8 } },
       { "skill": "obtain", "args": { "item": "iron_chestplate", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_leggings", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_helmet", "count": 1 } },

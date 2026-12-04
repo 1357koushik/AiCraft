@@ -272,6 +272,9 @@ export async function craftReliably(bot: Bot, recipe: any, times: number, table:
         if (signal?.aborted) throw new CraftError('Crafting was cancelled.', 'interrupted');
         await craftOnce(bot, recipe, L, signal);
       }
+      // After a good craft too: two raw beef were left in the grid after a plank craft, then counted as gone, and stage
+      // 5 on seed 42 had nothing to cook.
+      await clearGrid(bot, L).catch(() => undefined);
     } catch (err) {
       // Whatever happened, do not strand items in the grid or on the cursor.
       try {
