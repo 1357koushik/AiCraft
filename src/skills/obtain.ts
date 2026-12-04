@@ -688,6 +688,16 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     if (spawner) {
       const p = spawner.position;
+      // Heal first, away from it: seed 20261109 came along the fortress fighting wither skeletons, reached its spawner on
+      // 8 health and died to the blazes while building a shelter beside it.
+      if ((bot.health ?? 20) < 16 && !job.ctx.signal.aborted) {
+        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
+        job.evidence.push(`healed before going to the spawner: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
+        if ((bot.health ?? 20) < 16) {
+          const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+          job.evidence.push(`rested before going to the spawner: ${rest.message}`);
+        }
+      }
       // Up to three tries with time to plan and dig: seed 42's spawner stood 39 blocks above the bot, one 15 s walk gave
       // up 43 blocks off, and no blaze came within reach in 72 s of waiting there.
       // From the second try, pillaring up is allowed: with digging alone all three tries stuck 47 blocks off.
