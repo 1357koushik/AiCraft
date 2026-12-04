@@ -273,6 +273,14 @@ export function chooseMethod(walls: EnclosurePlan, hole: DigPlan | null, held: n
 const PLANTS = /^(air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|snow|vine|glow_lichen|light|water|seagrass|tall_seagrass)$/;
 const UNDIGGABLE = /^(air|cave_air|void_air|water|lava|bedrock|obsidian|crying_obsidian|end_portal_frame|barrier|spawner|chest|trapped_chest|barrel|ender_chest|furnace|crafting_table|reinforced_deepslate)$/;
 
+/**
+ * A thing on the ground with no collision that breaks at a touch (leaf litter, flowers, petals): broken before a block
+ * goes in its cell. Seed 42's night shelter could not be built over leaf litter, and the bot hunted in the dark instead.
+ */
+function breakablePlant(b: any): boolean {
+  return Boolean(b) && b.boundingBox === 'empty' && b.hardness === 0 && !/^(fire|soul_fire|lava|water|nether_portal|end_portal)$/.test(b.name);
+}
+
 function isFullCube(b: any): boolean {
   if (!b || b.boundingBox !== 'block') return false;
   const shapes: number[][] | undefined = b.shapes;
@@ -286,7 +294,7 @@ function viewOf(bot: Bot): DigView {
     solid: (c) => isFullCube(at(c)),
     replaceable: (c) => {
       const b = at(c);
-      return Boolean(b) && PLANTS.test(b.name);
+      return Boolean(b) && (PLANTS.test(b.name) || breakablePlant(b));
     },
     lava: (c) => at(c)?.name === 'lava',
     describe: (c) => at(c)?.name ?? 'unloaded',
@@ -428,6 +436,14 @@ async function placeAt(ctx: Ctx, cell: Cell, evidence: string[]): Promise<PlaceR
   if (view.solid(cell)) return 'placed';
   const ent = entityIn(bot, cell);
   if (ent) return 'entity';
+  const there: any = bot.blockAt(new Vec3(cell.x, cell.y, cell.z));
+  if (there && !PLANTS.test(there.name) && breakablePlant(there)) {
+    try {
+      await bot.dig(there, true);
+    } catch {
+      // placed over it anyway below, or retried
+    }
+  }
   const mine = cellOf(bot);
   const botCells = new Set([key(mine), key({ x: mine.x, y: mine.y + 1, z: mine.z })]);
   const refs = neighbours(cell).filter((n) => !botCells.has(key(n)) && view.solid(n));

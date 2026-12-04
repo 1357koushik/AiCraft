@@ -329,15 +329,16 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 15000, false, 8000, true);
       // Unless there is no way around: out of a pit or a ravine, digging is the only way (the live stronghold search
       // stood at the bottom of one for six minutes, throwing eye after eye).
-      // Not in the Nether: there the dig went through to the lava sea and the bot fell 25 blocks into it (stage 5 on
-      // seed 42, five seconds after the dig started); another waypoint goes round instead.
-      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly && !dim.includes('nether')) {
+      // In the Nether the pathfinder never goes below y 34 now (see goTo), so its dig cannot open the way to the lava
+      // sea; the by-hand steps below are left out there (stage 5 on seed 42 fell 25 blocks into it five seconds after a
+      // dig started, before that floor). Without any digging, stage 4 on seed 20261109 stood boxed in for seven minutes.
+      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly) {
         const before = bot.entity.position.clone();
         ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
         r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);
         // Not even one block moved: the pathfinder will not plan from this spot (the stronghold search stood 20 minutes
         // beside a ruined portal's lava and water). Step off it by hand, toward the waypoint, then to each side.
-        if (!r.ok && bot.entity.position.distanceTo(before) < 1 && !ctx.signal.aborted) {
+        if (!r.ok && bot.entity.position.distanceTo(before) < 1 && !ctx.signal.aborted && !dim.includes('nether')) {
           await stepOffByHand(bot, wx, wz);
           ctx.log(`[explore_for] stepped off by hand to ${bot.entity.position.floored()}`);
           // Still where it was: dig a short tunnel toward the waypoint without the pathfinder (seed 42's stronghold
