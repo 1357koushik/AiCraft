@@ -638,13 +638,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   let spawnerAt: Vec3 | null = null;
   if (item === 'blaze_rod') {
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
-    // Along the fortress first, hopping between nether brick floors it has not stood near yet: the open search spiral
+    // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
+    // 600 were all within 12 blocks of the bot, and it never hopped once). The open search spiral
     // stuck at one spot by the lava sea on seed 20261109 run after run, the fortress 20 blocks off.
     if (!spawner) {
       const seen: Vec3[] = [bot.entity.position.clone()];
       const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
       for (let hop = 0; hop < 12 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
-        const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 600 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 36);
+        const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 4000 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 36);
         const next = floors.map((b) => ({ b, d: Math.min(...seen.map((s) => s.distanceTo(b))) })).filter((x) => x.d > 12).sort((a, c) => a.b.distanceTo(bot.entity.position) - c.b.distanceTo(bot.entity.position))[0];
         if (!next) break;
         const g = await goTo(job.ctx, new goals.GoalNear(next.b.x, next.b.y + 1, next.b.z, 2), () => bot.entity.position.distanceTo(next.b), 20000, true, 10000);
