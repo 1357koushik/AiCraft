@@ -21,6 +21,12 @@ import { FACE_OFFSETS, countItems, goTo, isLiquid, sleep, stopOnAbort, stopPathf
 
 const Args = z.object({
   y: z.number().int().min(-64).max(320),
+  /**
+   * Dig on with the better pickaxe once the cheap ones are gone. Off by default (the diamond pickaxe is kept for the
+   * ore); on for a trip down for lava, where there is no ore to keep it for (stage 3 on seed 42 stopped over and over
+   * with a diamond pickaxe in the bag).
+   */
+  useBest: z.boolean().optional(),
 });
 type DescendArgs = z.infer<typeof Args>;
 
@@ -326,7 +332,7 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
           await holdPickaxe(bot);
         }
         const cheapLeft = bot.inventory.items().some((i) => LOW_TIER.test(i.name));
-        if (startedWithCheapPick && !cheapLeft) {
+        if (startedWithCheapPick && !cheapLeft && !a.useBest) {
           stop = { cause: 'blocked', message: 'the stone pickaxes are used up and no more could be made here; the better pickaxe is kept for the ore' };
           missingTool = true;
           break;

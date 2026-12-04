@@ -204,10 +204,12 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   const movements = updatePathfinderMovements(ctx.bot);
   if (movements) movements.canDig = canDig;
   if (movements) {
-    const floor = walkFloor;
-    const costs: Array<(b: any) => number> = [(b: any) => dripstoneOver(ctx.bot, b)];
-    if (floor !== null) costs.push((b: any) => (b?.position && b.position.y < floor ? BELOW_FLOOR_COST : 0));
-    (movements as any).exclusionAreasStep = costs;
+    // The floor is read when each block is costed, not fixed here: the movements outlive this walk, and hunt's follow
+    // goal (set on the pathfinder directly) went on paying an old walk's floor.
+    (movements as any).exclusionAreasStep = [
+      (b: any) => dripstoneOver(ctx.bot, b),
+      (b: any) => (walkFloor !== null && b?.position && b.position.y < walkFloor ? BELOW_FLOOR_COST : 0),
+    ];
   }
   if (movements && swim) {
     // Wading across shallow water is allowed (explore_for); it stays expensive in the path cost, lava stays avoided.

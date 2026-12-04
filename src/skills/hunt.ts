@@ -9,7 +9,7 @@ import { lootTableItems } from '../knowledge/harvest.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
-import { countItems, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
+import { countItems, goTo, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
 import { hasBowAndArrows, hasLineOfSight, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
 
@@ -71,6 +71,8 @@ const CREEPER_REACH = 3.2;
 /** A sword's attack cooldown, as in the fight reflex. */
 const SWING_MS = 650;
 const ENGAGE_MS = 25000;
+/** Following a target this long without moving a block means the follow goal found no way: walk there instead. */
+const CHASE_STALL_MS = 6000;
 const IGNORE_MS = 40000;
 const KILL_WINDOW_MS = 3000;
 const DROP_WAIT_MS = 700;
@@ -248,6 +250,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     let lastSwing = 0;
     let backoffUntil = 0;
     let goalFor: number | null = null;
+    let chaseFrom: Vec3 | null = null;
+    let chaseSince = 0;
     let sparedSeen = 0;
     let noneSeenSince: number | null = null;
     let collected = 0;
@@ -347,6 +351,20 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           if (!(bot.pathfinder.goal && goalFor === e.id)) {
             bot.pathfinder.setGoal(new goals.GoalFollow(e, 1.5), true);
             goalFor = e.id;
+            chaseFrom = bot.entity.position.clone();
+            chaseSince = Date.now();
+          }
+          // Following and not moving: the follow goal found no way and the bot stood still through 25 s after 25 s
+          // (seed 7's food, sheep in sight). Walk to it instead, digging if it must.
+          if (chaseFrom && Date.now() - chaseSince > CHASE_STALL_MS) {
+            if (bot.entity.position.distanceTo(chaseFrom) < 1) {
+              stopPathfinder(ctx.bot);
+              goalFor = null;
+              const target = e.position.clone();
+              await goTo(ctx, new goals.GoalNear(Math.floor(target.x), Math.floor(target.y), Math.floor(target.z), 2), () => bot.entity.position.distanceTo(e.position), 8000, true);
+            }
+            chaseFrom = bot.entity.position.clone();
+            chaseSince = Date.now();
           }
           await sleep(100);
           continue;
