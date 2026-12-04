@@ -188,7 +188,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
           if (skyAbove(blockAt, feetNow()) || ctx.signal.aborted) break;
           const up = await digStairsUp(ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
-          evidence.push(`dug stairs up to the sky for the portal: ${up.stop} after ${up.steps} steps, now at y ${feetNow().y}`);
+          evidence.push(`dug stairs up to the sky for the portal: ${up.stop} after ${up.steps} steps, now at y ${feetNow().y}${up.detail ? ` (${up.detail})` : ''}`);
         }
       }
       const me = bot.entity.position.floored();

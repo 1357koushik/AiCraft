@@ -348,7 +348,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
       if (skyAbove(blockAtC, feet()) || job.ctx.signal.aborted) break;
       const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
-      job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}`);
+      job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
     }
   }
   for (let round = 0; round < 12 && held(bot, MEALS) < target; round++) {
