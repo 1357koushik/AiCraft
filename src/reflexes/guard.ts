@@ -388,6 +388,10 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     }
     const d = target.position.distanceTo(bot.entity.position);
     if (d > 8) break;
+    // Head under water and air running low: break off so the drowning reflex can swim up in time. A fight chased an
+    // enderman into water for 15 s, and the swim up came too late (stage 5 on seed 42 drowned with all its gear).
+    const headIn = bot.blockAt(bot.entity.position.offset(0, 1.62, 0))?.name;
+    if ((headIn === 'water' || headIn === 'flowing_water') && ((bot as any).oxygenLevel ?? 20) < 14) break;
     await bot.lookAt(meleeAimPoint(target), true);
     // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing.
     setShield(bot, d > 3 && archerAiming(bot));
@@ -642,7 +646,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     // 2. Drowning: swim straight up until there is air.
-    if (head?.name === 'water' && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 8) {
+    if (head?.name === 'water' && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 12) {
       void act('drowning', async () => {
         const until = Date.now() + 8000;
         while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name === 'water') {
