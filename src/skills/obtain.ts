@@ -17,6 +17,7 @@ import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { dropJunk } from './junk.js';
+import { eatSkill } from './eat.js';
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -447,13 +448,18 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
   const bot = job.ctx.bot;
   const times = Math.ceil(need / way.makes);
   // The station first: making a crafting table uses planks the recipe itself may need.
-  if (way.station === 'crafting_table') {
-    const tableNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 32 }));
+  // The table near (or carried), checked again on every pass below: fetching an ingredient (iron) can take the bot far
+  // from it, and craft then made a new table out of the very planks the shield needed (stage 2 on seed 7).
+  const ensureTable = async () => {
+    if (way.station !== 'crafting_table') return;
+    const tableNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 6 }));
     if (!tableNear && held(bot, ['crafting_table']) === 0) await acquire(job, 'crafting_table', 1);
-  }
+  };
+  await ensureTable();
   // Getting one ingredient can use up another (sticks are made from the planks the recipe also needs),
   // so check them all again until every one is held at once.
   for (let pass = 0; ; pass++) {
+    await ensureTable();
     // One kind of an option must cover it: mineflayer crafts each recipe variant with a single plank kind, so 3 oak and
     // 3 birch planks made no shield ("missing birch_planks", stage 2 on seed 7).
     const heldOf = (input: { item: string; options?: string[] }) => (input.options && input.options.length > 1 ? Math.max(...input.options.map((o) => held(bot, [o]))) : held(bot, input.options ?? [input.item]));
@@ -524,6 +530,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Blazes come from their spawner deep in a fortress; at the fortress's edge none came within 48 blocks (stage 4 on
   // seed 42). Find the spawner (searching the fortress when none is in sight) and wait a few blocks from it.
+  const before = bot.entity.position.clone();
   if (item === 'blaze_rod') {
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     if (!spawner) {
@@ -548,6 +555,16 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const left = need - (held(bot, [item]) - start);
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
     }
+  }
+  // Away from the spawner and fed again before going on: stage 4 ended at the spawner on 9.9 health, and the next
+  // stage, starting there, was fireballed dead in 2 s.
+  if (item === 'blaze_rod') {
+    await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
+    for (let i = 0; i < 4 && (bot.health ?? 20) < 18 && (bot.food ?? 20) < 20; i++) {
+      const e = await runSkill(eatSkill, job.ctx, {});
+      if (e.status !== 'done') break;
+    }
+    job.evidence.push(`left the spawner; health ${Math.round(bot.health ?? 0)}, food ${bot.food}`);
   }
   // A partial hunt (some got, then none left or none to spare) is retried by the caller's loop, which then stops on the failure.
   if (r.status === 'failed') throw new ObtainStop(`Hunting for ${item} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
