@@ -30,10 +30,18 @@ export function findLavaSources(bot: any, radius: number): Vec3[] {
   const id = bot.registry.blocksByName.lava?.id;
   if (id === undefined) return [];
   const me = bot.entity.position;
+  // Not by a mob spawner: seed 7 cast at the same pool beside a cave spider spawner twice, and the spiders first broke
+  // every dig and then killed the bot.
+  const spawnerId = bot.registry.blocksByName.spawner?.id;
+  const spawners = spawnerId === undefined ? [] : ((bot.findBlocks({ matching: spawnerId, maxDistance: radius + SPAWNER_CLEARANCE, count: 8 }) as Vec3[]) ?? []);
   return (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 64 }) as Vec3[])
     .filter((p) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => isSolid(bot.blockAt(p.offset(dx, 0, dz))) && !bot.blockAt(p.offset(dx, 1, dz))?.name?.includes('lava')))
+    .filter((p) => !spawners.some((s) => s.distanceTo(p) < SPAWNER_CLEARANCE))
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
 }
+
+/** Lava this close to a mob spawner is not cast from. */
+const SPAWNER_CLEARANCE = 20;
 
 /** The nearest still lava block within `radius` that the bot can stand next to on solid ground, or null. */
 export function findLavaSource(bot: any, radius: number): Vec3 | null {

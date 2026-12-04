@@ -72,3 +72,19 @@ describe('lava stand in rock', () => {
     expect(blockAt(stand.offset(0, -1, 0)).name).toBe('deepslate');
   });
 });
+
+describe('lava to cast from', () => {
+  it('passes over lava beside a mob spawner', async () => {
+    const { findLavaSources } = await import('../../src/skills/obsidian.js');
+    const lavaNear = new Vec3(5, 30, 0);
+    const lavaFar = new Vec3(-30, 30, 0);
+    const spawner = new Vec3(8, 30, 0);
+    const bot: any = {
+      entity: { position: new Vec3(0, 31, 0) },
+      registry: { blocksByName: { lava: { id: 9 }, spawner: { id: 50 } } },
+      blockAt: (p: Vec3) => ({ name: 'stone', boundingBox: 'block', metadata: 0 }),
+      findBlocks: (o: any) => (o.matching === 50 ? [spawner] : [lavaNear, lavaFar]),
+    };
+    expect(findLavaSources(bot, 64).map((p: Vec3) => p.x)).toEqual([-30]);
+  });
+});
