@@ -648,9 +648,22 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 4000 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 36);
         const next = floors.map((b) => ({ b, d: Math.min(...seen.map((s) => s.distanceTo(b))) })).filter((x) => x.d > 12).sort((a, c) => a.b.distanceTo(bot.entity.position) - c.b.distanceTo(bot.entity.position))[0];
         if (!next) break;
-        const g = await goTo(job.ctx, new goals.GoalNear(next.b.x, next.b.y + 1, next.b.z, 2), () => bot.entity.position.distanceTo(next.b), 20000, true, 10000);
+        // Pillaring allowed, and a tunnel when the walk sticks: seed 20261109's fortress floors stood 19 blocks above the
+        // bot, and all three hops stuck at the bottom.
+        setAllowPillar(true);
+        let g;
+        try {
+          g = await goTo(job.ctx, new goals.GoalNear(next.b.x, next.b.y + 1, next.b.z, 2), () => bot.entity.position.distanceTo(next.b), 20000, true, 10000);
+        } finally {
+          setAllowPillar(false);
+        }
+        let how = g.ok ? 'arrived' : g.reason;
+        if (!g.ok && bot.entity.position.distanceTo(next.b) > 4 && !job.ctx.signal.aborted) {
+          const t = await tunnelToward(job.ctx, { x: next.b.x, y: next.b.y + 1, z: next.b.z }, 2, 120);
+          how += `, then tunnelled: ${t.stop}`;
+        }
         seen.push(next.b.clone(), bot.entity.position.clone());
-        job.evidence.push(`along the fortress to ${next.b}: ${g.ok ? 'arrived' : g.reason}`);
+        job.evidence.push(`along the fortress to ${next.b}: ${how}; ${bot.entity.position.distanceTo(next.b).toFixed(0)} blocks off`);
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
       }
     }
