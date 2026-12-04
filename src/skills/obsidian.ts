@@ -234,9 +234,15 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     await pickUpDrops(ctx, { radius: 3, around: pit.offset(0.5, 0.5, 0.5), windowMs: 1500 }).catch(() => undefined);
 
     // 3. Lava into the pit: aim at the top of its floor.
-    await useBucketOn(bot, 'lava_bucket', pit.offset(0.5, 0.05, 0.5));
-    await sleep(300);
-    if (!bot.blockAt(pit)?.name?.includes('lava')) return { made: made(), stop: 'failed', detail: `the lava did not go into the pit at ${pit}` };
+    // Aim at the top of the pit's floor; a pour that missed (the bucket still full) aims again at other points of it,
+    // and the pit is watched a while before it is judged (seed 42's first pour was judged empty after 300 ms).
+    const pitHasLava = () => Boolean(bot.blockAt(pit)?.name?.includes('lava'));
+    for (const aim of [[0.5, 0.05, 0.5], [0.3, 0.05, 0.3], [0.7, 0.05, 0.7], [0.5, 0.05, 0.25], [0.5, 0.05, 0.75]]) {
+      if (!count(bot, 'lava_bucket') || pitHasLava()) break;
+      await useBucketOn(bot, 'lava_bucket', pit.offset(aim[0], aim[1], aim[2]));
+      for (let t = 0; t < 6 && !pitHasLava(); t++) await sleep(250);
+    }
+    if (!pitHasLava()) return { made: made(), stop: 'failed', detail: `the lava did not go into the pit at ${pit}${count(bot, 'lava_bucket') ? ' (the bucket is still full)' : ' (the bucket was emptied elsewhere)'}` };
 
     // 4. Water on the ground beside the pit (the side away from the bot): it runs into the pit and the lava hardens.
     const me = bot.entity.position;
