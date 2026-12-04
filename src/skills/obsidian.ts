@@ -37,9 +37,14 @@ export function findLavaSources(bot: any, radius: number): Vec3[] {
   return (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 64 }) as Vec3[])
     .filter((p) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => isSolid(bot.blockAt(p.offset(dx, 0, dz))) && !bot.blockAt(p.offset(dx, 1, dz))?.name?.includes('lava')))
     .filter((p) => !spawners.some((s) => s.distanceTo(p) < SPAWNER_CLEARANCE))
+    // Not down among the bedrock (y -64 to -60): seed 7 went to a lake at y -62 run after run, and bedrock round it left
+    // no stand with a line to any of its sources.
+    .filter((p) => p.y >= LOWEST_LAVA_Y)
     .sort((a, b) => a.distanceTo(me) - b.distanceTo(me));
 }
 
+/** Lava lower than this lies among the bedrock and is not cast from. */
+const LOWEST_LAVA_Y = -58;
 /** Lava this close to a mob spawner is not cast from. */
 const SPAWNER_CLEARANCE = 20;
 
