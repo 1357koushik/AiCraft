@@ -93,6 +93,21 @@ export async function closeContainer(bot: Bot, win: any): Promise<void> {
   }
   if (bot.currentWindow === win) bot.closeWindow(win);
   await settleInventory(bot);
+  // Anything still on the cursor goes into a free inventory slot: two cooked beef taken from a furnace were left there,
+  // uncounted, and stage 5 on seed 42 thought it had cooked nothing.
+  const inv: any = bot.inventory;
+  for (let n = 0; n < 2 && inv.selectedItem; n++) {
+    const held = inv.selectedItem;
+    let slot = -1;
+    for (let i = 9; i < 45 && slot < 0; i++) {
+      const it = inv.slots[i];
+      if (it && it.type === held.type && it.count < (it.stackSize ?? 64)) slot = i;
+    }
+    for (let i = 9; i < 45 && slot < 0; i++) if (!inv.slots[i]) slot = i;
+    if (slot < 0) break;
+    await Promise.race([bot.clickWindow(slot, 0, 0).catch(() => undefined), sleep(1500)]);
+    await settleInventory(bot);
+  }
 }
 
 export async function stowCursor(bot: Bot, win: any): Promise<void> {
