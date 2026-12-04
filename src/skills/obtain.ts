@@ -648,6 +648,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
         job.evidence.push(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
+      // Still far (seed 42 stood 39 blocks under its spawner, the walks and the pillar both stuck): dig a tunnel up to it.
+      if (bot.entity.position.distanceTo(p) > 8 && !job.ctx.signal.aborted) {
+        const t = await tunnelToward(job.ctx, { x: p.x, y: p.y - 1, z: p.z }, 5, 200);
+        job.evidence.push(`tunnelled toward the spawner: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+      }
       job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
       spawnerAt = p;
     }
@@ -702,6 +707,16 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           job.evidence.push(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         } finally {
           setAllowPillar(false);
+        }
+        if (bot.entity.position.distanceTo(sp) > 12) {
+          const t = await tunnelToward(job.ctx, { x: sp.x, y: sp.y - 1, z: sp.z }, 5, 200);
+          job.evidence.push(`tunnelled back toward the spawner: ${t.stop}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+        }
+        // Out of reach of its blazes all the same: more rounds here only spend the time (seed 42 hunted ten, 39 blocks
+        // under the spawner, for nothing).
+        if (bot.entity.position.distanceTo(sp) > 16) {
+          job.evidence.push(`could not get back within 16 blocks of the spawner; stopping the rounds`);
+          break;
         }
       }
       const left = need - 2 - (held(bot, [item]) - start);

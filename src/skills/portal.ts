@@ -277,7 +277,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       await travel(ctx, back.x, back.y, back.z, 3);
       evidence.push(`walked back to the portal it came out of at ${back.x} ${back.y} ${back.z}`);
     }
-    const portal = findBlockNamed(bot, blockName, 48);
+    // A bottom portal block, which the bot can stand in: walking to the nearest one, an upper block, left seed 7 beside
+    // its portal and not in it, and the dimension never changed.
+    const portalId = (bot.registry as any).blocksByName?.[blockName]?.id;
+    const cells = portalId === undefined ? [] : ((bot.findBlocks({ matching: portalId, maxDistance: 48, count: 64 }) as Vec3[]) ?? []);
+    const bottom = cells.filter((c) => bot.blockAt(c.offset(0, -1, 0))?.name !== blockName).sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))[0];
+    const portal = bottom ? bot.blockAt(bottom) : findBlockNamed(bot, blockName, 48);
     if (!portal) return { status: 'failed', cause: 'not_found_nearby', message: `No ${blockName} within 48 blocks.`, evidence };
     const targetDim = args.action === 'enter_end' ? 'the_end' : startDim.includes('the_nether') ? 'overworld' : 'the_nether';
     // Standing in the portal already (the bot came out of it): the game will not send it through again until it has

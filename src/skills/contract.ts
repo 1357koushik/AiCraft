@@ -255,10 +255,11 @@ export const StepSchema = z.object({
 export type Step = z.infer<typeof StepSchema>;
 
 /** Whether a step's onlyIf holds for the bot now (true without one). */
-export function stepApplies(step: Step, bot: { health?: number; game?: { dimension?: string }; inventory?: { items(): Array<{ name: string }> } }): boolean {
+export function stepApplies(step: Step, bot: { health?: number; game?: { dimension?: string }; inventory?: { items(): Array<{ name: string }>; slots?: Array<{ name: string } | null> } }): boolean {
   const c = step.onlyIf;
   if (!c) return true;
-  const lacks = (item: string) => !(bot.inventory?.items() ?? []).some((i) => i.name === item);
+  // Worn and held count too: seed 7's shield sat in the off hand, and items() alone sent it off to make another.
+  const lacks = (item: string) => !(bot.inventory?.items() ?? []).some((i) => i.name === item) && !(bot.inventory?.slots ?? []).some((s) => s?.name === item);
   const one = (x: { healthBelow?: number; lacks?: string }) => (x.healthBelow === undefined || (bot.health ?? 20) < x.healthBelow) && (x.lacks === undefined || lacks(x.lacks));
   if (!one(c)) return false;
   if (c.dimension && !String(bot.game?.dimension ?? '').endsWith(c.dimension)) return false;
