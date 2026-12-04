@@ -6,7 +6,7 @@
   "timeoutSec": 5400,
   "setup": [],
   "plan": {
-    "notes": "Endermen crowd warped forests at any hour with nothing else hostile there; the overworld nights killed the bot eight times (endermen, zombies, skeletons, a witch), and seed 42 had no farm animals near its portal. Stew from wild mushrooms where there are no animals, eating to health between hunts, then back to the portal and through it. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool). Food from the overworld (through the portal and back, after sheltering out a night on the Nether side): every food search in the Nether, mushrooms included, ended in the lava sea.",
+    "notes": "Endermen crowd warped forests at any hour with nothing else hostile there; the overworld nights killed the bot eight times (endermen, zombies, skeletons, a witch), and seed 42 had no farm animals near its portal. Stew from wild mushrooms where there are no animals, eating to health between hunts, then back to the portal and through it. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool). Food from the overworld (through the portal and back, after sheltering out a night on the Nether side): every food search in the Nether, mushrooms included, ended in the lava sea. A golden helmet too on the overworld trip when the bot has none: a piglin shot seed 42 dead on its way to the endermen.",
     "steps": [
       {
         "skill": "shelter",
@@ -37,6 +37,30 @@
         "bestEffort": true,
         "onlyIf": {
           "dimension": "overworld"
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "shield",
+          "count": 1
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "lacks": "shield"
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "golden_helmet",
+          "count": 1
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "lacks": "golden_helmet"
         }
       },
       {
