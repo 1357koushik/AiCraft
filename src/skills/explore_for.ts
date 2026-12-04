@@ -497,7 +497,10 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     }
 
     // 3. A place the memory knows.
-    const remembered = places.known(target.label, start, Boolean(target.structure)).filter((s) => !isRejected(new Vec3(s.x, s.y, s.z))).slice(0, 2);
+    // The memory is filled in the overworld only: in the Nether, stage 4 on seed 20261109 walked to an overworld coal ore's
+    // coordinates and onto magma.
+    const inOverworld = /overworld/.test(String((bot.game as any)?.dimension ?? 'overworld'));
+    const remembered = (inOverworld ? places.known(target.label, start, Boolean(target.structure)) : []).filter((s) => !isRejected(new Vec3(s.x, s.y, s.z))).slice(0, 2);
     for (const s of remembered) {
       if (ctx.signal.aborted) return interrupted();
       evidence.push(`going to remembered ${target.label} at ${s.x} ${s.y} ${s.z}`);

@@ -574,7 +574,10 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   const wood = bot.inventory.items().filter((i) => !FUELS.includes(i.name) && !KEPT_BURNABLE.has(i.name)).reduce((a, i) => a + (i.count * burnTicks(i.name)) / 200, 0);
   if (coal * 8 + wood < need) {
     const coalNeeded = Math.ceil((need - wood) / 8);
+    // No coal ore outside the overworld: the search for it in the Nether walked into lava. Burn wood there.
+    const overworld = /overworld/.test(String((bot as any).game?.dimension ?? 'overworld'));
     try {
+      if (!overworld) throw new ObtainStop('No coal outside the overworld.', 'not_found_nearby');
       await acquire(job, 'coal', Math.max(1, coalNeeded));
     } catch (err) {
       if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
