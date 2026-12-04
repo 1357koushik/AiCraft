@@ -454,7 +454,10 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
   // Getting one ingredient can use up another (sticks are made from the planks the recipe also needs),
   // so check them all again until every one is held at once.
   for (let pass = 0; ; pass++) {
-    const short = way.inputs.filter((input) => held(bot, input.options ?? [input.item]) < input.count * times);
+    // One kind of an option must cover it: mineflayer crafts each recipe variant with a single plank kind, so 3 oak and
+    // 3 birch planks made no shield ("missing birch_planks", stage 2 on seed 7).
+    const heldOf = (input: { item: string; options?: string[] }) => (input.options && input.options.length > 1 ? Math.max(...input.options.map((o) => held(bot, [o]))) : held(bot, input.options ?? [input.item]));
+    const short = way.inputs.filter((input) => heldOf(input) < input.count * times);
     if (!short.length) break;
     if (pass >= 4) throw new ObtainStop(`Could not hold all the ingredients for ${item} at once.`, 'no_progress');
     // Whatever is mined deep (diamonds) last: dug out first, the bot was left at y -18 needing one more stick, with the
@@ -462,8 +465,15 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
     short.sort((a, b) => Number(minedDeep(a.item)) - Number(minedDeep(b.item)));
     for (const input of short) {
       const options = input.options ?? [input.item];
-      const want = input.count * times - held(bot, options);
-      if (want > 0) await acquire(job, options.length > 1 ? chooseOption(bot, options) : input.item, want, options.length > 1 ? options : undefined);
+      if (options.length > 1) {
+        // More of the kind held most, that kind alone.
+        const kind = chooseOption(bot, options);
+        const want = input.count * times - held(bot, [kind]);
+        if (want > 0) await acquire(job, kind, want);
+      } else {
+        const want = input.count * times - held(bot, options);
+        if (want > 0) await acquire(job, input.item, want);
+      }
     }
   }
   let r = await step(job, `${need} ${item}`, craftSkill, { item, count: need });
@@ -511,6 +521,22 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
 }
 
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
+  const bot = job.ctx.bot;
+  // Blazes come from their spawner deep in a fortress; at the fortress's edge none came within 48 blocks (stage 4 on
+  // seed 42). Find the spawner (searching the fortress when none is in sight) and wait a few blocks from it.
+  if (item === 'blaze_rod') {
+    let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
+    if (!spawner) {
+      const found = await step(job, 'find the blaze spawner', exploreForSkill, { target: 'spawner', maxDistance: 256 });
+      job.evidence.push(`looked for a spawner: ${found.status}`);
+      spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
+    }
+    if (spawner) {
+      const p = spawner.position;
+      await goTo(job.ctx, new goals.GoalNear(p.x, p.y, p.z, 5), () => bot.entity.position.distanceTo(p), 15000, true);
+      job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
+    }
+  }
   const r = await step(job, `${need} ${item}`, huntSkill, { item, count: need });
   // A partial hunt (some got, then none left or none to spare) is retried by the caller's loop, which then stops on the failure.
   if (r.status === 'failed') throw new ObtainStop(`Hunting for ${item} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
