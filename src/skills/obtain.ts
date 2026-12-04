@@ -630,7 +630,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     if (spawner) {
       const p = spawner.position;
-      await goTo(job.ctx, new goals.GoalNear(p.x, p.y, p.z, 5), () => bot.entity.position.distanceTo(p), 15000, true);
+      // Up to three tries with time to plan and dig: seed 42's spawner stood 39 blocks above the bot, one 15 s walk gave
+      // up 43 blocks off, and no blaze came within reach in 72 s of waiting there.
+      for (let tries = 0; tries < 3 && bot.entity.position.distanceTo(p) > 8 && !job.ctx.signal.aborted; tries++) {
+        const r = await goTo(job.ctx, new goals.GoalNear(p.x, p.y, p.z, 5), () => bot.entity.position.distanceTo(p), 30000, true, 20000);
+        job.evidence.push(`walk to the spawner, try ${tries + 1}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+      }
       job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
     }
   }
