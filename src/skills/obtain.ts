@@ -171,7 +171,13 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         const lavaShort = r.stop === 'no_lava' || (r.stop === 'failed' && /no lava came|within reach of the lava/.test(r.detail ?? ''));
         if (lavaShort && Math.floor(bot.entity.position.y) > -48) {
           const down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54 });
-          if (down.status !== 'done') throw new ObtainStop(`No lava within reach to cast obsidian, and digging down failed: ${down.message}`, 'not_found_nearby');
+          if (down.status !== 'done') {
+            // The staircase refused (liquid or drops on every side at y 16 on seed 20261109): tunnel down on the slant.
+            const y0 = Math.floor(bot.entity.position.y);
+            const t = await tunnelToward(job.ctx, { x: Math.floor(bot.entity.position.x) + 80, y: -54, z: Math.floor(bot.entity.position.z) }, 2, (y0 + 54) * 2 + 10);
+            job.evidence.push(`tunnelled down on the slant for lava: ${t.stop} after ${t.steps} steps, y ${y0} -> ${Math.floor(bot.entity.position.y)}`);
+            if (Math.floor(bot.entity.position.y) > Math.min(y0 - 8, -30)) throw new ObtainStop(`No lava within reach to cast obsidian, and digging down failed: ${down.message}`, 'not_found_nearby');
+          }
           continue;
         }
         if (r.made === 0 && r.stop !== 'done') throw new ObtainStop(`Could not cast obsidian: ${r.stop}${r.detail ? ` (${r.detail})` : ''}.`, r.stop === 'no_tools' ? 'missing_item' : 'no_progress');
@@ -563,10 +569,10 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
 export const obtainSkill: SkillDefinition<ObtainArgs> = {
   name: 'obtain',
   summary:
-    'obtain {item, count}: get `count` more of any item ("food": the cooked meat of the nearest farm animal) by chopping, crafting, smelting or mining, fetching the ingredients, tools, fuel and stations along the way. Raw meat, leather, feathers and wool come from hunting passive animals, so cooked food works end to end. Stops and reports when the item only comes from other mobs, chests or trading, or a step fails.',
+    'obtain {item, count}: get `count` more of any item ("food": cooked meat from any farm animals about; "logs": logs of any wood) by chopping, crafting, smelting or mining, fetching the ingredients, tools, fuel and stations along the way. Raw meat, leather, feathers and wool come from hunting passive animals, so cooked food works end to end. Stops and reports when the item only comes from other mobs, chests or trading, or a step fails.',
   args: Args,
   check(ctx, a) {
-    if (a.item === 'food') return { ok: true };
+    if (a.item === 'food' || a.item === 'logs') return { ok: true };
     if (!(ctx.bot.registry as any).itemsByName[a.item]) return { ok: false, cause: 'invalid_args', message: `There is no item called "${a.item}".` };
     if (!waysToGet(a.item).length && !isLog(a.item)) return { ok: false, cause: 'invalid_args', message: `${a.item} cannot be obtained in survival.` };
     return { ok: true };
@@ -584,6 +590,20 @@ export const obtainSkill: SkillDefinition<ObtainArgs> = {
         throw err;
       }
       return { status: 'done', message: `Obtained ${held(ctx.bot, COOKED_MEATS) - before} cooked meat in ${job.steps} steps.`, evidence: job.evidence };
+    }
+    // "logs": logs of any wood, from whatever trees are about. Carried down, they become the sticks deep work needs
+    // (stage 2 on seed 7 reached its diamond pickaxe at y 58 under sand with no wood, torches having used its sticks).
+    if (args.item === 'logs') {
+      const names = Object.keys((ctx.bot.registry as any).itemsByName).filter((n) => /_log$/.test(n) && !n.startsWith('stripped_'));
+      const before = held(ctx.bot, names);
+      try {
+        await acquire(job, 'oak_log', args.count, names);
+      } catch (err) {
+        const got = held(ctx.bot, names) - before;
+        if (err instanceof ObtainStop) return { status: got > 0 ? 'partial' : err.cause === 'interrupted' ? 'interrupted' : 'failed', cause: err.cause, message: `${err.message} (got ${got} of ${args.count} logs)`, fix: err.fix, evidence: job.evidence };
+        throw err;
+      }
+      return { status: 'done', message: `Obtained ${held(ctx.bot, names) - before} logs in ${job.steps} steps.`, evidence: job.evidence };
     }
     const a = args;
     const before = held(ctx.bot, [a.item]);

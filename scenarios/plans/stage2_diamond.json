@@ -6,10 +6,11 @@
   "timeoutSec": 3000,
   "setup": [],
   "plan": {
-    "notes": "The bucket filled at water first (it breaks falls: a run without it was knocked into a ravine and died, and another fell walking out for animals), then food cooked from whatever farm animals are about (the ladder never gathered any, and stage 3 starved deep down), then iron armour (worn as it is made: three runs died to skeletons in the caves on the way to diamonds without it), then diamonds at depth, all by obtain.",
+    "notes": "The bucket filled at water first (it breaks falls: a run without it was knocked into a ravine and died, and another fell walking out for animals), then food cooked from whatever farm animals are about (the ladder never gathered any, and stage 3 starved deep down), then three logs to carry down for sticks (a run reached its diamond pickaxe under sand with no wood), then iron armour (worn as it is made: three runs died to skeletons in the caves on the way to diamonds without it), then diamonds at depth, all by obtain.",
     "steps": [
       { "skill": "obtain", "args": { "item": "water_bucket", "count": 1 } },
       { "skill": "obtain", "args": { "item": "food", "count": 4 } },
+      { "skill": "obtain", "args": { "item": "logs", "count": 3 } },
       { "skill": "obtain", "args": { "item": "iron_chestplate", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_leggings", "count": 1 } },
       { "skill": "obtain", "args": { "item": "iron_helmet", "count": 1 } },
