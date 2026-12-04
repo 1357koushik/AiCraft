@@ -256,10 +256,16 @@ export async function runJudged(
     await bot.waitForTicks(40);
     // Reflexes run for the whole measured part: fight, flee, eat, escape lava and drowning, then let the skill resume.
     // The death log starts now, so a death during setup or the run is known with what the bot carried.
+    // A run that allows no deaths has failed at the first one: stop it there. Stage 5 on seed 42 died in lava with its
+    // kit and then spent 20 more minutes in the overworld with nothing, holding a server slot.
+    let onDeath: (() => void) | null = null;
     const watchBody = (nb: Bot) => {
       stopReflexes = installReflexGuard(nb, (e) => runLog(`[reflex] ${e.reflex}: ${e.detail}`));
       const deathWatch = watchDeaths(nb);
-      deathWatch.on('death', (d) => runLog(`[death] at ${d.pos.x} ${d.pos.y} ${d.pos.z} holding ${Object.keys(d.items).length} kinds of item`));
+      deathWatch.on('death', (d) => {
+        runLog(`[death] at ${d.pos.x} ${d.pos.y} ${d.pos.z} holding ${Object.keys(d.items).length} kinds of item`);
+        onDeath?.();
+      });
       deathWatch.on('respawn', (d) => runLog(`[death] respawned at ${d.respawnAt ? `${d.respawnAt.x} ${d.respawnAt.y} ${d.respawnAt.z}` : '?'}${d.cause ? `; cause: ${d.cause}` : ''}`));
     };
     const reflexBot = bot;
@@ -309,6 +315,14 @@ export async function runJudged(
 
     const abort = new AbortController();
     const deadline = setTimeout(() => abort.abort(new Error('time limit')), spec.timeoutSec * 1000);
+    if (spec.expect?.maxDeaths === 0 && process.env.AICRAFT_RUN_ON_AFTER_DEATH !== '1') {
+      onDeath = () => {
+        if (abort.signal.aborted) return;
+        runLog('[harness] the bot died and this run allows no deaths: stopping it now');
+        // Give the death message and respawn a moment to reach the oracle before the body is cancelled.
+        setTimeout(() => abort.abort(new Error('died; the run allows no deaths')), 3000);
+      };
+    }
 
     // Reconnect: a dropped bot is connected again with everything that watches it, and the body is told.
     const botListeners: Array<(b: Bot | null, info: { restart: boolean }) => void | Promise<void>> = [];

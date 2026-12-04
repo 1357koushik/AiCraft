@@ -386,17 +386,22 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`hunting ${kind} gave no ${RAW_FROM[kind]}: ${r.message}`);
     }
   }
-  // No animals to be had (the Nether has none; seed 42's overworld had none near the portal): mushroom stew, from a
-  // brown and a red mushroom in sight and a bowl.
+  // No animals to be had (the Nether has none; seed 42's overworld had none near the portal): mushroom stew. In the
+  // Nether go and find the mushrooms (stage 5 on seed 42 set off with food at 1, starved down to 4.5 health and died in
+  // lava); in the overworld only when both are in sight, as they grow in the dark.
   const mushroomsNear = () => ['brown_mushroom', 'red_mushroom'].every((m) => bot.findBlock({ matching: (b: any) => b.name === m, maxDistance: 48 }));
-  for (let i = 0; i < count && held(bot, MEALS) < target && !job.ctx.signal.aborted && mushroomsNear(); i++) {
+  const inNether = String((bot as any).game?.dimension ?? '').includes('nether');
+  const short = target - held(bot, MEALS);
+  if (short > 0 && !job.ctx.signal.aborted && (inNether || mushroomsNear())) {
     try {
-      await acquire(job, 'mushroom_stew', 1);
-      job.evidence.push('no animals: made a mushroom stew');
+      for (const m of ['brown_mushroom', 'red_mushroom']) if (held(bot, [m]) < short) await acquire(job, m, short - held(bot, [m]));
+      for (let i = 0; i < short && held(bot, MEALS) < target && !job.ctx.signal.aborted; i++) {
+        await acquire(job, 'mushroom_stew', 1);
+        job.evidence.push('no animals: made a mushroom stew');
+      }
     } catch (err) {
       if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-      job.evidence.push(`mushroom stew failed: ${err.message}`);
-      break;
+      job.evidence.push(`mushroom stew fell short: ${err.message}`);
     }
   }
   if (held(bot, MEALS) < target) throw new ObtainStop(`Could only make ${count - (target - held(bot, MEALS))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
