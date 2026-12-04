@@ -247,6 +247,8 @@ export const StepSchema = z.object({
       dimension: z.enum(['overworld', 'the_nether', 'the_end']).optional(),
       /** The bot holds none of this item. */
       lacks: z.string().optional(),
+      /** It is night in the world (time of day 13000 to 23000; the clock runs in every dimension). */
+      night: z.boolean().optional(),
       /** At least one of these holds (each checked like the fields above). */
       anyOf: z.array(z.object({ healthBelow: z.number().optional(), lacks: z.string().optional() })).optional(),
     })
@@ -263,6 +265,10 @@ export function stepApplies(step: Step, bot: { health?: number; game?: { dimensi
   const one = (x: { healthBelow?: number; lacks?: string }) => (x.healthBelow === undefined || (bot.health ?? 20) < x.healthBelow) && (x.lacks === undefined || lacks(x.lacks));
   if (!one(c)) return false;
   if (c.dimension && !String(bot.game?.dimension ?? '').endsWith(c.dimension)) return false;
+  if (c.night !== undefined) {
+    const tod = (((bot as any).time?.timeOfDay ?? 0) % 24000 + 24000) % 24000;
+    if ((tod >= 13000 && tod <= 23000) !== c.night) return false;
+  }
   if (c.anyOf && !c.anyOf.some(one)) return false;
   return true;
 }

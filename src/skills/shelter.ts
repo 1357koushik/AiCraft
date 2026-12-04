@@ -9,7 +9,8 @@ import { FailureCause, Precondition, SkillDefinition, SkillOutcome } from './con
 import { equipItem } from './equip.js';
 import { travel } from './go_to.js';
 import { planTool } from './mine.js';
-import { sleep, stopMotion } from './world.js';
+import { goTo, sleep, stopMotion } from './world.js';
+import { goals } from 'mineflayer-pathfinder';
 
 /**
  * shelter: the "no bed at night" move. Seal the bot into a closed 1x1x2 space no mob can reach, wait there until
@@ -795,7 +796,17 @@ export const shelterSkill: SkillDefinition<ShelterArgs> = {
     outer.signal.addEventListener('abort', onAbort, { once: true });
     outer.bot.once('death', onDeath);
     try {
-      const r = await runShelter({ bot: outer.bot, log: outer.log, signal: ac.signal, died: () => died }, args);
+      let r = await runShelter({ bot: outer.bot, log: outer.log, signal: ac.signal, died: () => died }, args);
+      // Beside a portal no enclosure can be built (a portal block is no wall, obsidian will not dig): step a few blocks
+      // off and build there. Seed 7 comes out of its portal at night and was shot each time it could not shelter.
+      if (r.status !== 'done' && !died && !ac.signal.aborted && /nether_portal|obsidian/.test(r.message ?? '')) {
+        const me = outer.bot.entity.position;
+        for (const [dx, dz] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) {
+          const g = await goTo({ ...outer, signal: ac.signal }, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 8000, true);
+          if (g.ok) break;
+        }
+        r = await runShelter({ bot: outer.bot, log: outer.log, signal: ac.signal, died: () => died }, args);
+      }
       if (died) return { ...r, status: 'failed', cause: 'too_dangerous', message: `The bot died while sheltering and respawned elsewhere. ${r.message}`, fix: 'start again from the respawn point with more blocks, a weapon, and before the mobs arrive' };
       return r;
     } finally {

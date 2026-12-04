@@ -25,3 +25,11 @@ describe('plan steps run only if the bot lacks something', () => {
     expect(stepApplies(step(c), bot([], 20))).toBe(true);
   });
 });
+
+describe('plan steps run only at night', () => {
+  it('reads the world clock', () => {
+    const step = { skill: 'shelter', args: {}, onlyIf: { night: true } } as any;
+    expect(stepApplies(step, { time: { timeOfDay: 18000 } } as any)).toBe(true);
+    expect(stepApplies(step, { time: { timeOfDay: 6000 } } as any)).toBe(false);
+  });
+});
