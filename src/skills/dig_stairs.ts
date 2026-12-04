@@ -75,10 +75,23 @@ export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: num
 export function turningStairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }): { clear: Cell[]; floor: Cell } | { unsafe: string } {
   const order = [d, { dx: -d.dz, dz: d.dx }, { dx: d.dz, dz: -d.dx }, { dx: -d.dx, dz: -d.dz }];
   let first: { unsafe: string } | null = null;
+  // Safe steps, best floor first: a solid one, then an open one a block can be placed against, then any. Seed 7's
+  // climbs from y 1 all stopped on a step over a cave with nothing beside it to place against, in every direction tried.
+  const safe: Array<{ clear: Cell[]; floor: Cell; rank: number }> = [];
   for (const h of order) {
     const p = stairStep(blockAt, at, h);
-    if (!('unsafe' in p)) return p;
-    first ??= p;
+    if ('unsafe' in p) {
+      first ??= p;
+      continue;
+    }
+    const f = p.floor;
+    const cleared = new Set(p.clear.map((c) => `${c.x},${c.y},${c.z}`));
+    const fillable = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]].some(([ox, oy, oz]) => !cleared.has(`${f.x + ox},${f.y + oy},${f.z + oz}`) && isSolid(blockAt(f.x + ox, f.y + oy, f.z + oz)));
+    safe.push({ ...p, rank: isSolid(blockAt(f.x, f.y, f.z)) ? 0 : fillable ? 1 : 2 });
+  }
+  if (safe.length) {
+    const best = safe.reduce((a, b) => (b.rank < a.rank ? b : a));
+    return { clear: best.clear, floor: best.floor };
   }
   return { unsafe: `every way up: ${first!.unsafe}` };
 }

@@ -38,6 +38,13 @@ describe('digging a staircase up and out', () => {
     expect(stairStep(world({ ...pocket, '-1,2,0': { name: 'obsidian', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/obsidian/) });
   });
 
+  it('turns the staircase away from a step over a cave with nothing to place a floor against', () => {
+    const open: Record<string, B> = { ...pocket };
+    for (const k of ['-1,0,0', '-1,-1,0', '-2,0,0', '-1,0,1', '-1,0,-1']) open[k] = air;
+    const step = turningStairStep(world(open), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 });
+    expect('floor' in step && step.floor).toEqual({ x: 0, y: 0, z: -1 });
+  });
+
   it('turns the staircase when the way ahead is unsafe, and gives up only when every way is', () => {
     const turned = turningStairStep(world({ ...pocket, '-1,4,0': { name: 'gravel', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 });
     expect('floor' in turned && turned.floor).toEqual({ x: 0, y: 0, z: -1 });
