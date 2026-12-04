@@ -247,6 +247,32 @@ async function stepOffByHand(bot: Bot, x: number, z: number): Promise<void> {
   }
 }
 
+/** The Nether's walk floor: a few blocks over the lava sea. */
+export const NETHER_WALK_FLOOR = 36;
+
+/**
+ * The nearest point (8-block grid) within `radius` whose biome, as the loaded chunks give it, is `name`; null when
+ * none is loaded. Used to head for a biome directly instead of spiralling out.
+ */
+export function nearestBiomeXZ(bot: any, name: string, radius = 192): { x: number; z: number } | null {
+  const me = bot.entity?.position;
+  if (!me || typeof bot.world?.getBiome !== 'function') return null;
+  const y = Math.floor(me.y);
+  let best: { x: number; z: number } | null = null;
+  let bestD = Infinity;
+  for (let dx = -radius; dx <= radius; dx += 8) {
+    for (let dz = -radius; dz <= radius; dz += 8) {
+      const d = Math.hypot(dx, dz);
+      if (d > radius || d >= bestD) continue;
+      const id = bot.world.getBiome(new Vec3(Math.floor(me.x + dx), y, Math.floor(me.z + dz)));
+      if (bot.registry?.biomes?.[id]?.name !== name) continue;
+      best = { x: Math.floor(me.x + dx) + 0.5, z: Math.floor(me.z + dz) + 0.5 };
+      bestD = d;
+    }
+  }
+  return best;
+}
+
 export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number, range: number, stop: () => boolean): Promise<WalkEnd> {
   const bot = ctx.bot;
   const flatTo = (tx: number, tz: number) => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz);
@@ -294,8 +320,10 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
     walk.last = { x: bot.entity.position.x, z: bot.entity.position.z };
     const legStartY = bot.entity.position.y;
     let r;
-    // In the overworld, keep the walk near the surface it starts on (see setWalkFloor).
-    setWalkFloor((bot.game as any)?.dimension?.includes('overworld') ? Math.floor(legStartY) - 6 : null);
+    // In the overworld, keep the walk near the surface it starts on (see setWalkFloor). In the Nether, off the shores of
+    // the lava sea (its top is y 31): stage 5 on seed 42 went down to y 33 looking for a warped forest and died in it.
+    const dim = String((bot.game as any)?.dimension ?? '');
+    setWalkFloor(dim.includes('overworld') ? Math.floor(legStartY) - 6 : dim.includes('nether') ? NETHER_WALK_FLOOR : null);
     try {
       // canDig false: exploring never tunnels, it goes around.
       r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 15000, false, 8000, true);

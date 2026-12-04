@@ -136,12 +136,16 @@ const FUEL_EXACT: Record<string, number> = {
   scaffolding: 50,
 };
 const NON_FUEL_WOODS = /^(crimson|warped)_/;
+const STATION_FUELS = new Set(['crafting_table', 'chest', 'trapped_chest', 'bookshelf']);
 
 export function burnTicks(name: string): number {
   if (FUEL_EXACT[name] !== undefined) return FUEL_EXACT[name];
   if (NON_FUEL_WOODS.test(name)) return 0;
   if (/_(planks|log|wood)$/.test(name)) return 300; // planks, logs, stripped logs, wood
   if (/^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_slab$/.test(name)) return 150;
+  // Wooden fences and gates: seed 7 carried three oak fences up from a mineshaft and still went looking for coal at y -54
+  // for 14 minutes to smelt one raw iron, and a zombie killed it there.
+  if (/^(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo)_fence(_gate)?$/.test(name)) return 300;
   if (/_sapling$/.test(name)) return 100;
   return 0;
 }
@@ -157,7 +161,9 @@ function fuelOrder(bot: Bot, args: UseStationArgs, needTicks: number): string[] 
   const names = Object.keys(held).filter((n) => burnTicks(n) > 0 && n !== args.input && n !== args.output);
   // Shortest-burning first, but sticks last of all: they make tools, and burned first they left stage 2 on seed 7
   // without the two its diamond pickaxe needed, deep down with no tree in reach.
-  names.sort((a, b) => Number(a === 'stick') - Number(b === 'stick') || burnTicks(a) - burnTicks(b));
+  // Stations (a table, a chest) only when nothing else burns.
+  const kept = (n: string) => Number(STATION_FUELS.has(n));
+  names.sort((a, b) => kept(a) - kept(b) || Number(a === 'stick') - Number(b === 'stick') || burnTicks(a) - burnTicks(b));
   const single = names.find((n) => held[n] * burnTicks(n) >= needTicks);
   return single ? [single, ...names.filter((n) => n !== single)] : names;
 }

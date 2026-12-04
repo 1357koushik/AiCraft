@@ -6,9 +6,9 @@ import { toolPlanFor, blockRequiresTool, minimumTool } from '../knowledge/harves
 import { craftSkill } from './craft.js';
 import { mineSkill } from './mine.js';
 import { chopTreeSkill } from './chop_tree.js';
-import { useStationSkill } from './use_station.js';
+import { burnTicks, useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY } from './descend.js';
-import { exploreForSkill, walkXZ } from './explore_for.js';
+import { exploreForSkill, nearestBiomeXZ, walkXZ } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
 import { Vec3 } from 'vec3';
 import { goTo, sleep } from './world.js';
@@ -38,7 +38,8 @@ type ObtainArgs = z.infer<typeof Args>;
 const MAX_DEPTH = 12;
 const MAX_STEPS = 64;
 const FUELS = ['coal', 'charcoal', 'coal_block', 'blaze_rod', 'lava_bucket', 'dried_kelp_block'];
-const WOOD_FUEL = /_(log|wood|planks|stem|hyphae)$|^stick$/;
+/** Burnable things not kept for their use: the table and chests are stations, not fuel. */
+const KEPT_BURNABLE = new Set(['crafting_table', 'chest', 'trapped_chest', 'bookshelf']);
 
 interface Job {
   ctx: SkillContext;
@@ -560,7 +561,9 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   const coal = held(bot, FUELS);
   // What the wood held smelts: a stick only half an item (counted as 1.5, a stick and a log were taken for three, and
   // the furnace ran out after two on seed 42).
-  const wood = bot.inventory.items().filter((i) => WOOD_FUEL.test(i.name)).reduce((a, i) => a + i.count * (i.name === 'stick' ? 0.5 : 1.5), 0);
+  // Counted by burn time (200 ticks an item): logs and planks 1.5, a stick 0.5, fences 1.5. Crimson and warped stems
+  // do not burn at all.
+  const wood = bot.inventory.items().filter((i) => !FUELS.includes(i.name) && !KEPT_BURNABLE.has(i.name)).reduce((a, i) => a + (i.count * burnTicks(i.name)) / 200, 0);
   if (coal * 8 + wood < need) {
     const coalNeeded = Math.ceil((need - wood) / 8);
     try {
@@ -637,7 +640,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // In the Nether, endermen crowd the warped forests at any hour with nothing else hostile about (seed 42's portal sat in
   // crimson forest with hoglins, and the overworld nights killed the bot eight times): go to one first.
   const inNether = String((bot as any).game?.dimension ?? '').includes('nether');
-  if (item === 'ender_pearl' && inNether && !bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: 24 })) {
+  const nyliumNear = (r: number) => Boolean(bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: r }));
+  // Straight for a warped forest the loaded chunks show: the search spiral went every other way first.
+  const forest = item === 'ender_pearl' && inNether && !nyliumNear(24) ? nearestBiomeXZ(bot, 'warped_forest', 192) : null;
+  if (forest) {
+    const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12));
+    job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
+  }
+  if (item === 'ender_pearl' && inNether && !nyliumNear(24)) {
     const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
     job.evidence.push(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }

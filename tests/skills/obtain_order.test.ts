@@ -55,3 +55,18 @@ describe('mushrooms', () => {
     expect(waysToGet('red_mushroom')[0]).toMatchObject({ kind: 'mine', blocks: ['red_mushroom', 'red_mushroom_block'] });
   });
 });
+
+describe('finding a biome in the loaded chunks', () => {
+  it('picks the nearest loaded point of the biome, and none when it is not loaded', async () => {
+    const { nearestBiomeXZ } = await import('../../src/skills/explore_for.js');
+    const { Vec3 } = await import('vec3');
+    // Warped forest east of x 100 or north of z -150.
+    const bot: any = {
+      entity: { position: new Vec3(0, 70, 0) },
+      registry: { biomes: { 1: { name: 'crimson_forest' }, 59: { name: 'warped_forest' } } },
+      world: { getBiome: (p: any) => (p.x >= 100 || p.z <= -150 ? 59 : 1) },
+    };
+    expect(nearestBiomeXZ(bot, 'warped_forest', 192)).toEqual({ x: 104.5, z: 0.5 });
+    expect(nearestBiomeXZ(bot, 'warped_forest', 64)).toBeNull();
+  });
+});

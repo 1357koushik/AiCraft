@@ -23,6 +23,7 @@ vi.mock('../../src/skills/hunt.js', async (orig) => {
   };
 });
 vi.mock('../../src/skills/use_station.js', () => ({
+  burnTicks: (n: string) => (/_(log|planks)$/.test(n) ? 300 : n === 'stick' ? 100 : 0),
   useStationSkill: {
     name: 'use_station',
     summary: 'stub',

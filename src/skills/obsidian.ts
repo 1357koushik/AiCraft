@@ -245,10 +245,23 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     // Aim at the top of the pit's floor; a pour that missed (the bucket still full) aims again at other points of it,
     // and the pit is watched a while before it is judged (seed 42's first pour was judged empty after 300 ms).
     const pitHasLava = () => Boolean(bot.blockAt(pit)?.name?.includes('lava'));
-    for (const aim of [[0.5, 0.05, 0.5], [0.3, 0.05, 0.3], [0.7, 0.05, 0.7], [0.5, 0.05, 0.25], [0.5, 0.05, 0.75]]) {
-      if (!count(bot, 'lava_bucket') || pitHasLava()) break;
-      await useBucketOn(bot, 'lava_bucket', pit.offset(aim[0], aim[1], aim[2]));
-      for (let t = 0; t < 6 && !pitHasLava(); t++) await sleep(250);
+    const pour = async () => {
+      for (const aim of [[0.5, 0.05, 0.5], [0.3, 0.05, 0.3], [0.7, 0.05, 0.7], [0.5, 0.05, 0.25], [0.5, 0.05, 0.75]]) {
+        if (!count(bot, 'lava_bucket') || pitHasLava()) break;
+        await useBucketOn(bot, 'lava_bucket', pit.offset(aim[0], aim[1], aim[2]));
+        for (let t = 0; t < 6 && !pitHasLava(); t++) await sleep(250);
+      }
+    };
+    await pour();
+    // Poured into the wrong cell (seed 20261109 emptied its bucket beside the pit and the casting stopped there): take
+    // that lava back up and pour again, twice at most.
+    for (let again = 0; again < 2 && !pitHasLava() && !count(bot, 'lava_bucket') && !ctx.signal.aborted; again++) {
+      const stray = (bot.findBlocks({ matching: (b: any) => b.name === 'lava' && (b.metadata ?? 0) === 0, maxDistance: 5, count: 8 }) as Vec3[]).sort((a, b) => a.distanceTo(pit) - b.distanceTo(pit))[0];
+      const aim = stray ? fluidAimPoint((x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any, bot.entity.position.offset(0, 1.62, 0), stray, 'lava') : null;
+      if (!stray || !aim) break;
+      await useBucketOn(bot, 'bucket', aim);
+      evidence.push(`the pour went to ${stray} instead of the pit; ${count(bot, 'lava_bucket') ? 'took it back' : 'could not take it back'}`);
+      await pour();
     }
     if (!pitHasLava()) return { made: made(), stop: 'failed', detail: `the lava did not go into the pit at ${pit}${count(bot, 'lava_bucket') ? ' (the bucket is still full)' : ' (the bucket was emptied elsewhere)'}` };
 
