@@ -359,6 +359,17 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
   if ((bot.game as any)?.dimension?.includes('overworld') !== false && !skyAbove(blockAtC, feet())) {
     await leaveWater(job.ctx);
+    // Off the portal first: standing in it, every way up began with its blocks over the head (unbreakable), and seed
+    // 42's stage 5 never left its portal at y 58 under rock to look for animals.
+    const portalNear = () => Boolean(bot.findBlock({ matching: (b: any) => b.name === 'nether_portal', maxDistance: 2 }));
+    if (portalNear()) {
+      const me = bot.entity.position.clone();
+      for (const [dx, dz] of [[0, 3], [0, -3], [3, 0], [-3, 0], [0, 5], [0, -5], [5, 0], [-5, 0]]) {
+        if (!portalNear() || job.ctx.signal.aborted) break;
+        await goTo(job.ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 6000, true);
+      }
+      job.evidence.push(`stepped off the portal before climbing: ${portalNear() ? 'still beside it' : 'clear of it'}`);
+    }
     for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
       if (skyAbove(blockAtC, feet()) || job.ctx.signal.aborted) break;
       const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
