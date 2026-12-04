@@ -172,7 +172,15 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         if (lavaShort && Math.floor(bot.entity.position.y) > -48) {
           // Off wet ground first: at y 16 on seed 20261109 liquid beside every way down refused the stairs and the slant.
           await leaveWater(job.ctx);
-          const down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54, useBest: true });
+          let down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54, useBest: true });
+          // Refused here (on seed 20261109 the bot floated over an underground lake at y 16): try other spots further off.
+          for (const [dx, dz] of [[32, 0], [-32, 0], [0, 32], [0, -32]]) {
+            if (down.status === 'done' || Math.floor(bot.entity.position.y) <= -48 || job.ctx.signal.aborted) break;
+            const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 3, () => false);
+            job.evidence.push(`moved ${dx} ${dz} to dig down elsewhere: ${w}`);
+            await leaveWater(job.ctx);
+            down = await step(job, 'dig down to y -54 for lava', descendSkill, { y: -54, useBest: true });
+          }
           if (down.status !== 'done') {
             // The staircase refused (liquid or drops on every side at y 16 on seed 20261109): tunnel down on the slant.
             await leaveWater(job.ctx);
