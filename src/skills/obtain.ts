@@ -544,12 +544,23 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
     }
   }
+  // Endermen come out at night in the overworld: in the day, wait for dusk (12 minutes at most). In the Nether there
+  // were none near seed 42's fortress, only hoglins.
+  if (item === 'ender_pearl' && String((bot as any).game?.dimension ?? '').includes('overworld')) {
+    const until = Date.now() + 12 * 60000;
+    let waited = false;
+    while (Date.now() < until && !job.ctx.signal.aborted && (((bot as any).time?.timeOfDay ?? 13000) % 24000) < 13000) {
+      waited = true;
+      await sleep(5000);
+    }
+    if (waited) job.evidence.push(`waited for night to hunt endermen (time of day ${(bot as any).time?.timeOfDay})`);
+  }
   let r = await step(job, `${need} ${item}`, huntSkill, { item, count: need });
   // Endermen wander: none in sight is a walk to new ground, not the end (up to six walks of 64 blocks).
   if (item === 'ender_pearl') {
     const start = held(bot, [item]);
-    for (let walk = 0; walk < 6 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
-      const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64]][walk];
+    for (let walk = 0; walk < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
+      const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk];
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < 40));
       job.evidence.push(`walked ${dx} ${dz} looking for endermen: ${w}`);
       const left = need - (held(bot, [item]) - start);
