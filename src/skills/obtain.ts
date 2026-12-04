@@ -361,7 +361,12 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     const spareable = () => Object.entries(herdsNear(bot, HUNT_RADIUS)).filter(([k, n]) => n > 0 && !exhausted.has(k)).sort((a, b) => b[1] - a[1]);
     const best = spareable()[0];
     if (!best) {
-      if (walks >= 6) break;
+      // Walking out from under rock goes through caves: seed 7 did that at night after its climb stopped at y 54, fell
+      // 29 blocks and was shot dead with its whole kit. Without open sky, take only what is near.
+      if (walks >= 6 || !skyAbove(blockAtC, feet())) {
+        if (walks < 6) job.evidence.push(`still under rock at y ${feet().y}: not walking out through caves for animals`);
+        break;
+      }
       const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96]][walks++];
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.entries(herdsNear(bot, HUNT_RADIUS)).some(([k, n]) => n > 0 && !exhausted.has(k)));
       job.evidence.push(`no farm animals to spare in sight; walked out ${dx} ${dz}: ${w}`);

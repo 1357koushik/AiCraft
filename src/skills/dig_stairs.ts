@@ -67,6 +67,22 @@ export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: num
   return { clear, floor: { x: n.x, y: at.y, z: n.z } };
 }
 
+/**
+ * The first safe stair step from `at`: toward `d` first, then the two sides, then back. A single straight heading
+ * stopped seed 7's climb from a cave at y 27, 38 and 54 on water or gravel beside one cell, and the bot went looking
+ * for food through the caves instead, where a skeleton killed it.
+ */
+export function turningStairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }): { clear: Cell[]; floor: Cell } | { unsafe: string } {
+  const order = [d, { dx: -d.dz, dz: d.dx }, { dx: d.dz, dz: -d.dx }, { dx: -d.dx, dz: -d.dz }];
+  let first: { unsafe: string } | null = null;
+  for (const h of order) {
+    const p = stairStep(blockAt, at, h);
+    if (!('unsafe' in p)) return p;
+    first ??= p;
+  }
+  return { unsafe: `every way up: ${first!.unsafe}` };
+}
+
 /** Holds whatever digs `block` fastest (a pickaxe for end stone), or keeps the hand. */
 export async function equipFastest(bot: any, block: any): Promise<void> {
   let best: any = null;
@@ -100,7 +116,7 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     const at = feet();
     if (sky ? skyAbove(blockAt, at) : openAbove(blockAt, at)) return { steps, stop: 'open' };
-    const plan = stairStep(blockAt, at, stepToward(at, toward));
+    const plan = turningStairStep(blockAt, at, stepToward(at, toward));
     if ('unsafe' in plan) return { steps, stop: 'unsafe', detail: plan.unsafe };
     for (const c of plan.clear) {
       const b = bot.blockAt(new Vec3(c.x, c.y, c.z));

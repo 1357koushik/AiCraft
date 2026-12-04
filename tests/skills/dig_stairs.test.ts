@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { openAbove, stairStep, stepToward } from '../../src/skills/dig_stairs.js';
+import { openAbove, stairStep, stepToward, turningStairStep } from '../../src/skills/dig_stairs.js';
 
 type B = { name: string; boundingBox: string } | null;
 const stone: B = { name: 'end_stone', boundingBox: 'block' };
@@ -36,6 +36,13 @@ describe('digging a staircase up and out', () => {
     expect(stairStep(world({ ...pocket, '-2,1,0': { name: 'lava', boundingBox: 'empty' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/lava/) });
     expect(stairStep(world({ ...pocket, '-1,4,0': { name: 'gravel', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/gravel/) });
     expect(stairStep(world({ ...pocket, '-1,2,0': { name: 'obsidian', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 })).toMatchObject({ unsafe: expect.stringMatching(/obsidian/) });
+  });
+
+  it('turns the staircase when the way ahead is unsafe, and gives up only when every way is', () => {
+    const turned = turningStairStep(world({ ...pocket, '-1,4,0': { name: 'gravel', boundingBox: 'block' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 });
+    expect('floor' in turned && turned.floor).toEqual({ x: 0, y: 0, z: -1 });
+    const wet = turningStairStep(world({ ...pocket, '0,3,0': { name: 'water', boundingBox: 'empty' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 });
+    expect(wet).toMatchObject({ unsafe: expect.stringMatching(/every way up: water/) });
   });
 });
 
