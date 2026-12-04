@@ -192,6 +192,8 @@ export function setAllowPillar(on: boolean): void {
 }
 /** Extra path cost for a block under the walk floor. */
 export const BELOW_FLOOR_COST = 40;
+/** Blocks piglins guard: breaking one angers every piglin that sees it. */
+const PIGLIN_GUARDED = ['nether_gold_ore', 'gilded_blackstone', 'gold_block', 'chest', 'trapped_chest', 'barrel', 'shulker_box'];
 /** In the Nether, cells below this are not walked into (the lava sea's top is y 31). */
 export const NETHER_FLOOR = 34;
 /** Over the pathfinder's 100 move-cost limit: such a move is never taken. */
@@ -227,6 +229,14 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   // down did not take, and it walked off onto nothing (55 blocks into the lava). Blocks are placed there only when
   // pillaring is asked for (up to a blaze spawner).
   if (movements && String((ctx.bot as any).game?.dimension ?? '').includes('nether') && !allowPillar) (movements as any).scafoldingBlocks = [];
+  // Gold the piglins guard is not dug through: breaking it turns every piglin in sight on the bot whatever it wears, and
+  // seed 42's stage 5, golden helmet on, was chased by piglins into the lava sea after a walk that dug.
+  if (movements && String((ctx.bot as any).game?.dimension ?? '').includes('nether')) {
+    for (const n of PIGLIN_GUARDED) {
+      const id = (ctx.bot.registry as any).blocksByName?.[n]?.id;
+      if (id !== undefined) movements.blocksCantBreak?.add(id);
+    }
+  }
   // A drop's landing cell is not seen by the step costs: stage 4 on seed 20261109 dropped from y 35 into the lava sea
   // at y 30. In the Nether, no landing below NETHER_FLOOR (unless the bot is already lower).
   if (movements && !(movements as any).__netherLanding) {
