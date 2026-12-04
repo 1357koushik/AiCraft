@@ -3,7 +3,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { equipItem } from './equip.js';
-import { BlockAtFn, equipFastest } from './dig_stairs.js';
+import { BlockAtFn, digStairsUp, equipFastest, skyAbove } from './dig_stairs.js';
 import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
@@ -115,14 +115,14 @@ export function portalSiteDig(blockAt: BlockAtFn, base: { x: number; y: number; 
  * nearer spots breaking ties; null when none needs at most MAX_SITE_DIG. Built blindly two blocks east of the bot, a
  * frame on a hillside or underground hit the terrain on its first block.
  */
-export function findPortalSite(blockAt: BlockAtFn, feet: { x: number; y: number; z: number }, radius = 6): { base: { x: number; y: number; z: number }; dig: number } | null {
+export function findPortalSite(blockAt: BlockAtFn, feet: { x: number; y: number; z: number }, radius = 6, maxDig = MAX_SITE_DIG): { base: { x: number; y: number; z: number }; dig: number } | null {
   let best: { base: { x: number; y: number; z: number }; dig: number; cost: number } | null = null;
   for (let dx = -radius - 3; dx <= radius; dx++)
     for (let dz = -radius; dz <= radius; dz++)
       for (const dy of [0, -1, 1, -2, 2]) {
         const base = { x: feet.x + dx, y: feet.y + dy, z: feet.z + dz };
         const dig = portalSiteDig(blockAt, base, feet);
-        if (dig === null || dig > MAX_SITE_DIG) continue;
+        if (dig === null || dig > maxDig) continue;
         const cost = dig * 3 + Math.hypot(dx + 1.5, dz) + Math.abs(dy);
         if (!best || cost < best.cost) best = { base, dig, cost };
       }
@@ -180,11 +180,22 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const evidence: string[] = [];
 
     if (args.action === 'build_nether') {
-      const me = bot.entity.position.floored();
       const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+      // Up to open sky first in the overworld: seed 7 came to the build at y 3 in solid rock, where every site needed the
+      // whole frame dug out, and a portal that deep links to a Nether spot by the lava sea.
+      const feetNow = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+      if (args.x === undefined && String(bot.game?.dimension ?? '').includes('overworld') && !skyAbove(blockAt, feetNow())) {
+        for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+          if (skyAbove(blockAt, feetNow()) || ctx.signal.aborted) break;
+          const up = await digStairsUp(ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
+          evidence.push(`dug stairs up to the sky for the portal: ${up.stop} after ${up.steps} steps, now at y ${feetNow().y}`);
+        }
+      }
+      const me = bot.entity.position.floored();
       let base = { x: args.x ?? me.x + 2, y: args.y ?? me.y, z: args.z ?? me.z };
       if (args.x === undefined || args.y === undefined || args.z === undefined) {
-        const site = findPortalSite(blockAt, me);
+        // Still under rock: a site dug out whole (20 blocks) will do.
+        const site = findPortalSite(blockAt, me) ?? findPortalSite(blockAt, me, 6, 20);
         if (!site) return { status: 'failed', cause: 'blocked', message: 'No spot within 6 blocks for a portal: no solid floor, or liquid or falling blocks in the way.', fix: 'move to flatter, drier ground and try again', evidence };
         base = site.base;
         evidence.push(`portal site at ${base.x} ${base.y} ${base.z} (${site.dig} block(s) to dig)`);

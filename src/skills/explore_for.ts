@@ -329,7 +329,9 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 15000, false, 8000, true);
       // Unless there is no way around: out of a pit or a ravine, digging is the only way (the live stronghold search
       // stood at the bottom of one for six minutes, throwing eye after eye).
-      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly) {
+      // Not in the Nether: there the dig went through to the lava sea and the bot fell 25 blocks into it (stage 5 on
+      // seed 42, five seconds after the dig started); another waypoint goes round instead.
+      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly && !dim.includes('nether')) {
         const before = bot.entity.position.clone();
         ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
         r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);

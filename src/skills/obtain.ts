@@ -643,6 +643,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const nyliumNear = (r: number) => Boolean(bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: r }));
   // Straight for a warped forest the loaded chunks show: the search spiral went every other way first.
   const forest = item === 'ender_pearl' && inNether && !nyliumNear(24) ? nearestBiomeXZ(bot, 'warped_forest', 192) : null;
+  if (item === 'ender_pearl' && inNether) {
+    const id = (bot as any).world?.getBiome?.(bot.entity.position.floored());
+    job.evidence.push(`biome here: ${(bot.registry as any).biomes?.[id]?.name ?? `id ${id}`}; a warped forest ${forest ? `at ${Math.floor(forest.x)} ${Math.floor(forest.z)}` : 'not in the loaded chunks'}`);
+  }
   if (forest) {
     const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12));
     job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);

@@ -37,6 +37,8 @@ describe('portal site', () => {
     expect(site.base.y).toBe(64);
     // Solid rock everywhere: 20 blocks to dig, over the limit.
     expect(findPortalSite(() => stone, feet)).toBeNull();
+    // With the whole frame allowed dug out, solid rock will do.
+    expect(findPortalSite(() => stone, feet, 6, 20)?.dig).toBe(20);
   });
 
   it('does not count obsidian already where the frame needs it', () => {
