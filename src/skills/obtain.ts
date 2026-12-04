@@ -322,6 +322,9 @@ export function herdsNear(bot: any, radius: number): Record<string, number> {
  * caught, and walk out 64 blocks at a time when nothing can be spared. One kind with two spared fell short on every seed
  * (3 sheep, 4 sheep, no pigs).
  */
+/** Walks out for animals, in turn: further than six walks of 64 to 96, which found none near seed 42's portal. */
+const FOOD_WALKS: Array<[number, number]> = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96], [128, 0], [0, 128], [-128, 0], [0, -128]];
+
 async function acquireFood(job: Job, count: number): Promise<void> {
   const bot = job.ctx.bot;
   const target = held(bot, MEALS) + count;
@@ -385,11 +388,11 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     if (!best) {
       // Walking out from under rock goes through caves: seed 7 did that at night after its climb stopped at y 54, fell
       // 29 blocks and was shot dead with its whole kit. Without open sky, take only what is near.
-      if (walks >= 6 || !skyAbove(blockAtC, feet())) {
-        if (walks < 6) job.evidence.push(`still under rock at y ${feet().y}: not walking out through caves for animals`);
+      if (walks >= FOOD_WALKS.length || !skyAbove(blockAtC, feet())) {
+        if (walks < FOOD_WALKS.length) job.evidence.push(`still under rock at y ${feet().y}: not walking out through caves for animals`);
         break;
       }
-      const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96]][walks++];
+      const [dx, dz] = FOOD_WALKS[walks++];
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.entries(herdsNear(bot, HUNT_RADIUS)).some(([k, n]) => n > 0 && !exhausted.has(k)));
       job.evidence.push(`no farm animals to spare in sight; walked out ${dx} ${dz}: ${w}`);
       exhausted.clear();
