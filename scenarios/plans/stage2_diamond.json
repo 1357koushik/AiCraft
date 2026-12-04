@@ -6,11 +6,11 @@
   "timeoutSec": 3000,
   "setup": [],
   "plan": {
-    "notes": "The bucket filled at water first (it breaks falls: a run without it was knocked into a ravine and died, and another fell walking out for animals), then food cooked from whatever farm animals are about (the ladder never gathered any, and stage 3 starved deep down), then a shield against arrows (four stage 2 runs died to cave skeletons), then six logs to carry down for sticks, after the shield, whose planks used up the three a run had carried (two runs reached the diamond pickaxe deep down with no wood), then iron armour (worn as it is made: three runs died to skeletons in the caves on the way to diamonds without it), then diamonds at depth, all by obtain.",
+    "notes": "A shield first (skeletons killed five stage 2 runs, one while it was still being made), then the bucket filled at water (it breaks falls: a run without it was knocked into a ravine and died, and another fell walking out for animals), then food cooked from whatever farm animals are about (the ladder never gathered any, and stage 3 starved deep down), then a shield against arrows (four stage 2 runs died to cave skeletons), then six logs to carry down for sticks, after the shield, whose planks used up the three a run had carried (two runs reached the diamond pickaxe deep down with no wood), then iron armour (worn as it is made: three runs died to skeletons in the caves on the way to diamonds without it), then diamonds at depth, all by obtain.",
     "steps": [
+      { "skill": "obtain", "args": { "item": "shield", "count": 1 } },
       { "skill": "obtain", "args": { "item": "water_bucket", "count": 1 } },
       { "skill": "obtain", "args": { "item": "food", "count": 4 } },
-      { "skill": "obtain", "args": { "item": "shield", "count": 1 } },
       { "skill": "obtain", "args": { "item": "logs", "count": 6 } },
       { "skill": "obtain", "args": { "item": "stick", "count": 4 } },
       { "skill": "obtain", "args": { "item": "iron_chestplate", "count": 1 } },
