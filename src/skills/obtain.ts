@@ -650,6 +650,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // seed 42). Find the spawner (searching the fortress when none is in sight) and wait a few blocks from it.
   const before = bot.entity.position.clone();
   let spawnerAt: Vec3 | null = null;
+  /** Fortress floors the bot has stood on, on its way to the spawner: where it can fall back to heal. */
+  const fortressPath: Vec3[] = [];
   if (item === 'blaze_rod') {
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
@@ -677,6 +679,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           how += `, then tunnelled: ${t.stop}`;
         }
         seen.push(next.b.clone(), bot.entity.position.clone());
+        if (g.ok || bot.entity.position.distanceTo(next.b) < 4) fortressPath.push(bot.entity.position.clone());
         job.evidence.push(`along the fortress to ${next.b}: ${how}; ${bot.entity.position.distanceTo(next.b).toFixed(0)} blocks off`);
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
       }
@@ -759,6 +762,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 14) {
+        // Back along the floors it came by, out of the blazes' way, to heal there: sheltering beside the spawner, seed
+        // 20261109 could not get walls up under the fireballs and died trying, rod in hand.
+        const back = fortressPath.filter((q) => q.distanceTo(sp) >= 16 && q.distanceTo(sp) <= 40).sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
+        if (back) {
+          const g = await goTo(job.ctx, new goals.GoalNear(back.x, back.y, back.z, 1), () => bot.entity.position.distanceTo(back), 15000, true);
+          job.evidence.push(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+        }
         const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
         job.evidence.push(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
         if (sh.status !== 'done' || (bot.health ?? 20) < 14) {
