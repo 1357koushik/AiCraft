@@ -3,7 +3,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { equipItem } from './equip.js';
-import { BlockAtFn, digStairsUp, equipFastest, skyAbove } from './dig_stairs.js';
+import { BlockAtFn, digStairsUp, equipFastest, skyAbove, tunnelToward } from './dig_stairs.js';
 import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
@@ -277,6 +277,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     for (let tries = 0; tries < 3 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
       const r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
       evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
+      // A walk that cannot climb to it (seed 42's stage 5 ended its food trip 15 blocks straight under the portal):
+      // tunnel up to it.
+      if (!r.ok && bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)) > 4 && !ctx.signal.aborted) {
+        const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, 120);
+        evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
+      }
     }
     // A bottom portal block, which the bot can stand in: walking to the nearest one, an upper block, left seed 7 beside
     // its portal and not in it, and the dimension never changed.

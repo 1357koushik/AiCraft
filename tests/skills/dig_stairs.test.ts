@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { openAbove, stairStep, stepToward, turningStairStep } from '../../src/skills/dig_stairs.js';
+import { openAbove, skyAbove, stairStep, stepToward, turningStairStep } from '../../src/skills/dig_stairs.js';
 
 type B = { name: string; boundingBox: string } | null;
 const stone: B = { name: 'end_stone', boundingBox: 'block' };
@@ -96,5 +96,13 @@ describe('dry stands', () => {
     const first = stands[0];
     // Not in the pool nor next to it.
     expect(first.x < -1 || first.x > 4).toBe(true);
+  });
+});
+
+describe('open sky', () => {
+  it('sees the sky through a canopy of leaves, not through rock', () => {
+    const sky = (over: Record<number, B>) => (x: number, y: number, z: number): B => over[y] ?? air;
+    expect(skyAbove(sky({ 70: { name: 'dark_oak_leaves', boundingBox: 'block' } }), { x: 0, y: 64, z: 0 }, 100)).toBe(true);
+    expect(skyAbove(sky({ 70: stone }), { x: 0, y: 64, z: 0 }, 100)).toBe(false);
   });
 });

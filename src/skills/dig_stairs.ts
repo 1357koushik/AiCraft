@@ -112,7 +112,11 @@ export async function equipFastest(bot: any, block: any): Promise<void> {
 
 /** True when nothing solid stands over `at`'s head all the way up (open sky), as far as the loaded world shows. */
 export function skyAbove(blockAt: BlockAtFn, at: Cell, top = 320): boolean {
-  for (let y = at.y + 2; y < top; y++) if (isSolid(blockAt(at.x, y, at.z))) return false;
+  // Leaves are a canopy, not a roof: under seed 42's dark oak forest every walk for animals stopped "still under rock".
+  for (let y = at.y + 2; y < top; y++) {
+    const b = blockAt(at.x, y, at.z);
+    if (isSolid(b) && !/_leaves$/.test((b as any)?.name ?? '')) return false;
+  }
   return true;
 }
 
