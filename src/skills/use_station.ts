@@ -321,7 +321,7 @@ async function takeSlot(bot: Bot, win: any, slot: number): Promise<number> {
 // Getting to a station (walk, or place one that is held)
 // ---------------------------------------------------------------------------------------------
 
-async function placeStation(ctx: SkillContext, name: string, evidence: string[]): Promise<any | null> {
+export async function placeStation(ctx: SkillContext, name: string, evidence: string[]): Promise<any | null> {
   const bot = ctx.bot;
   const item = bot.inventory.items().find((i) => i.name === name);
   if (!item) return null;

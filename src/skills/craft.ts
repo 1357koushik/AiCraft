@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { findOrMakePlacementSpot } from './station_spot.js';
+import { placeStation } from './use_station.js';
 import type { Bot } from 'mineflayer';
 import { getAllRecipesForItem } from '../actions/crafting.js';
 import { craftReliably, CraftError } from '../actions/reliable_craft.js';
@@ -147,20 +147,10 @@ async function walkTo(ctx: SkillContext, block: any, evidence: string[]): Promis
 }
 
 async function placeTable(ctx: SkillContext): Promise<any | null> {
-  const bot = ctx.bot;
-  const item = bot.inventory.items().find((i) => i.name === 'crafting_table');
-  if (!item) return null;
-  const spot = await findOrMakePlacementSpot(ctx, []);
-  if (!spot) return null;
-  await bot.equip(item, 'hand');
-  try {
-    await bot.placeBlock(spot.refBlock, spot.placeVector);
-  } catch {
-    // Mineflayer can time out waiting for the block update even when the placement worked; check the world.
-  }
-  await bot.waitForTicks(4);
-  const placed = bot.blockAt(spot.placePos);
-  return placed?.name === 'crafting_table' ? placed : null;
+  // The station placer: up to three spots, rock dug for room. One try here left stage 2 on seed 7 with a table in the
+  // bag and no chestplate.
+  if (!ctx.bot.inventory.items().some((i) => i.name === 'crafting_table')) return null;
+  return placeStation(ctx, 'crafting_table', []);
 }
 
 export const craftSkill: SkillDefinition<CraftArgs> = {
