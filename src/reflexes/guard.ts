@@ -71,8 +71,11 @@ const GUARD_CREEPER_TOO_CLOSE = 2;
  * blocks. While the guard skill runs, an unlit creeper at 2 to 3 blocks is guard's: it hits at the edge of reach and
  * steps back, which a flee would cut short every time.
  */
-export function creeperIsEmergency(o: { fusing: boolean; d: number; guarding: boolean }): boolean {
+export function creeperIsEmergency(o: { fusing: boolean; d: number; guarding: boolean; health?: number }): boolean {
   if (o.fusing) return o.d < 12;
+  // Hurt, any creeper close by is one blast from death: keep 8 blocks off. Seed 7 came out of its portal on 5 health
+  // and was blown up three mornings running beside it.
+  if ((o.health ?? 20) <= 8) return o.d < 8;
   return o.d < (o.guarding ? GUARD_CREEPER_TOO_CLOSE : CREEPER_DANGER_RANGE);
 }
 
@@ -83,7 +86,7 @@ function explosiveEmergency(bot: Bot): Entity | null {
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || e.name !== 'creeper' || (e as any).isValid === false) continue;
     const d = e.position.distanceTo(bot.entity.position);
-    if (creeperIsEmergency({ fusing: creeperFusing(e), d, guarding })) {
+    if (creeperIsEmergency({ fusing: creeperFusing(e), d, guarding, health: bot.health })) {
       if (d < bestD) {
         bestD = d;
         best = e;
@@ -737,12 +740,12 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         return;
       }
     }
-    // Burning, or under a blaze's or ghast's fire, the health goes faster than a fight can turn: seed 42's stage 4 went
-    // from 19 to dead in ten seconds at the spawner and only began to flee at 6.9. Get away sooner there.
+    // Not from a blaze or ghast: they fly faster than the bot runs and shoot from range, and on a fortress bridge the run
+    // only finds an edge (seed 20261109 killed three blazes, fled the fourth and went off the bridge into the lava sea).
+    // The blaze hunt stops below 10 health and shelters to heal instead.
     const ranged = (e: any) => e && /^(blaze|ghast)$/.test(e.name ?? '');
-    const fleeAt = isBurning(bot.entity) || ranged(recentAttacker) || ranged(threat) ? 10 : 6;
-    if (bot.health <= fleeAt && (threat || recentAttacker)) {
-      const from = (threat ?? recentAttacker)!;
+    const from = threat ?? recentAttacker;
+    if (bot.health <= 6 && from && !ranged(from)) {
       void act('flee', async () => moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16));
       return;
     }
