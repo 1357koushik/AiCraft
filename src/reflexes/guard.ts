@@ -480,6 +480,9 @@ function bestFood(bot: Bot): any | null {
   for (const it of bot.inventory.items()) {
     const f = foods[it.name];
     if (!f || BAD_FOOD.has(it.name)) continue;
+    // Raw meat only in need (food 4 or under, health 8 or under): a hungry bot ate each raw beef and mutton the moment it
+    // was picked up, and twice the furnace was left with nothing to cook.
+    if (RAW_MEAT.has(it.name) && (bot.food ?? 20) > 4 && (bot.health ?? 20) > 8) continue;
     // Raw meat ranks below any cooked or ready food.
     const points = RAW_MEAT.has(it.name) ? f.foodPoints / 100 : f.foodPoints;
     if (points > bestPoints) {
