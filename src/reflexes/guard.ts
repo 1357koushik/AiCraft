@@ -637,10 +637,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (busy || !bot.entity) return;
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
     // eat reflex took over five times during one fall, swapping food in for the water bucket, and the clutch failed.
-    if (body.reflexActive && ['fall', 'breath', 'void', 'fire'].includes(body.reason ?? '')) return;
     const pos = bot.entity.position;
     const feet = bot.blockAt(pos);
     const head = bot.blockAt(pos.offset(0, 1, 0));
+    // In lava, getting out comes before the fire reflex: seed 42 burned from 20 health to dead in five seconds in a lava
+    // pool while the fire reflex held the body to pour water on itself, and this reflex stood aside for it.
+    const inLava = feet?.name === 'lava' || head?.name === 'lava';
+    if (body.reflexActive && ['fall', 'breath', 'void', 'fire'].includes(body.reason ?? '') && !(inLava && body.reason === 'fire')) return;
 
     // 1. Lava: get out, toward the nearest solid ground that is not lava.
     if (feet?.name === 'lava' || head?.name === 'lava') {
