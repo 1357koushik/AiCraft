@@ -9,7 +9,7 @@
     "notes": "Food first in daylight (the bot came with four cooked meat and died eight times in one night, to endermen, zombies, a creeper and a skeleton), eating to health between hunts; hunt endermen where they are, walking on to new ground when none are in sight. Twelve pearls: with the rods, twelve eyes.",
     "steps": [
       { "skill": "portal", "args": { "action": "enter_nether" } },
-      { "skill": "obtain", "args": { "item": "food", "count": 3 } },
+      { "skill": "obtain", "args": { "item": "food", "count": 2 } },
       { "skill": "obtain", "args": { "item": "ender_pearl", "count": 12 } }
     ]
   },

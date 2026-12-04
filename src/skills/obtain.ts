@@ -331,7 +331,15 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     // Cook any raw meat already held first.
     for (const [kind, rawName] of Object.entries(RAW_FROM)) {
       const rawHeld = held(bot, [rawName]);
-      if (rawHeld > 0) await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, COOKED_MEATS)));
+      if (rawHeld <= 0 || held(bot, COOKED_MEATS) >= target) continue;
+      // Cook what is held; a shortfall here (a piece eaten meanwhile, no more of that animal about) is not the end of
+      // the food: on seed 42 cooking fell through to hunting a cow that was not there and stopped the whole step.
+      try {
+        await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, COOKED_MEATS)));
+      } catch (err) {
+        if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+        job.evidence.push(`cooking ${rawName} stopped short: ${err.message}`);
+      }
     }
     const left = target - held(bot, COOKED_MEATS);
     if (left <= 0) break;
