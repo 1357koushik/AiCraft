@@ -273,9 +273,10 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const startDim = String(bot.game?.dimension ?? '');
     // Back to the portal the bot came out of in this dimension when none is near (a food trip walked it away).
     const back = cameOutAt.get(dimOf(bot));
-    if (blockName === 'nether_portal' && !findBlockNamed(bot, blockName, 48) && back) {
-      await travel(ctx, back.x, back.y, back.z, 3);
-      evidence.push(`walked back to the portal it came out of at ${back.x} ${back.y} ${back.z}`);
+    // Up to three walks: seed 42's shield trip ended out of sight of the portal and one walk did not bring it back.
+    for (let tries = 0; tries < 3 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
+      const r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
+      evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
     }
     // A bottom portal block, which the bot can stand in: walking to the nearest one, an upper block, left seed 7 beside
     // its portal and not in it, and the dimension never changed.
