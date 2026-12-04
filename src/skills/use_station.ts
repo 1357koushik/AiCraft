@@ -155,7 +155,9 @@ function fuelOrder(bot: Bot, args: UseStationArgs, needTicks: number): string[] 
   const held = bag(bot);
   if (args.fuel) return [args.fuel];
   const names = Object.keys(held).filter((n) => burnTicks(n) > 0 && n !== args.input && n !== args.output);
-  names.sort((a, b) => burnTicks(a) - burnTicks(b));
+  // Shortest-burning first, but sticks last of all: they make tools, and burned first they left stage 2 on seed 7
+  // without the two its diamond pickaxe needed, deep down with no tree in reach.
+  names.sort((a, b) => Number(a === 'stick') - Number(b === 'stick') || burnTicks(a) - burnTicks(b));
   const single = names.find((n) => held[n] * burnTicks(n) >= needTicks);
   return single ? [single, ...names.filter((n) => n !== single)] : names;
 }

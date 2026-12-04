@@ -1,0 +1,19 @@
+{
+  "id": "stage5_pearls",
+  "description": "audit2-e stage 5, from the stage_fortress checkpoint (the bot in the Nether by the fortress with its blaze rods, everything earned from a fresh spawn, nothing given): twelve ender pearls from endermen, which wander the Nether's wastes and forests. Saved as the stage_pearls checkpoint for stage 6.",
+  "seed": "20261109",
+  "checkpoint": "stage_fortress/{seed}",
+  "timeoutSec": 3600,
+  "setup": [],
+  "plan": {
+    "notes": "Hunt endermen where they are, walking on to new ground when none are in sight. Twelve pearls: with the rods, twelve eyes.",
+    "steps": [
+      { "skill": "obtain", "args": { "item": "ender_pearl", "count": 12 } }
+    ]
+  },
+  "expect": {
+    "inventory": { "ender_pearl": ">=12" },
+    "stats": { "picked_up:ender_pearl": ">=12" },
+    "maxDeaths": 0
+  }
+}

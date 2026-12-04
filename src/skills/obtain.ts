@@ -537,7 +537,18 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
     }
   }
-  const r = await step(job, `${need} ${item}`, huntSkill, { item, count: need });
+  let r = await step(job, `${need} ${item}`, huntSkill, { item, count: need });
+  // Endermen wander: none in sight is a walk to new ground, not the end (up to six walks of 64 blocks).
+  if (item === 'ender_pearl') {
+    const start = held(bot, [item]);
+    for (let walk = 0; walk < 6 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
+      const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64]][walk];
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < 40));
+      job.evidence.push(`walked ${dx} ${dz} looking for endermen: ${w}`);
+      const left = need - (held(bot, [item]) - start);
+      r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
+    }
+  }
   // A partial hunt (some got, then none left or none to spare) is retried by the caller's loop, which then stops on the failure.
   if (r.status === 'failed') throw new ObtainStop(`Hunting for ${item} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
 }
