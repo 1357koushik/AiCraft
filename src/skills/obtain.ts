@@ -564,6 +564,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < 40));
       job.evidence.push(`walked ${dx} ${dz} looking for endermen: ${w}`);
       const left = need - (held(bot, [item]) - start);
+      // Back to health before the next round: endermen hit hard, and one night of rounds back to back killed the bot
+      // eight times.
+      for (let i = 0; i < 4 && (bot.health ?? 20) < 16 && (bot.food ?? 20) < 20; i++) {
+        const e = await runSkill(eatSkill, job.ctx, {});
+        if (e.status !== 'done') break;
+      }
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
     }
   }
