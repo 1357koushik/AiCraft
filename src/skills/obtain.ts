@@ -48,6 +48,8 @@ interface Job {
   stack: string[];
   /** The surface has been searched for lava once already in this job. */
   searchedSurfaceLava?: boolean;
+  /** Food has been gathered for hunger once already in this job. */
+  feeding?: boolean;
 }
 
 class ObtainStop extends Error {
@@ -119,6 +121,18 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   if (job.stack.includes(item)) throw new ObtainStop(`${item} needs itself further down the chain.`, 'invalid_args');
   if (job.stack.length >= MAX_DEPTH) throw new ObtainStop(`The chain for ${job.stack[0]} is deeper than ${MAX_DEPTH} steps.`, 'no_progress', 'obtain an intermediate item first');
   job.stack.push(item);
+  // Hungry with nothing to eat: food before anything else (best effort, once per job). Stage 3 on seed 7 ate its four
+  // cooked meat, starved to 1 health, and then fled a cave spider for 48 minutes with the skill unable to move.
+  if ((bot.food ?? 20) <= 8 && !job.feeding && !job.stack.includes('food') && !bot.inventory.items().some((i) => COOKED_MEATS.includes(i.name) || /^(bread|baked_potato|cooked_|golden_carrot|apple|carrot)/.test(i.name))) {
+    job.feeding = true;
+    try {
+      await acquireFood(job, 3);
+      job.evidence.push('hungry with no food: gathered some first');
+    } catch (err) {
+      if (err instanceof ObtainStop && err.cause === 'interrupted') throw err;
+      job.evidence.push(`hungry with no food, and gathering some failed: ${(err as Error).message}`);
+    }
+  }
   // Room in the bag first: digging fills it with stone, and a full bag picks up nothing (seed 42 cast ten obsidian and
   // then could not take one gravel for flint).
   // Never what is being fetched, or anything further up the chain (a furnace wanted its cobbled deepslate).

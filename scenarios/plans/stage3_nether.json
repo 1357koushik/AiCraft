@@ -8,6 +8,7 @@
   "plan": {
     "notes": "Obsidian by casting (lava in a pit, water beside it), flint from gravel, iron from the stage before or mined, then the portal.",
     "steps": [
+      { "skill": "obtain", "args": { "item": "food", "count": 4 }, "bestEffort": true },
       { "skill": "obtain", "args": { "item": "obsidian", "count": 10 } },
       { "skill": "obtain", "args": { "item": "flint_and_steel", "count": 1 } },
       { "skill": "portal", "args": { "action": "build_nether" } },

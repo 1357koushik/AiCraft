@@ -10,6 +10,7 @@
     "steps": [
       { "skill": "portal", "args": { "action": "enter_nether" } },
       { "skill": "obtain", "args": { "item": "food", "count": 4 }, "bestEffort": true },
+      { "skill": "obtain", "args": { "item": "shield", "count": 1 }, "bestEffort": true },
       { "skill": "obtain", "args": { "item": "ender_pearl", "count": 12 } }
     ]
   },
