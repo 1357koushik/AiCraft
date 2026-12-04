@@ -244,12 +244,17 @@ function isReverse(r: Recipe): boolean {
 
 const TIER_INDEX = (toolName: string) => SUGGEST_ORDER.findIndex((m) => toolName.startsWith(`${m}_`));
 
+/** Blocks found in the wild that drop only themselves. */
+const SELF_NATURAL = new Set(['brown_mushroom', 'red_mushroom']);
+
 function mineInfoFor(item: string): MineInfo | null {
   buildLoot();
   let blocks = blockIndex!.get(item) ?? [];
   if (!blocks.length) return null;
   // Blocks that drop only themselves (cobblestone, placed logs) are the player-placed form; skip when a natural source exists.
-  const natural = blocks.filter((b) => b !== item && !b.startsWith('potted_') && !b.startsWith('infested_'));
+  // Mushrooms grow wild as themselves (the Nether floor, dark forests): only the huge mushroom blocks were left, which
+  // drop one at random and need an axe.
+  const natural = blocks.filter((b) => (b !== item || SELF_NATURAL.has(b)) && !b.startsWith('potted_') && !b.startsWith('infested_'));
   if (natural.length) blocks = natural;
   blocks = [...blocks].sort((a, b) => a.length - b.length || (a < b ? -1 : 1)).slice(0, 8);
   const plans = blocks.map((b) => ({ b, plan: toolPlanFor(b, blockRequiresTool(b)) })).filter((p) => !p.plan.requiresTool || p.plan.workingTools.length > 0);

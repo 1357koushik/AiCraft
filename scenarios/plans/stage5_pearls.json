@@ -1,22 +1,44 @@
 {
   "id": "stage5_pearls",
-  "description": "audit2-e stage 5, from the stage_fortress checkpoint (the bot in the Nether by the fortress with its blaze rods, everything earned from a fresh spawn, nothing given): back through the portal to the overworld, then twelve ender pearls from endermen hunted at night (near the fortress the Nether had only hoglins, and the bot died to one). Saved as the stage_pearls checkpoint for stage 6.",
+  "description": "audit2-e stage 5, from the stage_fortress checkpoint (the bot in the Nether by its portal with the blaze rods, everything earned from a fresh spawn, nothing given): food (mushroom stew from the Nether floor), twelve ender pearls from endermen in a warped forest, then back through the portal to the overworld. Saved as the stage_pearls checkpoint for stage 6.",
   "seed": "20261109",
   "checkpoint": "stage_fortress/{seed}",
   "timeoutSec": 5400,
   "setup": [],
   "plan": {
-    "notes": "Food first in daylight (the bot came with four cooked meat and died eight times in one night, to endermen, zombies, a creeper and a skeleton), eating to health between hunts; hunt endermen where they are, walking on to new ground when none are in sight. Twelve pearls: with the rods, twelve eyes.",
+    "notes": "Endermen crowd warped forests at any hour with nothing else hostile there; the overworld nights killed the bot eight times (endermen, zombies, skeletons, a witch), and seed 42 had no farm animals near its portal. Stew from wild mushrooms where there are no animals, eating to health between hunts, then back to the portal and through it.",
     "steps": [
-      { "skill": "portal", "args": { "action": "enter_nether" } },
-      { "skill": "obtain", "args": { "item": "food", "count": 4 }, "bestEffort": true },
-      { "skill": "obtain", "args": { "item": "shield", "count": 1 }, "bestEffort": true },
-      { "skill": "obtain", "args": { "item": "ender_pearl", "count": 12 } }
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 3
+        },
+        "bestEffort": true
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "ender_pearl",
+          "count": 12
+        }
+      },
+      {
+        "skill": "portal",
+        "args": {
+          "action": "enter_nether"
+        }
+      }
     ]
   },
   "expect": {
-    "inventory": { "ender_pearl": ">=12" },
-    "stats": { "picked_up:ender_pearl": ">=12" },
-    "maxDeaths": 0
+    "inventory": {
+      "ender_pearl": ">=12"
+    },
+    "stats": {
+      "picked_up:ender_pearl": ">=12"
+    },
+    "maxDeaths": 0,
+    "dimension": "minecraft:overworld"
   }
 }

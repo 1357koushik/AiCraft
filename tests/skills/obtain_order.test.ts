@@ -34,3 +34,24 @@ describe('herds', () => {
     expect(herdsNear(bot, 64)).toEqual({ sheep: 2 });
   });
 });
+
+describe('pearls in the Nether', () => {
+  it('walks to the far side of the warped forest along a turning heading, and not where the forest stops short', async () => {
+    const { forestWalkTarget } = await import('../../src/skills/obtain.js');
+    const { Vec3 } = await import('vec3');
+    // Nylium from x -10 to 40 along z 0.
+    const nylium = Array.from({ length: 51 }, (_, i) => new Vec3(i - 10, 60, 0));
+    const bot: any = { registry: { blocksByName: { warped_nylium: { id: 7 } } }, entity: { position: new Vec3(0, 61, 0) }, findBlocks: () => nylium };
+    expect(forestWalkTarget(bot, 0)).toEqual({ x: 40.5, z: 0.5 });
+    // Heading 2.4 rad points mostly west, where the forest ends 10 blocks off: too short a walk.
+    expect(forestWalkTarget(bot, 1)).toBeNull();
+  });
+});
+
+describe('mushrooms', () => {
+  it('picks wild mushrooms, not only the huge mushroom blocks', async () => {
+    const { waysToGet } = await import('../../src/brain/requirements.js');
+    expect(waysToGet('brown_mushroom')[0]).toMatchObject({ kind: 'mine', blocks: expect.arrayContaining(['brown_mushroom']) });
+    expect(waysToGet('red_mushroom')[0]).toMatchObject({ kind: 'mine', blocks: ['red_mushroom', 'red_mushroom_block'] });
+  });
+});

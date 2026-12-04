@@ -123,7 +123,7 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   job.stack.push(item);
   // Hungry with nothing to eat: food before anything else (best effort, once per job). Stage 3 on seed 7 ate its four
   // cooked meat, starved to 1 health, and then fled a cave spider for 48 minutes with the skill unable to move.
-  if ((bot.food ?? 20) <= 8 && !job.feeding && !job.stack.includes('food') && !bot.inventory.items().some((i) => COOKED_MEATS.includes(i.name) || /^(bread|baked_potato|cooked_|golden_carrot|apple|carrot)/.test(i.name))) {
+  if ((bot.food ?? 20) <= 8 && !job.feeding && !job.stack.includes('food') && !bot.inventory.items().some((i) => COOKED_MEATS.includes(i.name) || /^(bread|baked_potato|cooked_|golden_carrot|apple|carrot|mushroom_stew)/.test(i.name))) {
     job.feeding = true;
     try {
       await acquireFood(job, 3);
@@ -299,6 +299,8 @@ const HUNT_RADIUS = 46;
 /** The raw meat each farm animal drops, and every cooked meat. */
 const RAW_FROM: Record<string, string> = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
 export const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken'];
+/** What the food pseudo-item counts: cooked meat, or mushroom stew where there are no animals (the Nether). */
+export const MEALS = [...COOKED_MEATS, 'mushroom_stew'];
 
 /** How many of each farm animal kind are within `radius` of the bot. */
 export function herdsNear(bot: any, radius: number): Record<string, number> {
@@ -318,7 +320,7 @@ export function herdsNear(bot: any, radius: number): Record<string, number> {
  */
 async function acquireFood(job: Job, count: number): Promise<void> {
   const bot = job.ctx.bot;
-  const target = held(bot, COOKED_MEATS) + count;
+  const target = held(bot, MEALS) + count;
   let walks = 0;
   const exhausted = new Set<string>();
   // Animals are hunted by day: at night stage 5 on seed 42 went out for food and was killed by a witch, then a spider.
@@ -340,22 +342,22 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}`);
     }
   }
-  for (let round = 0; round < 12 && held(bot, COOKED_MEATS) < target; round++) {
+  for (let round = 0; round < 12 && held(bot, MEALS) < target; round++) {
     if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
     // Cook any raw meat already held first.
     for (const [kind, rawName] of Object.entries(RAW_FROM)) {
       const rawHeld = held(bot, [rawName]);
-      if (rawHeld <= 0 || held(bot, COOKED_MEATS) >= target) continue;
+      if (rawHeld <= 0 || held(bot, MEALS) >= target) continue;
       // Cook what is held; a shortfall here (a piece eaten meanwhile, no more of that animal about) is not the end of
       // the food: on seed 42 cooking fell through to hunting a cow that was not there and stopped the whole step.
       try {
-        await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, COOKED_MEATS)));
+        await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, MEALS)));
       } catch (err) {
         if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
         job.evidence.push(`cooking ${rawName} stopped short: ${err.message}`);
       }
     }
-    const left = target - held(bot, COOKED_MEATS);
+    const left = target - held(bot, MEALS);
     if (left <= 0) break;
     // Within hunt's own search radius: counted out to 64 the herd looked bigger than hunt would touch, and it refused.
     const spareable = () => Object.entries(herdsNear(bot, HUNT_RADIUS)).filter(([k, n]) => n > 0 && !exhausted.has(k)).sort((a, b) => b[1] - a[1]);
@@ -384,7 +386,20 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`hunting ${kind} gave no ${RAW_FROM[kind]}: ${r.message}`);
     }
   }
-  if (held(bot, COOKED_MEATS) < target) throw new ObtainStop(`Could only make ${count - (target - held(bot, COOKED_MEATS))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
+  // No animals to be had (the Nether has none; seed 42's overworld had none near the portal): mushroom stew, from a
+  // brown and a red mushroom in sight and a bowl.
+  const mushroomsNear = () => ['brown_mushroom', 'red_mushroom'].every((m) => bot.findBlock({ matching: (b: any) => b.name === m, maxDistance: 48 }));
+  for (let i = 0; i < count && held(bot, MEALS) < target && !job.ctx.signal.aborted && mushroomsNear(); i++) {
+    try {
+      await acquire(job, 'mushroom_stew', 1);
+      job.evidence.push('no animals: made a mushroom stew');
+    } catch (err) {
+      if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+      job.evidence.push(`mushroom stew failed: ${err.message}`);
+      break;
+    }
+  }
+  if (held(bot, MEALS) < target) throw new ObtainStop(`Could only make ${count - (target - held(bot, MEALS))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
 }
 
 /** Buckets filled at a source block, by the fluid they take. */
@@ -562,6 +577,29 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   if (r.status === 'failed') throw new ObtainStop(`Smelting ${input} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);
 }
 
+/**
+ * A warped nylium block on the far side of the forest from the bot, along heading `walk` (turning a little more than a
+ * third of a circle each walk), at least 12 blocks off; null when the forest does not reach that far that way.
+ */
+export function forestWalkTarget(bot: any, walk: number): { x: number; z: number } | null {
+  const id = bot.registry?.blocksByName?.warped_nylium?.id;
+  if (id === undefined) return null;
+  const me = bot.entity.position;
+  const ang = walk * 2.4;
+  const hx = Math.cos(ang);
+  const hz = Math.sin(ang);
+  let best: { x: number; z: number } | null = null;
+  let score = 12;
+  for (const p of bot.findBlocks({ matching: id, maxDistance: 48, count: 512 }) as Array<{ x: number; z: number }>) {
+    const s = (p.x - me.x) * hx + (p.z - me.z) * hz;
+    if (s > score) {
+      score = s;
+      best = { x: p.x + 0.5, z: p.z + 0.5 };
+    }
+  }
+  return best;
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Blazes come from their spawner deep in a fortress; at the fortress's edge none came within 48 blocks (stage 4 on
@@ -591,12 +629,22 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     if (waited) job.evidence.push(`waited for night to hunt endermen (time of day ${(bot as any).time?.timeOfDay})`);
   }
+  // In the Nether, endermen crowd the warped forests at any hour with nothing else hostile about (seed 42's portal sat in
+  // crimson forest with hoglins, and the overworld nights killed the bot eight times): go to one first.
+  const inNether = String((bot as any).game?.dimension ?? '').includes('nether');
+  if (item === 'ender_pearl' && inNether && !bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: 24 })) {
+    const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
+    job.evidence.push(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
+  }
   let r = await step(job, `${need} ${item}`, huntSkill, { item, count: need });
   // Endermen wander: none in sight is a walk to new ground, not the end (up to six walks of 64 blocks).
   if (item === 'ender_pearl') {
     const start = held(bot, [item]);
     for (let walk = 0; walk < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
-      const [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk];
+      let [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk];
+      // In the Nether, stay in the warped forest: walk to its far side along a turning heading.
+      const inForest = inNether ? forestWalkTarget(bot, walk) : null;
+      if (inForest) [dx, dz] = [inForest.x - bot.entity.position.x, inForest.z - bot.entity.position.z];
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < 40));
       job.evidence.push(`walked ${dx} ${dz} looking for endermen: ${w}`);
       const left = need - (held(bot, [item]) - start);
@@ -608,6 +656,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
     }
+  }
+  // Back to the portal the Nether hunt started by, so the next step can go through it.
+  if (item === 'ender_pearl' && inNether) {
+    const back = await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
+    job.evidence.push(`walked back from the warped forest toward ${before.floored()}: ${back}`);
   }
   // Away from the spawner and fed again before going on: stage 4 ended at the spawner on 9.9 health, and the next
   // stage, starting there, was fireballed dead in 2 s.
@@ -736,15 +789,15 @@ export const obtainSkill: SkillDefinition<ObtainArgs> = {
     const job: Job = { ctx, steps: 0, evidence: [], stack: [] };
     // "food": cooked meat of any kind, from whatever farm animals the seed has about.
     if (args.item === 'food') {
-      const before = held(ctx.bot, COOKED_MEATS);
+      const before = held(ctx.bot, MEALS);
       try {
         await acquireFood(job, args.count);
       } catch (err) {
-        const got = held(ctx.bot, COOKED_MEATS) - before;
-        if (err instanceof ObtainStop) return { status: got > 0 ? 'partial' : err.cause === 'interrupted' ? 'interrupted' : 'failed', cause: err.cause, message: `${err.message} (got ${got} of ${args.count} cooked meat)`, fix: err.fix, evidence: job.evidence };
+        const got = held(ctx.bot, MEALS) - before;
+        if (err instanceof ObtainStop) return { status: got > 0 ? 'partial' : err.cause === 'interrupted' ? 'interrupted' : 'failed', cause: err.cause, message: `${err.message} (got ${got} of ${args.count} meals)`, fix: err.fix, evidence: job.evidence };
         throw err;
       }
-      return { status: 'done', message: `Obtained ${held(ctx.bot, COOKED_MEATS) - before} cooked meat in ${job.steps} steps.`, evidence: job.evidence };
+      return { status: 'done', message: `Obtained ${held(ctx.bot, MEALS) - before} meals in ${job.steps} steps.`, evidence: job.evidence };
     }
     // "logs": logs of any wood, from whatever trees are about. Carried down, they become the sticks deep work needs
     // (stage 2 on seed 7 reached its diamond pickaxe at y 58 under sand with no wood, torches having used its sticks).
