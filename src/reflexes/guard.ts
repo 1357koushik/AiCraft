@@ -748,6 +748,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     // 4. Fight a hostile mob that is close, or whatever just hit us.
+    // One hitting the bot from arm's length is in reach, whatever was marked: a wither skeleton marked out of reach (its
+    // kind with it) took seed 20261109 from 19 health to dead in four seconds while the bot walked on and never struck.
+    if (recentAttacker && recentAttacker.position.distanceTo(pos) < 3.5) outOfReach.delete(recentAttacker.id);
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     // An archer shooting from beyond sword reach: put two blocks between it and the bot, rather than stand in its fire.
     if (recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6) && bot.entity.onGround && Date.now() - lastCoverAt > 4000 && hasLineOfSight(bot, recentAttacker)) {
