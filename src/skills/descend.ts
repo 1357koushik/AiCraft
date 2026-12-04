@@ -8,6 +8,8 @@ import { withInventoryLock } from '../actions/reliable_craft.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { craftSkill } from './craft.js';
 import { FACE_OFFSETS, countItems, goTo, isLiquid, sleep, stopOnAbort, stopPathfinder } from './world.js';
+/** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
+const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
 /**
  * descend: dig a staircase down to a target height (y), one step at a time, and verify the height from the game.
@@ -251,7 +253,7 @@ async function bridge(bot: Bot, feet: Vec3, heading: Vec3): Promise<boolean> {
 export async function lightIfDark(bot: Bot): Promise<boolean> {
   const feet = bot.entity.position.floored();
   const here = bot.blockAt(feet);
-  if (!here || here.name !== 'air' || (here.light ?? 15) >= TORCH_BELOW) return false;
+  if (!here || !AIR_LIKE.test(here.name) || (here.light ?? 15) >= TORCH_BELOW) return false;
   const torch = bot.inventory.items().find((i) => i.name === 'torch');
   const floor = bot.blockAt(feet.offset(0, -1, 0));
   if (!torch || !floor || floor.boundingBox !== 'block') return false;

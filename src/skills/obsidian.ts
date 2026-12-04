@@ -9,6 +9,8 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { pickBridgeBlock } from './void_bridge.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
+/** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
+const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
 /**
  * Obsidian without a pickaxe-and-lava-lake gamble: carry lava to dry ground in a bucket, pour it into a one-block pit,
@@ -55,7 +57,7 @@ export function findPitCell(bot: any): Vec3 | null {
     const pit = feet.offset(dx, -1, dz);
     const b = bot.blockAt(pit);
     if (!isSolid(b) || FLAMMABLE.test(b.name) || /obsidian|bedrock|chest|furnace/.test(b.name)) continue;
-    if (bot.blockAt(pit.offset(0, 1, 0))?.name !== 'air') continue;
+    if (!AIR_LIKE.test(bot.blockAt(pit.offset(0, 1, 0))?.name ?? '')) continue;
     if (!isSolid(bot.blockAt(pit.offset(0, -1, 0)))) continue;
     const walls = [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([wx, wz]) => {
       const w = bot.blockAt(pit.offset(wx, 0, wz));
@@ -78,7 +80,7 @@ async function buildPitCell(ctx: SkillContext, evidence: string[]): Promise<Vec3
     const pit = feet.offset(dx, -1, dz);
     const b = bot.blockAt(pit);
     if (!isSolid(b) || FLAMMABLE.test(b.name) || /obsidian|bedrock|chest|furnace/.test(b.name)) continue;
-    if (bot.blockAt(pit.offset(0, 1, 0))?.name !== 'air') continue;
+    if (!AIR_LIKE.test(bot.blockAt(pit.offset(0, 1, 0))?.name ?? '')) continue;
     const around = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]].map(([x, y, z]) => pit.offset(x, y, z));
     // The cell under the bot's feet is one wall; it must already hold.
     const missing = around.filter((c) => !(isSolid(bot.blockAt(c)) && !FLAMMABLE.test(bot.blockAt(c).name)));
@@ -268,7 +270,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     // 4. Water on the ground beside the pit (the side away from the bot): it runs into the pit and the lava hardens.
     const me = bot.entity.position;
     const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => pit.offset(dx, 0, dz)).sort((a, b) => b.distanceTo(me) - a.distanceTo(me));
-    const side = sides.find((c) => isSolid(bot.blockAt(c)) && bot.blockAt(c.offset(0, 1, 0))?.name === 'air') ?? sides[0];
+    const side = sides.find((c) => isSolid(bot.blockAt(c)) && AIR_LIKE.test(bot.blockAt(c.offset(0, 1, 0))?.name ?? '')) ?? sides[0];
     await useBucketOn(bot, 'water_bucket', side.offset(0.5, 1.0, 0.5));
     // Water runs a block every quarter second: the lava beside it hardens quickly; take the water back before it spreads.
     for (let i = 0; i < 8 && bot.blockAt(pit)?.name !== 'obsidian'; i++) await sleep(150);

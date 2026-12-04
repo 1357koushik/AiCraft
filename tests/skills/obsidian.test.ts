@@ -17,6 +17,11 @@ describe('casting obsidian', () => {
     expect(Math.abs(pit.x) + Math.abs(pit.z)).toBe(1);
   });
 
+  it('finds a pit in a cave, where the empty space is cave_air', () => {
+    const caveAir = { name: 'cave_air', boundingBox: 'empty', metadata: 0 };
+    expect(findPitCell(botIn((p: Vec3) => (p.y <= 63 ? solid('deepslate') : caveAir)))).not.toBeNull();
+  });
+
   it('refuses ground that would let the lava run or burn', () => {
     expect(findPitCell(botIn((p: Vec3) => (p.y <= 63 ? solid('oak_planks') : air)))).toBeNull();
     // A ledge: the floor under every candidate is air.

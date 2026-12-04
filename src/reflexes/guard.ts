@@ -11,6 +11,8 @@ import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, takeCover } from './cover.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
+/** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
+const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
 /**
  * Reflexes: the per-tick layer that keeps the bot alive while a skill runs (ROADMAP.md section 3, the reflex
@@ -643,7 +645,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // 1. Lava: get out, toward the nearest solid ground that is not lava.
     if (feet?.name === 'lava' || head?.name === 'lava') {
       void act('lava', async () => {
-        const safe = bot.findBlock({ matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block', maxDistance: 6, useExtraInfo: (b: any) => bot.blockAt(b.position.offset(0, 1, 0))?.name === 'air' });
+        const safe = bot.findBlock({ matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block', maxDistance: 6, useExtraInfo: (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') });
         const until = Date.now() + 4000;
         while (Date.now() < until && (bot.blockAt(bot.entity.position)?.name === 'lava' || bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name === 'lava')) {
           if (safe) await bot.lookAt(safe.position.offset(0.5, 1.6, 0.5), true);

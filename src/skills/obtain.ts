@@ -19,6 +19,8 @@ import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js
 import { dropJunk } from './junk.js';
 import { shelterSkill } from './shelter.js';
 import { eatSkill } from './eat.js';
+/** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
+const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
 /**
  * obtain: get `count` more of any item, by whatever route the game data offers: chop, craft, smelt or mine,
@@ -419,7 +421,7 @@ function findSources(bot: Bot, fluid: string, radius: number): Vec3[] {
   const id = (bot.registry as any).blocksByName?.[fluid]?.id;
   if (id === undefined) return [];
   const me = bot.entity.position;
-  const open = (p: Vec3) => (bot.blockAt(p.offset(0, 1, 0)) as any)?.name === 'air';
+  const open = (p: Vec3) => AIR_LIKE.test((bot.blockAt(p.offset(0, 1, 0)) as any)?.name ?? '');
   return (bot.findBlocks({ matching: (b: any) => b.type === id && (b.metadata ?? 0) === 0, maxDistance: radius, count: 64 }) as Vec3[]).sort((a, b) => Number(open(b)) - Number(open(a)) || a.distanceTo(me) - b.distanceTo(me));
 }
 
