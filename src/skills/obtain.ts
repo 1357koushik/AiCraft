@@ -744,7 +744,21 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const id = (bot as any).world?.getBiome?.(bot.entity.position.floored());
     job.evidence.push(`biome here: ${(bot.registry as any).biomes?.[id]?.name ?? `id ${id}`}; a warped forest ${forest ? `at ${Math.floor(forest.x)} ${Math.floor(forest.z)}` : 'not in the loaded chunks'}`);
   }
-  if (forest) {
+  // None loaded yet: walk out 48 blocks at a time, each way in turn, and look at the loaded biomes again after each leg
+  // (chunks load as the bot goes). The open spiral looked only for nylium blocks in sight, dug for twenty minutes and
+  // starved seed 42's stage 5 on its way to a forest 160 blocks off.
+  let probe = forest;
+  if (item === 'ender_pearl' && inNether && !nyliumNear(24) && !probe) {
+    const from = bot.entity.position.clone();
+    for (const [dx, dz] of [[48, 0], [0, 48], [-48, 0], [0, -48], [48, 48], [-48, -48], [48, -48], [-48, 48]]) {
+      if (probe || job.ctx.signal.aborted) break;
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, from.x + dx, from.z + dz, 6, () => Boolean(nearestBiomeXZ(bot, 'warped_forest', 192)));
+      probe = nearestBiomeXZ(bot, 'warped_forest', 192);
+      job.evidence.push(`probed ${dx} ${dz} for a warped forest: ${w}; ${probe ? `one at ${Math.floor(probe.x)} ${Math.floor(probe.z)}` : 'none loaded'}`);
+    }
+  }
+  if (probe) {
+    const forest = probe;
     const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12));
     job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
   }

@@ -32,7 +32,7 @@
         "skill": "obtain",
         "args": {
           "item": "food",
-          "count": 5
+          "count": 8
         },
         "bestEffort": true,
         "onlyIf": {
