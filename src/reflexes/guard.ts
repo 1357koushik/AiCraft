@@ -211,28 +211,42 @@ export function underWater(b: any): boolean {
 }
 
 /**
- * Nearest horizontal cell within `maxDist` where there is passable room at (fy, fy+1) and no solid ceiling above
- * (fy+2, fy+3) so swimming up reaches open air. Seed 42 drowned at y=61.2 pinned under a riverbank overhang
- * when `bot.dig` hung indefinitely on the ceiling block.
+ * First unobstructed cardinal step toward the nearest swim-reachable column within `maxDist` where there is passable
+ * room at (fy, fy+1) and no solid ceiling above (fy+2, fy+3) so swimming up reaches open air.
+ * BFS reachability + dig fallback fixes seed 42 drowning at y=59.2/61.2 pinned under riverbank overhangs.
  */
 export function findOpenWaterSurface(blockAt: (p: Vec3) => any, fx: number, fy: number, fz: number, maxDist = 4): { x: number; z: number } | null {
   const solid = (x: number, y: number, z: number) => blockAt(new Vec3(x, y, z))?.boundingBox === 'block';
   const hazard = (x: number, y: number, z: number) => /lava|fire/.test(blockAt(new Vec3(x, y, z))?.name ?? '');
-  const candidates: Array<{ x: number; z: number; d: number; dryTop: boolean }> = [];
-  for (let dx = -maxDist; dx <= maxDist; dx++) {
-    for (let dz = -maxDist; dz <= maxDist; dz++) {
-      if (dx === 0 && dz === 0) continue;
-      const cx = fx + dx;
-      const cz = fz + dz;
-      const d = Math.hypot(dx, dz);
-      if (d > maxDist + 0.01) continue;
-      if (solid(cx, fy, cz) || solid(cx, fy + 1, cz) || hazard(cx, fy, cz) || hazard(cx, fy + 1, cz)) continue;
-      if (solid(cx, fy + 2, cz) || solid(cx, fy + 3, cz)) continue;
-      candidates.push({ x: cx, z: cz, d, dryTop: !underWater(blockAt(new Vec3(cx, fy + 2, cz))) });
+  const passable = (x: number, z: number) =>
+    !solid(x, fy, z) && !solid(x, fy + 1, z) && !hazard(x, fy, z) && !hazard(x, fy + 1, z);
+  const key = (x: number, z: number) => `${x},${z}`;
+  const seen = new Set<string>([key(fx, fz)]);
+  const queue: Array<{ x: number; z: number; step: { x: number; z: number } | null; dist: number }> = [
+    { x: fx, z: fz, step: null, dist: 0 },
+  ];
+  const openHits: Array<{ step: { x: number; z: number }; dist: number; dryTop: boolean }> = [];
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
+    if (cur.dist >= maxDist) continue;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+      const k = key(nx, nz);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (!passable(nx, nz)) continue;
+      const firstStep = cur.step ?? { x: nx, z: nz };
+      const dist = cur.dist + 1;
+      if (!solid(nx, fy + 2, nz) && !solid(nx, fy + 3, nz)) {
+        openHits.push({ step: firstStep, dist, dryTop: !underWater(blockAt(new Vec3(nx, fy + 2, nz))) });
+      }
+      queue.push({ x: nx, z: nz, step: firstStep, dist });
     }
   }
-  candidates.sort((a, b) => (a.dryTop !== b.dryTop ? (a.dryTop ? -1 : 1) : a.d - b.d));
-  return candidates[0] ? { x: candidates[0].x, z: candidates[0].z } : null;
+  openHits.sort((a, b) => (a.dryTop !== b.dryTop ? (a.dryTop ? -1 : 1) : a.dist - b.dist));
+  return openHits[0]?.step ?? null;
 }
 
 // Seed 20261109 stepped 0.6 blocks off an edge at z=42.0 during a flee when [1, 2] checked z=43,44 and skipped z=42.
@@ -897,25 +911,30 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         const until = Date.now() + 8000;
         let lastY = bot.entity.position.y;
         let stillSince = Date.now();
+        let lastSwimTryPos: Vec3 | null = null;
         while (Date.now() < until && underWater(eyeIn())) {
           await bot.look(bot.entity.yaw, Math.PI / 2, true);
           bot.setControlState('jump', true);
           await sleep(100);
           // Not rising: swim out from under the overhang, or dig the ceiling block with a timeout (seed 20261109 drowned
-          // under an iron-ore ledge, and seed 42 hung inside `bot.dig` for 45 s at y=61.2 until drowning).
+          // under an iron-ore ledge, and seed 42 hung inside `bot.dig` at y=61.2 and looped at y=59.2 under a corner).
           if (bot.entity.position.y > lastY + 0.1) {
             lastY = bot.entity.position.y;
             stillSince = Date.now();
+            lastSwimTryPos = null;
           } else if (Date.now() - stillSince > 700) {
             const p = bot.entity.position;
-            const open = findOpenWaterSurface((pt) => bot.blockAt(pt), Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
+            const swimStalled = lastSwimTryPos !== null && p.distanceTo(lastSwimTryPos) < 0.4;
+            const open = swimStalled ? null : findOpenWaterSurface((pt) => bot.blockAt(pt), Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
             if (open) {
+              lastSwimTryPos = p.clone();
               await bot.lookAt(new Vec3(open.x + 0.5, p.y + 1, open.z + 0.5), true);
               bot.setControlState('forward', true);
               bot.setControlState('jump', true);
               await sleep(500);
               bot.setControlState('forward', false);
             } else {
+              lastSwimTryPos = null;
               const over = [[0, 2, 0], [0.3, 2, 0], [-0.3, 2, 0], [0, 2, 0.3], [0, 2, -0.3]]
                 .map(([ox, oy, oz]) => bot.blockAt(p.offset(ox, oy, oz)))
                 .find((b: any) => b && b.boundingBox === 'block' && !/bedrock|obsidian/.test(b.name));

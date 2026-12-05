@@ -106,6 +106,14 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
       return { name: 'water', boundingBox: 'empty' };
     };
     expect(findOpenWaterSurface(at, 0, 61, 0, 2)).toEqual({ x: 1, z: 0 });
+    // Ignores open water separated by a solid wall so the drowning reflex digs overhead instead.
+    const walled = (p: Vec3) => {
+      if (p.x === 1 || p.x < 0 || p.z !== 0) return { name: 'dirt', boundingBox: 'block' };
+      if (p.x === 2 && p.y >= 63) return { name: 'air', boundingBox: 'empty' };
+      if (p.x === 0 && p.y === 63) return { name: 'dirt', boundingBox: 'block' };
+      return { name: 'water', boundingBox: 'empty' };
+    };
+    expect(findOpenWaterSurface(walled, 0, 61, 0, 3)).toBeNull();
   });
 
   it('never flees on foot from an enderman even when two are close behind a shield', () => {
