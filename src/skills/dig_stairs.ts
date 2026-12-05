@@ -267,12 +267,9 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} with nothing to place against`;
           continue;
         }
-        // No bridging over a deep drop in the Nether: seed 7's tunnel bridged west over a void at y 95, turned at the
-        // end of its bridge, stepped past the last block and fell to its death.
-        if (nether && !isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && deepGap(blockAt, p.floor)) {
-          lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} over a drop`;
-          continue;
-        }
+        // A gap over a deep drop is bridged only crouching (every Nether tunnel step crouches, below): seed 7's tunnel
+        // bridged west over a void at y 95 upright, turned at the end of its bridge, stepped past the last block and
+        // fell to its death; refused outright, seed 7 could not leave the chasms round its portal at all.
         plan = p;
         used = h;
         break;
@@ -326,10 +323,12 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
         }
       }
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
-      suspendLedgeStop(1700);
+      suspendLedgeStop(nether ? 3500 : 1700);
+      // Crouched in the Nether: a crouching player does not walk off an edge (the client's physics clips the move).
+      if (nether) bot.setControlState('sneak', true);
       bot.setControlState('forward', true);
       if (up || attempt >= 3) bot.setControlState('jump', true);
-      const until = Date.now() + 1500;
+      const until = Date.now() + (nether ? 3000 : 1500);
       while (Date.now() < until && !ctx.signal.aborted) {
         const p = bot.entity.position;
         if (Math.hypot(p.x - dest.x, p.z - dest.z) < 0.35 && Math.abs(Math.floor(p.y + 0.01) - dest.y) === 0) break;
