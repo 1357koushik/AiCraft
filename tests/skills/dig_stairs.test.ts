@@ -106,3 +106,12 @@ describe('open sky', () => {
     expect(skyAbove(sky({ 70: stone }), { x: 0, y: 64, z: 0 }, 100)).toBe(false);
   });
 });
+
+describe('tunnel steps onto magma', () => {
+  it('refuses a step whose floor is a magma block', async () => {
+    const { tunnelStep } = await import('../../src/skills/dig_stairs.js');
+    const rock = (x: number, y: number) => (x === 1 && y === 19 ? { name: 'magma_block', boundingBox: 'block' } : { name: 'netherrack', boundingBox: 'block' });
+    expect('unsafe' in tunnelStep(rock, { x: 0, y: 20, z: 0 }, { dx: 1, dz: 0 }, 0)).toBe(true);
+    expect('unsafe' in tunnelStep(rock, { x: 0, y: 20, z: 0 }, { dx: 0, dz: 1 }, 0)).toBe(false);
+  });
+});

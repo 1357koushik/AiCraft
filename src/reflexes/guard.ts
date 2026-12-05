@@ -746,6 +746,33 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       return;
     }
 
+    // 1b. Magma underfoot: crouch (magma does not burn a crouching player) and step off onto plain floor. Seed 20261109
+    // stood on one at the end of a tunnel to its fortress for seventeen seconds and burned to death.
+    const under = bot.blockAt(pos.offset(0, -0.2, 0));
+    if (under?.name === 'magma_block' && bot.entity.onGround) {
+      void act('lava', async () => {
+        const off = bot.findBlock({
+          matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
+          maxDistance: 3,
+          useExtraInfo: (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? ''),
+        });
+        bot.setControlState('sneak', true);
+        if (!off) {
+          await sleep(1500);
+          return;
+        }
+        onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${off.position.x} ${off.position.y + 1} ${off.position.z}` });
+        const until = Date.now() + 2500;
+        while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
+          await bot.lookAt(off.position.offset(0.5, 1.6, 0.5), true);
+          bot.setControlState('forward', true);
+          bot.setControlState('jump', off.position.y + 1 > Math.floor(bot.entity.position.y) && (bot.entity as any).isCollidedHorizontally === true);
+          await sleep(100);
+        }
+      });
+      return;
+    }
+
     // 2. Drowning: swim straight up until there is air.
     // Kelp, seagrass and waterlogged blocks are water too: the reflex let go each time the head rose into kelp, the task
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.

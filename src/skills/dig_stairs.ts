@@ -198,7 +198,12 @@ export function tunnelStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: nu
     const above = blockAt(c.x, c.y + 1, c.z);
     if (above && FALLING.test(above.name) && isSolid(b)) return { unsafe: `${above.name} would fall from ${c.x} ${c.y + 1} ${c.z}` };
   }
-  return { clear, floor: { x: n.x, y: at.y + dy - 1, z: n.z } };
+  // Nor onto magma, which burns while stood on: seed 20261109's tunnel to its fortress stopped on one at y 42 and the
+  // bot burned to death there in seventeen seconds.
+  const floor = { x: n.x, y: at.y + dy - 1, z: n.z };
+  const fb = blockAt(floor.x, floor.y, floor.z);
+  if (fb && fb.name === 'magma_block') return { unsafe: `magma_block underfoot at ${floor.x} ${floor.y} ${floor.z}` };
+  return { clear, floor };
 }
 
 /** The headings to try for a tunnel step toward (tx, tz) from `at`: the longer axis first, then the other, then sideways. */
