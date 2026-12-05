@@ -210,12 +210,12 @@ export function underWater(b: any): boolean {
   }
 }
 
-export function dropAhead(bot: Bot, dx: number, dz: number): boolean {
+export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [1, 2]): boolean {
   const len = Math.hypot(dx, dz);
   if (len < 1e-6) return false;
   const me = bot.entity.position;
   const y0 = Math.floor(me.y);
-  for (const k of [1, 2]) {
+  for (const k of ahead) {
     const x = Math.floor(me.x + (dx / len) * k);
     const z = Math.floor(me.z + (dz / len) * k);
     let landed = false;
@@ -908,7 +908,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether')) return;
     if (bot.blockAt(bot.entity.position)?.name === 'lava') return;
     const v: any = (bot.entity as any).velocity;
-    if (!v || !(bot.entity.onGround || v.y > 0) || Math.hypot(v.x, v.z) < 0.03 || !dropAhead(bot, v.x, v.z)) return;
+    // 0.8 blocks ahead, checked every tick: looking 1 and 2 blocks ahead stopped a walk along a rim every few steps
+    // (seed 42 crept along one at a block every four seconds).
+    if (!v || !(bot.entity.onGround || v.y > 0) || Math.hypot(v.x, v.z) < 0.03 || !dropAhead(bot, v.x, v.z, [0.8])) return;
     bot.setControlState('forward', false);
     bot.setControlState('sprint', false);
     bot.setControlState('jump', false);
