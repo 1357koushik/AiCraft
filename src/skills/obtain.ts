@@ -683,6 +683,29 @@ export function forestWalkTarget(bot: any, walk: number): { x: number; z: number
 }
 
 /**
+ * Standing Y (`nylium.y + 1`) on open `warped_nylium` near `(tx, tz)` with 3 blocks of air above so a 3-tall
+ * enderman can stand there; null when none is found (keeps stage 5 from getting stranded at y=60 above warped shelves on seed 42).
+ */
+export function forestFloorY(bot: any, tx: number, tz: number, maxDist = 48): number | null {
+  const id = bot.registry?.blocksByName?.warped_nylium?.id;
+  if (id === undefined || typeof bot.findBlocks !== 'function') return null;
+  const solid = (b: any) => Boolean(b && b.boundingBox === 'block');
+  let bestY: number | null = null;
+  let bestD = Infinity;
+  for (const p of bot.findBlocks({ matching: id, maxDistance: maxDist, count: 256 }) as Array<{ x: number; y: number; z: number }>) {
+    if (typeof bot.blockAt === 'function') {
+      if ([1, 2, 3].some((dy) => solid(bot.blockAt(new Vec3(p.x, p.y + dy, p.z))))) continue;
+    }
+    const d = Math.hypot(p.x + 0.5 - tx, p.z + 0.5 - tz);
+    if (d < bestD) {
+      bestD = d;
+      bestY = p.y + 1;
+    }
+  }
+  return bestY;
+}
+
+/**
  * Below `below` health, heal before going on: seal in for a minute and a half (mining netherrack for the walls first
  * when short of blocks in the Nether), then rest in the open if that did not do it. Travelling hurt killed seed
  * 20261109 on its way along the fortress (blazes, 8 health down to dead) and seed 42 on its way to the warped forest
@@ -1173,9 +1196,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       );
       note(`walked ${dx} ${dz} looking for endermen: ${w}`);
       let tunnelSteps = 0;
-      if (w !== 'arrived' && walkState.walked < 8 && !job.ctx.signal.aborted) {
+      const goalX = bot.entity.position.x + dx;
+      const goalZ = bot.entity.position.z + dz;
+      const floorY = inNether ? forestFloorY(bot, goalX, goalZ) : null;
+      const offFloor = floorY !== null && Math.abs(bot.entity.position.y - floorY) > 4;
+      if (((w !== 'arrived' && walkState.walked < 16) || offFloor) && !job.ctx.signal.aborted) {
         const me = bot.entity.position;
-        const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + dx * 0.4), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + dz * 0.4) }, 2, 40);
+        const targetY = Math.max(NETHER_SAFE_Y, floorY ?? Math.floor(me.y));
+        const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + dx * 0.4), y: targetY, z: Math.floor(me.z + dz * 0.4) }, 2, 40);
         tunnelSteps = t.steps;
         note(`tunnelled looking for endermen: ${t.stop} after ${t.steps} steps`);
       }

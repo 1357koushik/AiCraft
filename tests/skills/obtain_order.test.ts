@@ -46,6 +46,18 @@ describe('pearls in the Nether', () => {
     // Heading 2.4 rad points mostly west, where the forest ends 10 blocks off: too short a walk.
     expect(forestWalkTarget(bot, 1)).toBeNull();
   });
+
+  it('finds open warped_nylium standing height near the target', async () => {
+    const { forestFloorY } = await import('../../src/skills/obtain.js');
+    const { Vec3 } = await import('vec3');
+    const bot: any = {
+      registry: { blocksByName: { warped_nylium: { id: 7 } } },
+      findBlocks: () => [new Vec3(10, 45, 0), new Vec3(20, 48, 0)],
+      blockAt: (p: any) => (p.x === 10 && p.y === 47 ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }),
+    };
+    // (10,45,0) has a block at head height (y=47) so picks open (20,48,0) -> standing Y=49.
+    expect(forestFloorY(bot, 11, 0)).toBe(49);
+  });
 });
 
 describe('mushrooms', () => {
