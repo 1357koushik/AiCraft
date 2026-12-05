@@ -248,7 +248,7 @@ async function stepOffByHand(bot: Bot, x: number, z: number): Promise<void> {
 }
 
 /** Targets found on the surface, looked for from the open sky. */
-const SURFACE_TARGET = /(_log$|^logs$|village|^water$|sand$|^clay$|sugar_cane|pumpkin|melon|_leaves$)/;
+const SURFACE_TARGET = /(_log$|^logs$|village|^water$|sand$|^clay$|sugar_cane|pumpkin|melon|_leaves$|_mushroom$)/;
 
 /** The Nether's walk floor: a few blocks over the lava sea. */
 export const NETHER_WALK_FLOOR = 36;

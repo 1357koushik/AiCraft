@@ -641,6 +641,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   };
 
   let lastAppleAt = 0;
+  let lastLedgeLog = 0;
   const tick = () => {
     if (busy || !bot.entity) return;
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
@@ -648,6 +649,22 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const pos = bot.entity.position;
     const feet = bot.blockAt(pos);
     const head = bot.blockAt(pos.offset(0, 1, 0));
+    // At a Nether ledge, stop: whatever carries the bot on (a walk, a hop, momentum), there is no water to land in and the
+    // lava sea is below. Seed 7's stage 4 went over an edge at full health from y 82 to the lava at y 24 in three
+    // seconds, and seed 20261109's from a fortress bridge.
+    if (String((bot as any).game?.dimension ?? '').includes('nether') && bot.entity.onGround && feet?.name !== 'lava') {
+      const v: any = (bot.entity as any).velocity;
+      if (v && Math.hypot(v.x, v.z) > 0.08 && dropAhead(bot, v.x, v.z)) {
+        bot.setControlState('forward', false);
+        bot.setControlState('sprint', false);
+        bot.setControlState('jump', false);
+        const now = Date.now();
+        if (now - lastLedgeLog > 3000) {
+          lastLedgeLog = now;
+          onEvent({ reflex: 'ledge', detail: `stopped at a drop ahead at ${bot.entity.position.floored()}` });
+        }
+      }
+    }
     // In lava, getting out comes before the fire reflex: seed 42 burned from 20 health to dead in five seconds in a lava
     // pool while the fire reflex held the body to pour water on itself, and this reflex stood aside for it.
     const inLava = feet?.name === 'lava' || head?.name === 'lava';

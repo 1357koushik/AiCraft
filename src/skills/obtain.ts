@@ -446,7 +446,11 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const mushroomsNear = () => ['brown_mushroom', 'red_mushroom'].every((m) => bot.findBlock({ matching: (b: any) => b.name === m, maxDistance: 48 }));
   const inNether = String((bot as any).game?.dimension ?? '').includes('nether');
   const short = target - held(bot, MEALS);
-  if (short > 0 && !job.ctx.signal.aborted && (inNether || mushroomsNear())) {
+  // In the overworld by day too, once the animals are gone: seed 42's dark oak forest gave one cow in eight meals, and
+  // its stage 5 went into the Nether on 1 health with nothing to eat. Dark forests grow mushrooms on the floor.
+  const todF = ((bot as any).time?.timeOfDay ?? 0) % 24000;
+  const dayOverworld = !inNether && String((bot as any).game?.dimension ?? '').includes('overworld') && (todF < 12500 || todF > 23500);
+  if (short > 0 && !job.ctx.signal.aborted && (inNether || mushroomsNear() || dayOverworld)) {
     try {
       for (const m of ['brown_mushroom', 'red_mushroom']) if (held(bot, [m]) < short) await acquire(job, m, short - held(bot, [m]));
       for (let i = 0; i < short && held(bot, MEALS) < target && !job.ctx.signal.aborted; i++) {
