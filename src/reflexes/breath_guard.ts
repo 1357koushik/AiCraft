@@ -111,7 +111,8 @@ function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: nu
   let out: { x: number; z: number } | null = null;
   const live = new Set<number>();
   for (const e of Object.values(bot.entities ?? {}) as any[]) {
-    if (e?.name !== 'dragon_fireball' || !e.position) continue;
+    // A ghast's fireball too: its blast threw seed 7 off a cliff at y 91 into the Nether's lava sea.
+    if ((e?.name !== 'dragon_fireball' && e?.name !== 'fireball') || !e.position) continue;
     live.add(e.id);
     const prev = seen.get(e.id);
     seen.set(e.id, e.position.clone());
@@ -331,12 +332,14 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     // Set alight (a blaze's fireball): burning ignores armour. Water puts it out, except in the Nether.
     const dimension = String((bot as any).game?.dimension ?? '');
     if (isBurning(bot.entity) && !dimension.includes('nether') && Date.now() - lastPutOut > 2000 && bot.inventory.items().some((i) => i.name === 'water_bucket')) return putOut();
+    // A dragon's or a ghast's fireball flies straight at where the bot was when it left: step across its line early. A
+    // fight standing still to shoot took a dragon's square on and lost 20 health in 3 s in the cloud it left.
+    if (/the_end|the_nether/.test(dimension)) {
+      const incoming = incomingFireball(bot, fireballSeen);
+      if (incoming) return sidestep(incoming);
+    }
     if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
     const me = bot.entity.position;
-    // A dragon fireball flies straight at where the bot was when it left: step across its line early. A fight standing
-    // still to shoot took one square on and lost 20 health in 3 s in the cloud it left.
-    const incoming = incomingFireball(bot, fireballSeen);
-    if (incoming) return sidestep(incoming);
     // A dragon flying low past the bot throws it: its wing pushes pile up on the server and arrive as one big velocity
     // (logged at 3.9 sideways and 2.2 up with the dragon 2-4 blocks off, then a fatal fall). Keep clear of a flying one.
     // React while it is still coming, across its path: getting clear only once it was within 10 blocks was 0.7 s too
