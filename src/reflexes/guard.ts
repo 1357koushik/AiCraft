@@ -306,16 +306,23 @@ export function setCornered(ms: number): void {
   corneredUntil = Date.now() + ms;
 }
 
-/** Runs away from `from`. False when it could not get away: under 1.5 blocks moved in the first 1.5 s. */
+/**
+ * Runs away from `from`. False when it could not get away: under 1.5 blocks moved in any 1.5 s of the run (seed
+ * 20261109 ran four blocks from a wither skeleton, stuck in a fortress corridor and was hit to death there).
+ */
 async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean): Promise<boolean> {
   const until = Date.now() + ms;
-  const start = bot.entity.position.clone();
-  const checkAt = Date.now() + 1500;
+  let mark = bot.entity.position.clone();
+  let markAt = Date.now();
   while (Date.now() < until && !shouldStop()) {
-    if (Date.now() > checkAt && bot.entity.position.distanceTo(start) < 1.5) {
-      setShield(bot, false);
-      bot.clearControlStates();
-      return false;
+    if (Date.now() - markAt > 1500) {
+      if (bot.entity.position.distanceTo(mark) < 1.5) {
+        setShield(bot, false);
+        bot.clearControlStates();
+        return false;
+      }
+      mark = bot.entity.position.clone();
+      markAt = Date.now();
     }
     const me = bot.entity.position;
     const away = me.minus(from);
