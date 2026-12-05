@@ -340,23 +340,37 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       for (const [dx, dz] of [[back.x - bot.entity.position.x, back.z - bot.entity.position.z], [1, 0], [0, 1], [-1, 0], [0, -1]]) {
         if (skyAbove(bAt, feet()) || ctx.signal.aborted) break;
         const up = await digStairsUp(ctx, { x: bot.entity.position.x + Math.sign(dx) * 64, z: bot.entity.position.z + Math.sign(dz) * 64 }, 200, true);
-        evidence.push(`dug stairs up before walking back to the portal: ${up.stop} after ${up.steps} steps, now at y ${feet().y}`);
+        evidence.push(`dug stairs up before walking back to the portal: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
       }
     }
     // Up to three walks: seed 42's shield trip ended out of sight of the portal and one walk did not bring it back.
     for (let tries = 0; tries < 3 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
-      const r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
+      let r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
       evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
+      // Too far to plan in one go (seed 42's gold trip ended 100 blocks off at y 34, and every walk back timed out while
+      // planning): legs of 24 blocks, each short enough to plan, rising or falling toward the portal's height.
+      for (let leg = 0; !r.ok && leg < 12 && !ctx.signal.aborted; leg++) {
+        const me = bot.entity.position;
+        const dist = me.distanceTo(new Vec3(back.x, back.y, back.z));
+        if (dist <= 24) break;
+        const f = 24 / dist;
+        const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: Math.floor(me.y + (back.y - me.y) * f), z: Math.floor(me.z + (back.z - me.z) * f) };
+        const l = await travel(ctx, to.x, to.y, to.z, 4, 20000);
+        const left = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+        if (leg === 0 || !l.ok) evidence.push(`walked a leg toward the portal to ${to.x} ${to.y} ${to.z}: ${l.ok ? 'arrived' : l.message}; ${left.toFixed(0)} blocks off`);
+        if (!l.ok && left > dist - 4) break;
+        if (left <= 24) r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
+      }
       // A walk that cannot climb to it (seed 42's stage 5 ended its food trip 15 blocks straight under the portal):
       // tunnel up to it.
       if (!r.ok && bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)) > 4 && !ctx.signal.aborted) {
         const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, 120);
-        evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
+        evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off${t.detail ? ` (${t.detail})` : ''}`);
       }
     }
     // Back where it came out and the portal is gone: a creeper blew up beside seed 20261109's portal while it hunted
     // cows, and an explosion breaks the portal blocks but not the obsidian. Light the frame again.
-    if (blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 48) && !ctx.signal.aborted) {
+    if (blockName === 'nether_portal' && back && bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)) <= 8 && !findBlockNamed(bot, blockName, 48) && !ctx.signal.aborted) {
       evidence.push(await relightFrame(ctx, back));
     }
     // A bottom portal block, which the bot can stand in: walking to the nearest one, an upper block, left seed 7 beside
