@@ -341,6 +341,15 @@ const NETHER_SAFE_Y = 40;
 /** Walks out for animals, in turn: further than six walks of 64 to 96, which found none near seed 42's portal. */
 const FOOD_WALKS: Array<[number, number]> = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96], [128, 0], [0, 128], [-128, 0], [0, -128]];
 
+/**
+ * Whether `acquireFood` should forage mushrooms for stew after animal hunts come up short. In the Nether mushrooms
+ * are common; in the overworld skip a 256-block mushroom hunt when no mushrooms are nearby and at least 4 meals are held (seed 7 stage 4).
+ */
+export function shouldSearchOverworldMushrooms(inNether: boolean, allMushroomsNear: boolean, anyMushroomNear: boolean, heldMeals: number, dayOverworld: boolean): boolean {
+  if (inNether || allMushroomsNear) return true;
+  return dayOverworld && (anyMushroomNear || heldMeals < 4);
+}
+
 async function acquireFood(job: Job, count: number): Promise<void> {
   const bot = job.ctx.bot;
   const target = held(bot, MEALS) + count;
@@ -448,13 +457,14 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   // Nether go and find the mushrooms (stage 5 on seed 42 set off with food at 1, starved down to 4.5 health and died in
   // lava); in the overworld only when both are in sight, as they grow in the dark.
   const mushroomsNear = () => ['brown_mushroom', 'red_mushroom'].every((m) => bot.findBlock({ matching: (b: any) => b.name === m, maxDistance: 48 }));
+  const anyMushroomNear = () => ['brown_mushroom', 'red_mushroom'].some((m) => bot.findBlock({ matching: (b: any) => b.name === m, maxDistance: 48 }));
   const inNether = String((bot as any).game?.dimension ?? '').includes('nether');
   const short = target - held(bot, MEALS);
   // In the overworld by day too, once the animals are gone: seed 42's dark oak forest gave one cow in eight meals, and
   // its stage 5 went into the Nether on 1 health with nothing to eat. Dark forests grow mushrooms on the floor.
   const todF = ((bot as any).time?.timeOfDay ?? 0) % 24000;
   const dayOverworld = !inNether && String((bot as any).game?.dimension ?? '').includes('overworld') && (todF < 12500 || todF > 23500);
-  if (short > 0 && !job.ctx.signal.aborted && (inNether || mushroomsNear() || dayOverworld)) {
+  if (short > 0 && !job.ctx.signal.aborted && shouldSearchOverworldMushrooms(inNether, mushroomsNear(), anyMushroomNear(), held(bot, MEALS), dayOverworld)) {
     try {
       for (const m of ['brown_mushroom', 'red_mushroom']) if (held(bot, [m]) < short) await acquire(job, m, short - held(bot, [m]));
       for (let i = 0; i < short && held(bot, MEALS) < target && !job.ctx.signal.aborted; i++) {

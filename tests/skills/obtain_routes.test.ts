@@ -173,4 +173,13 @@ describe('obtain routes', () => {
     // The opening facing the spawner is left unblocked.
     expect(slot!.blocks.some((b) => b.x === -101 && b.z === 56)).toBe(false);
   });
+
+  it('skips overworld mushroom foraging when already well fed with no mushrooms nearby', async () => {
+    const { shouldSearchOverworldMushrooms } = await import('../../src/skills/obtain.js');
+    expect(shouldSearchOverworldMushrooms(true, false, false, 12, false)).toBe(true);
+    expect(shouldSearchOverworldMushrooms(false, true, true, 12, false)).toBe(true);
+    expect(shouldSearchOverworldMushrooms(false, false, false, 10, true)).toBe(false);
+    expect(shouldSearchOverworldMushrooms(false, false, true, 10, true)).toBe(true);
+    expect(shouldSearchOverworldMushrooms(false, false, false, 2, true)).toBe(true);
+  });
 });

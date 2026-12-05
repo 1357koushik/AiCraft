@@ -28,7 +28,7 @@
               "lacks": "golden_helmet"
             },
             {
-              "mealsBelow": 10
+              "mealsBelow": 8
             }
           ]
         }
@@ -51,7 +51,7 @@
               "lacks": "golden_helmet"
             },
             {
-              "mealsBelow": 10
+              "mealsBelow": 8
             }
           ]
         }
@@ -60,7 +60,7 @@
         "skill": "obtain",
         "args": {
           "item": "food",
-          "count": 16
+          "count": 12
         },
         "bestEffort": true,
         "onlyIf": {
