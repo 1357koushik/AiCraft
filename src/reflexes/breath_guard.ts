@@ -107,10 +107,18 @@ export function isCharging(e: any): boolean {
   return e?.metadata?.[16] === true;
 }
 
-/** True when a blaze is within 20 blocks or a ghast within 48. */
+/**
+ * Mobs whose hit can throw the bot off a Nether edge, close by: a wither skeleton's knocked seed 20261109 off a
+ * fortress edge at y 60 into the lava sea.
+ */
+const KNOCKERS = /^(wither_skeleton|piglin_brute|hoglin|zoglin|magma_cube|skeleton)$/;
+
+/** True when a blaze is within 20 blocks, a ghast within 48, or a knocking melee mob within 8. */
 function rangedNear(bot: Bot): boolean {
   const me = bot.entity.position;
-  return (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.position && ((e.name === 'blaze' && e.position.distanceTo(me) <= 20) || (e.name === 'ghast' && e.position.distanceTo(me) <= 48)));
+  return (Object.values(bot.entities ?? {}) as any[]).some(
+    (e) => e?.position && ((e.name === 'blaze' && e.position.distanceTo(me) <= 20) || (e.name === 'ghast' && e.position.distanceTo(me) <= 48) || (KNOCKERS.test(e.name ?? '') && e.position.distanceTo(me) <= 8)),
+  );
 }
 
 /** The nearest ghast within 64 blocks charging a fireball, else null. */
@@ -360,7 +368,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   const stepOffRim = async () => {
     const c = offRimCell();
     if (c) {
-      onEvent({ reflex: 'breath', detail: `beside a drop with a blaze or ghast about: stepping away to ${c.x} ${c.y} ${c.z}` });
+      onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
       await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
       bot.setControlState('forward', true);
       const until = Date.now() + 700;
