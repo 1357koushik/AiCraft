@@ -262,8 +262,9 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     // Nor any block broken low in the Nether: stage 4 on seed 20261109 stood at y 36, dug down beneath itself and fell
     // through to the lava sea at y 29.
     (movements as any).exclusionAreasBreak = [
-      // Only below the feet: forbidding y 35 itself boxed seed 20261109 in at y 35, unable to dig sideways.
-      (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.min(NETHER_FLOOR + 2, Math.floor(ctx.bot.entity.position.y)) ? NETHER_BELOW_COST : 0),
+      // Nothing below the feet at all (digging down through a fortress bridge at y 61 dropped seed 20261109 thirty blocks
+      // into the lava sea); its own level and above stay open, so it can still dig sideways out of a pocket.
+      (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.floor(ctx.bot.entity.position.y + 0.2) ? NETHER_BELOW_COST : 0),
     ];
   }
   if (movements && swim) {
