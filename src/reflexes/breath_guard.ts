@@ -105,10 +105,10 @@ export function isBurning(e: any): boolean {
  * A dragon fireball closing on the bot within 24 blocks, as the sideways heading to step out of its line (the side
  * with floor, nearer side first); null when none is coming. `seen` keeps each fireball's last position.
  */
-function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: number } | null {
+function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: number; ball: any } | null {
   const me = bot.entity.position;
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
-  let out: { x: number; z: number } | null = null;
+  let out: { x: number; z: number; ball: any } | null = null;
   const live = new Set<number>();
   for (const e of Object.values(bot.entities ?? {}) as any[]) {
     // A ghast's fireball too: its blast threw seed 7 off a cliff at y 91 into the Nether's lava sea.
@@ -129,10 +129,12 @@ function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: nu
     const side = (me.x - e.position.x) * px + (me.z - e.position.z) * pz >= 0 ? 1 : -1;
     for (const s of [side, -side]) {
       if (![1, 2, 3].some((k) => noFloorColumn(blockAt, me.x + px * s * k, me.y, me.z + pz * s * k))) {
-        out = { x: px * s, z: pz * s };
+        out = { x: px * s, z: pz * s, ball: e };
         break;
       }
     }
+    // No side to step to: still report it, so a shield can take it.
+    if (!out && e.name === 'fireball') out = { x: 0, z: 0, ball: e };
   }
   for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
   return out;
@@ -302,6 +304,35 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       running = false;
     }
   };
+  const blockFireball = async (ball: any) => {
+    running = true;
+    body.takeover('breath');
+    onEvent({ reflex: 'breath', detail: 'ghast fireball heading this way: blocking it with the shield' });
+    try {
+      try {
+        (bot as any).pathfinder?.setGoal?.(null);
+      } catch {
+        // nothing to stop
+      }
+      bot.clearControlStates();
+      await bot.lookAt(ball.position, true);
+      bot.activateItem(true);
+      const until = Date.now() + 2000;
+      while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
+        await bot.lookAt(ball.position, true).catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    } finally {
+      try {
+        bot.deactivateItem();
+      } catch {
+        // already down
+      }
+      body.release('breath');
+      running = false;
+    }
+  };
   // Fire in the bot's own cells goes out with a punch. Stepping out needs a free cell beside it, and stage 4 on seed
   // 20261109 burned to death in a pocket it had dug, with fire in it and no free cell around.
   const punchOut = async (b: any) => {
@@ -336,7 +367,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     // fight standing still to shoot took a dragon's square on and lost 20 health in 3 s in the cloud it left.
     if (/the_end|the_nether/.test(dimension)) {
       const incoming = incomingFireball(bot, fireballSeen);
-      if (incoming) return sidestep(incoming);
+      // In the Nether with a shield on the arm: face a ghast's fireball behind it rather than step aside. Seed 7 stood on
+      // a ledge at y 81, stepped aside from one, and its blast threw the bot off into the lava sea.
+      if (incoming && incoming.ball?.name === 'fireball' && (bot.inventory.slots as any[])[45]?.name === 'shield') return blockFireball(incoming.ball);
+      if (incoming && (incoming.x !== 0 || incoming.z !== 0)) return sidestep(incoming);
     }
     if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
     const me = bot.entity.position;
