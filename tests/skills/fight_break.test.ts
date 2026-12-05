@@ -37,12 +37,15 @@ describe('fightBreakHealth with wither skeletons', () => {
 });
 
 describe('fightBreakHealth when cornered', () => {
-  it('fights on against a hoglin when a flee could not get away', () => {
+  it('fights on against a hoglin or wither skeleton when a flee could not get away', () => {
     const h = mob(1, 'hoglin', 2);
+    const w = mob(2, 'wither_skeleton', 2);
     setCornered(10000);
     expect(fightBreakHealth(botWith([h]), h as any)).toBe(0);
+    expect(fleeHealthThreshold(botWith([w]), w as any)).toBe(0);
     setCornered(-1);
     expect(fightBreakHealth(botWith([h]), h as any)).toBe(12);
+    expect(fleeHealthThreshold(botWith([w]), w as any)).toBe(12);
   });
 });
 

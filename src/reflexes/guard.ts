@@ -382,9 +382,11 @@ async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => 
     const away = me.minus(from);
     const dir = safeAwayDir(bot, new Vec3(away.x, 0, away.z));
     if (!dir) {
-      // Every way is a ledge: stand still (behind a shield if a fuse is lit) rather than run off it.
+      // Every way is a ledge: shield a fusing creeper, otherwise give up at once so cornered fight-back acts instead of
+      // eating hits for 1.5 s (seed 20261109 lost 8 HP to a wither skeleton before cornered even triggered).
       bot.clearControlStates();
-      setShield(bot, fuseLitNear(bot, 5));
+      if (!fuseLitNear(bot, 5)) return false;
+      setShield(bot, true);
       await sleep(150);
       continue;
     }
@@ -516,7 +518,7 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
  * running only finds an edge (seed 20261109).
  */
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
-  if (!from || /^(blaze|ghast)$/.test(from.name ?? '')) return 0;
+  if (!from || isCornered() || /^(blaze|ghast)$/.test(from.name ?? '')) return 0;
   return Math.max(6, fightBreakHealth(bot, from));
 }
 
@@ -529,6 +531,7 @@ export function shouldShieldApproaching(targetName: string | undefined, dist: nu
 }
 
 async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
+  if (SHIELD_FROM.test(target.name ?? '')) setShield(bot, true);
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
   let lastSwing = SHIELD_FROM.test(target.name ?? '') ? Date.now() - 200 : 0;
