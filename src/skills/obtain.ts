@@ -331,6 +331,9 @@ export function herdsNear(bot: any, radius: number): Record<string, number> {
  * caught, and walk out 64 blocks at a time when nothing can be spared. One kind with two spared fell short on every seed
  * (3 sheep, 4 sheep, no pigs).
  */
+/** The lowest a Nether tunnel heads for, clear of the lava sea. */
+const NETHER_SAFE_Y = 40;
+
 /** Walks out for animals, in turn: further than six walks of 64 to 96, which found none near seed 42's portal. */
 const FOOD_WALKS: Array<[number, number]> = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96], [128, 0], [0, 128], [-128, 0], [0, -128]];
 
@@ -768,8 +771,18 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   }
   if (probe) {
     const forest = probe;
-    const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12));
-    job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
+    // Keep heading for it, tunnelling a stretch when the walk sticks: falling back to the open spiral, seed 42's stage 5
+    // went the other way from the forest it had found and was knocked into the lava sea.
+    for (let tries = 0; tries < 5 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12));
+      job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
+      if (w === 'arrived' || nyliumNear(12)) break;
+      const me = bot.entity.position;
+      const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
+      const step = Math.min(24, len);
+      const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40);
+      job.evidence.push(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
+    }
   }
   if (item === 'ender_pearl' && inNether && !nyliumNear(24)) {
     const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
