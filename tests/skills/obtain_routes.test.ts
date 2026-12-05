@@ -116,4 +116,12 @@ describe('obtain routes', () => {
     expect(needsSpawnerRest('done', 18)).toBe(false);
     expect(needsSpawnerRest('failed', 19)).toBe(true);
   });
+
+  it('requires standing near the spawner floor level rather than 4 blocks up on the roof', async () => {
+    const { atSpawnerFloor } = await import('../../src/skills/obtain.js');
+    const sp = { x: -156, y: 76, z: -136 };
+    expect(atSpawnerFloor({ x: -154, y: 80, z: -134 }, sp)).toBe(false);
+    expect(atSpawnerFloor({ x: -154, y: 76, z: -134 }, sp)).toBe(true);
+    expect(atSpawnerFloor({ x: -146, y: 76, z: -136 }, sp)).toBe(false);
+  });
 });

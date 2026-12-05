@@ -86,6 +86,14 @@ export function shouldStopUnreachableHunt(giveUpsSinceKill: number, mobDrops: bo
   return mobDrops && giveUpsSinceKill >= limit;
 }
 
+/**
+ * True when consecutive item-drop collections failed with no progress, meaning the bot is killing mobs from an
+ * unreachable perch (seed 7 killed 11 blazes from a roof 4 blocks above the spawner and collected 0 rods).
+ */
+export function shouldStopUnreachableDrops(unreachableStreak: number, hasItem: boolean, limit = 3): boolean {
+  return hasItem && unreachableStreak >= limit;
+}
+
 /** Animals whose loot table drops `item` (from the game's loot tables), in HUNTABLE order. */
 export function animalsDropping(item: string): string[] {
   return HUNTABLE.filter((a) => dropsOf(a).includes(item));
@@ -278,6 +286,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     let noneSeenSince: number | null = null;
     let collected = 0;
     let giveUpsSinceKill = 0;
+    let unreachableDropStreak = 0;
 
     const countKillAndReset = (e: any) => {
       giveUpsSinceKill = 0;
@@ -306,6 +315,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         await sleep(DROP_WAIT_MS); // the drops appear when the death animation ends
         const r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000 });
         collected += r.pickedUp;
+        if (r.pickedUp > 0) unreachableDropStreak = 0;
+        else if (r.stoppedBy === 'no_progress') unreachableDropStreak++;
         ctx.log(`[hunt] collected ${r.pickedUp} item(s) near ${at.floored()}; stopped by ${r.stoppedBy}`);
       }
     };
@@ -326,6 +337,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         }
         if (pending.length) {
           await collectKills();
+          if (shouldStopUnreachableDrops(unreachableDropStreak, Boolean(args.item))) break;
           continue;
         }
         const now = Date.now();
