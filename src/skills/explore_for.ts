@@ -588,6 +588,28 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         if (end === 'aborted') return interrupted();
         if (end === 'arrived' || end === 'stopped') break;
       }
+      // In the Nether, tunnel on toward a leg the walks could not cover: seed 7's search stuck on leg after leg across
+      // soul sand and basalt, walked 2729 blocks without reaching new ground, and never saw the fortress it had found
+      // before.
+      if (end !== 'arrived' && end !== 'stopped' && /nether/.test(String((bot.game as any)?.dimension ?? '')) && !ctx.signal.aborted) {
+        for (let t = 0; t < 2; t++) {
+          const me2 = bot.entity.position;
+          const flat = Math.hypot(wx - me2.x, wz - me2.z);
+          if (flat < 12) break;
+          const step = Math.min(32, flat);
+          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: Math.max(40, Math.floor(me2.y)), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
+          evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
+          if (peek()) {
+            end = 'stopped';
+            break;
+          }
+          if (tr.steps === 0) break;
+        }
+        if (end !== 'stopped') {
+          end = await walkXZ(ctx, walk, wx, wz, 6, peek);
+          if (end === 'aborted') return interrupted();
+        }
+      }
       if (end === 'arrived' || end === 'stopped') {
         okLegs++;
         failedInRow = 0;
