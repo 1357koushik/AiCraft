@@ -259,6 +259,13 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} and no block to fill it`;
           continue;
         }
+        // A gap with nothing beside or under it to place against cannot be filled: another way (a level step, whose gap
+        // sits beside the floor the bot stands on). Seed 7's tunnels tried a step down over open air, failed the
+        // placement and gave up at their first step, and the search walked the cliff tops instead.
+        if (!isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && !floorSupport(blockAt, p.floor)) {
+          lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} with nothing to place against`;
+          continue;
+        }
         plan = p;
         used = h;
         break;
@@ -338,6 +345,11 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     prev = at;
   }
   return { steps: maxSteps, stop: 'limit' };
+}
+
+/** True when a block placed at `c` would have something solid under it or beside it to go against. */
+export function floorSupport(blockAt: BlockAtFn, c: Cell): boolean {
+  return [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].some(([ox, oy, oz]) => isSolid(blockAt(c.x + ox, c.y + oy, c.z + oz)));
 }
 
 /** True when a liquid touches the cell or any of its six neighbours. */

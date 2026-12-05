@@ -115,3 +115,13 @@ describe('tunnel steps onto magma', () => {
     expect('unsafe' in tunnelStep(rock, { x: 0, y: 20, z: 0 }, { dx: 0, dz: 1 }, 0)).toBe(false);
   });
 });
+
+describe('floorSupport', () => {
+  it('needs something solid under or beside a gap to place against', async () => {
+    const { floorSupport } = await import('../../src/skills/dig_stairs.js');
+    const air = () => ({ name: 'air', boundingBox: 'empty' });
+    expect(floorSupport(air, { x: 0, y: 0, z: 0 })).toBe(false);
+    const ledge = (x: number, y: number, z: number) => (x === -1 && y === 0 && z === 0 ? { name: 'netherrack', boundingBox: 'block' } : air());
+    expect(floorSupport(ledge, { x: 0, y: 0, z: 0 })).toBe(true);
+  });
+});
