@@ -664,6 +664,32 @@ export function forestWalkTarget(bot: any, walk: number): { x: number; z: number
   return best;
 }
 
+/**
+ * Below `below` health, heal before going on: seal in for a minute and a half (mining netherrack for the walls first
+ * when short of blocks in the Nether), then rest in the open if that did not do it. Travelling hurt killed seed
+ * 20261109 on its way along the fortress (blazes, 8 health down to dead) and seed 42 on its way to the warped forest
+ * (set alight on 6 health; water does not put fire out in the Nether).
+ */
+async function healIfLow(job: Job, below: number, where: string): Promise<void> {
+  const bot = job.ctx.bot;
+  if ((bot.health ?? 20) >= below || job.ctx.signal.aborted) return;
+  const nether = String((bot as any).game?.dimension ?? '').includes('nether');
+  if (nether && held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
+    try {
+      await acquire(job, 'netherrack', 16);
+    } catch (err) {
+      if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+    }
+  }
+  const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
+  let note = `shelter ${sh.status}`;
+  if ((bot.health ?? 20) < below) {
+    const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+    note += `, ${rest.message}`;
+  }
+  job.evidence.push(`healed ${where}: ${note}; health ${Math.round(bot.health ?? 0)}`);
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Blazes come from their spawner deep in a fortress; at the fortress's edge none came within 48 blocks (stage 4 on
@@ -681,6 +707,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const seen: Vec3[] = [bot.entity.position.clone()];
       const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
       for (let hop = 0; hop < 12 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
+        await healIfLow(job, 12, 'on the way along the fortress');
         const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 4000 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 36);
         const next = floors.map((b) => ({ b, d: Math.min(...seen.map((s) => s.distanceTo(b))) })).filter((x) => x.d > 12).sort((a, c) => a.b.distanceTo(bot.entity.position) - c.b.distanceTo(bot.entity.position))[0];
         if (!next) break;
@@ -772,6 +799,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const from = bot.entity.position.clone();
     for (const [dx, dz] of [[48, 0], [0, 48], [-48, 0], [0, -48], [48, 48], [-48, -48], [48, -48], [-48, 48]]) {
       if (probe || job.ctx.signal.aborted) break;
+      await healIfLow(job, 12, 'before a probe for the warped forest');
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, from.x + dx, from.z + dz, 6, () => Boolean(nearestBiomeXZ(bot, 'warped_forest', 192)));
       probe = nearestBiomeXZ(bot, 'warped_forest', 192);
       job.evidence.push(`probed ${dx} ${dz} for a warped forest: ${w}; ${probe ? `one at ${Math.floor(probe.x)} ${Math.floor(probe.z)}` : 'none loaded'}`);
@@ -782,7 +810,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     // Keep heading for it, tunnelling a stretch when the walk sticks: falling back to the open spiral, seed 42's stage 5
     // went the other way from the forest it had found and was knocked into the lava sea.
     for (let tries = 0; tries < 5 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
-      const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12));
+      await healIfLow(job, 12, 'on the way to the warped forest');
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12) || (bot.health ?? 20) < 10);
       job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
       if (w === 'arrived' || nyliumNear(12)) break;
       const me = bot.entity.position;
