@@ -24,6 +24,19 @@ export function coverCells(feet: Cell, from: { x: number; z: number }): [Cell, C
 
 const open = (b: any) => Boolean(b) && (b.name === 'air' || b.name === 'cave_air' || (b.boundingBox === 'empty' && !/water|lava|fire/.test(b.name)));
 
+/**
+ * True when at least one cover block toward `from` can be placed on solid ground (false over cliff edges so the bot
+ * shields instead of freezing unshielded for 1.5 s while placing 0 blocks, seed 7).
+ */
+export function hasCoverSupport(blockAt: (p: Vec3) => any, feet: Cell, from: { x: number; z: number }): boolean {
+  const [low, high] = coverCells(feet, from);
+  const lowAt = new Vec3(low.x, low.y, low.z);
+  const highAt = new Vec3(high.x, high.y, high.z);
+  const lowBlock = blockAt(lowAt);
+  if (open(lowBlock) && (blockAt(lowAt.offset(0, -1, 0)) as any)?.boundingBox === 'block') return true;
+  return lowBlock?.boundingBox === 'block' && open(blockAt(highAt)) && lowBlock?.boundingBox === 'block';
+}
+
 /** Places the cover; returns how many blocks went down. */
 export async function takeCover(bot: Bot, attacker: { position: Vec3 }): Promise<number> {
   const block = pickBridgeBlock(bagCounts(bot));

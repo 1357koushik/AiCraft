@@ -10,7 +10,7 @@ import { installBreathGuard, isBurning } from './breath_guard.js';
 import { techniquePillarUp } from '../actions/techniques.js';
 import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
-import { ARCHERS as COVER_FROM, takeCover } from './cover.js';
+import { ARCHERS as COVER_FROM, hasCoverSupport, takeCover } from './cover.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
@@ -1014,14 +1014,32 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     // An archer shooting from beyond sword reach: put two blocks between it and the bot, rather than stand in its fire.
     if (recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6) && bot.entity.onGround && Date.now() - lastCoverAt > 4000 && hasLineOfSight(bot, recentAttacker)) {
-      lastCoverAt = Date.now();
-      const archer = recentAttacker;
-      void act('cover', async () => {
-        const n = await takeCover(bot, archer);
-        onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${n} block(s) of cover` });
-        await bestWeaponInHand(bot);
-      });
-      return;
+      const canCover = hasCoverSupport((p) => bot.blockAt(p), pos.floored(), recentAttacker.position);
+      const hasShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+      if (canCover || hasShield) {
+        lastCoverAt = Date.now();
+        const archer = recentAttacker;
+        void act('cover', async () => {
+          if (canCover) {
+            const n = await takeCover(bot, archer);
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${n} block(s) of cover` });
+            await bestWeaponInHand(bot);
+          } else {
+            // Over a cliff edge where cover blocks have no floor: face the archer with the shield up so arrows cannot
+            // knock the bot off the rim (seed 7 shot off y=97 into lava while takeCover placed 0 blocks).
+            await bot.lookAt(archer.position.offset(0, 1.5, 0), true);
+            setShield(bot, true);
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks over a drop: blocking with shield` });
+            const until = Date.now() + 1200;
+            while (Date.now() < until && archer.isValid !== false && hasLineOfSight(bot, archer)) {
+              await bot.lookAt(archer.position.offset(0, 1.5, 0), true).catch(() => undefined);
+              await sleep(100);
+            }
+            setShield(bot, false);
+          }
+        });
+        return;
+      }
     }
     // Never the dragon: fight_dragon times its swings to its hurt window and stance; a reflex swing put the sword in the
     // hand mid-clutch once.
