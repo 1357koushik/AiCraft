@@ -720,6 +720,14 @@ export function atSpawnerFloor(pos: { x: number; y: number; z: number }, spawner
   return Math.hypot(pos.x - spawner.x, pos.y - spawner.y, pos.z - spawner.z) <= 8 && Math.abs(pos.y - spawner.y) <= 2;
 }
 
+/**
+ * True when rest by the spawner still left health below 14 and food below 18 (out of food to regenerate).
+ * Seed 20261109 reached 4 rods, ran out of its 8 meals, and looped sheltering/resting at 6 health and 17 food.
+ */
+export function outOfFoodToHeal(health: number, food: number): boolean {
+  return health < 14 && food < 18;
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Into the plan log as well as the evidence: a run stopped by a death keeps no evidence, and seed 20261109 stood 40 s
@@ -900,6 +908,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
           note(`rested by the spawner: ${rest.message}`);
+          if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+            throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
+          }
         }
       }
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of

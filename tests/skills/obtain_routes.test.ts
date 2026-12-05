@@ -124,4 +124,11 @@ describe('obtain routes', () => {
     expect(atSpawnerFloor({ x: -154, y: 76, z: -134 }, sp)).toBe(true);
     expect(atSpawnerFloor({ x: -146, y: 76, z: -136 }, sp)).toBe(false);
   });
+
+  it('detects when the bot is out of food to heal at the spawner', async () => {
+    const { outOfFoodToHeal } = await import('../../src/skills/obtain.js');
+    expect(outOfFoodToHeal(6, 17)).toBe(true);
+    expect(outOfFoodToHeal(6, 18)).toBe(false);
+    expect(outOfFoodToHeal(15, 17)).toBe(false);
+  });
 });
