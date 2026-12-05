@@ -290,6 +290,13 @@ describe('hunt with nothing spared', () => {
     expect(pickTargets(sheep, ['sheep'], me, me, 0, new Map(), 0, new Set()).targets.length).toBe(1);
     expect(pickTargets(sheep, ['sheep'], me, me, 1, new Map(), 0, new Set()).targets.length).toBe(0);
   });
+
+  it('stops a mob-drop hunt after consecutive unreachable give-ups without a kill', async () => {
+    const { shouldStopUnreachableHunt } = await import('../../src/skills/hunt.js');
+    expect(shouldStopUnreachableHunt(3, true)).toBe(false);
+    expect(shouldStopUnreachableHunt(4, true)).toBe(true);
+    expect(shouldStopUnreachableHunt(4, false)).toBe(false);
+  });
 });
 
 describe('gold for piglins', () => {

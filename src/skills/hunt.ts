@@ -73,9 +73,18 @@ const SWING_MS = 650;
 const ENGAGE_MS = 25000;
 /** Following a target this long without moving a block means the follow goal found no way: walk there instead. */
 const CHASE_STALL_MS = 6000;
-const IGNORE_MS = 40000;
+// 180 s (not 40 s): 6 unreachable endermen at 25 s each took 150 s, so 40 s expired mid-cycle and seed 42 looped for 8 min with 0 swings.
+const IGNORE_MS = 180000;
 const KILL_WINDOW_MS = 3000;
 const DROP_WAIT_MS = 700;
+
+/**
+ * True when a mob-drop hunt has given up on enough unreachable targets since its last kill to stop and let the
+ * caller walk to new ground rather than cycling the same unreachable mobs forever (stage 5 on seed 42).
+ */
+export function shouldStopUnreachableHunt(giveUpsSinceKill: number, mobDrops: boolean, limit = 4): boolean {
+  return mobDrops && giveUpsSinceKill >= limit;
+}
 
 /** Animals whose loot table drops `item` (from the game's loot tables), in HUNTABLE order. */
 export function animalsDropping(item: string): string[] {
@@ -242,7 +251,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     // entityDead (the death animation) arrives before entityGone; either counts, once.
     const onDeath = (e: any) => {
       if (!e || counted.has(e.id) || !(species as string[]).includes(e.name) || !swungRecently(e)) return;
-      countKill(e);
+      countKillAndReset(e);
     };
     // A creeper that explodes is removed without a death status, so one that vanishes with its fuse lit is not a kill.
     const fusingSeenAt = new Map<number, number>();
@@ -268,6 +277,12 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     let sparedSeen = 0;
     let noneSeenSince: number | null = null;
     let collected = 0;
+    let giveUpsSinceKill = 0;
+
+    const countKillAndReset = (e: any) => {
+      giveUpsSinceKill = 0;
+      countKill(e);
+    };
 
     const done = () => (args.item ? heldCount(ctx.bot, args.item) >= wantHeld : speciesKills() >= args.count);
     const gained = () => (args.item ? heldCount(ctx.bot, args.item) - startHeld : speciesKills());
@@ -333,7 +348,9 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
+          giveUpsSinceKill++;
           ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${(FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS) / 1000} s`);
+          if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
           continue;
         }
         const d = e.position.distanceTo(me);
@@ -381,7 +398,15 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
               stopPathfinder(ctx.bot);
               goalFor = null;
               const target = e.position.clone();
-              await goTo(ctx, new goals.GoalNear(Math.floor(target.x), Math.floor(target.y), Math.floor(target.z), 2), () => bot.entity.position.distanceTo(e.position), 8000, true);
+              const g = await goTo(ctx, new goals.GoalNear(Math.floor(target.x), Math.floor(target.y), Math.floor(target.z), 2), () => bot.entity.position.distanceTo(e.position), 8000, true);
+              if (!g.ok && e.isValid !== false && e.position.distanceTo(bot.entity.position) > SWING_REACH) {
+                ignored.set(e.id, Date.now() + IGNORE_MS);
+                engagedSince.delete(e.id);
+                giveUpsSinceKill++;
+                ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: ${g.reason}`);
+                if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
+                continue;
+              }
             }
             chaseFrom = bot.entity.position.clone();
             chaseSince = Date.now();

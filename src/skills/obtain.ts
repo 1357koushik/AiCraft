@@ -919,7 +919,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // In the Nether, stay in the warped forest: walk to its far side along a turning heading.
       const inForest = inNether ? forestWalkTarget(bot, walk) : null;
       if (inForest) [dx, dz] = [inForest.x - bot.entity.position.x, inForest.z - bot.entity.position.z];
-      const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < 40));
+      const walkState = { walked: 0, last: null };
+      const w = await walkXZ(job.ctx, walkState, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () =>
+        Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < (walkState.walked >= 20 ? 36 : 14))
+      );
       note(`walked ${dx} ${dz} looking for endermen: ${w}`);
       const left = need - (held(bot, [item]) - start);
       // Back to health before the next round: endermen hit hard, and one night of rounds back to back killed the bot
