@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered, shouldFleeUnarmed, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, setCornered, shouldFleeUnarmed, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -106,5 +106,10 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
       return { name: 'water', boundingBox: 'empty' };
     };
     expect(findOpenWaterSurface(at, 0, 61, 0, 2)).toEqual({ x: 1, z: 0 });
+  });
+
+  it('uses a shorter stall threshold against a lit creeper so knockback acts before its 1.5 s fuse detonates', () => {
+    expect(fleeStallThreshold(true)).toEqual({ stallMs: 600, minBlocks: 0.8 });
+    expect(fleeStallThreshold(false)).toEqual({ stallMs: 1500, minBlocks: 1.5 });
   });
 });

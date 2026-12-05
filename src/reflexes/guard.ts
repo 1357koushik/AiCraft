@@ -361,17 +361,21 @@ export function setCornered(ms: number): void {
   corneredUntil = Date.now() + ms;
 }
 
+/** Stall window before `moveAwayFrom` concludes it is cornered: shorter for a 1.5 s creeper fuse so knockback still acts in time (seed 20261109). */
+export function fleeStallThreshold(fusingExplosion: boolean): { stallMs: number; minBlocks: number } {
+  return fusingExplosion ? { stallMs: 600, minBlocks: 0.8 } : { stallMs: 1500, minBlocks: 1.5 };
+}
+
 /**
- * Runs away from `from`. False when it could not get away: under 1.5 blocks moved in any 1.5 s of the run (seed
- * 20261109 ran four blocks from a wither skeleton, stuck in a fortress corridor and was hit to death there).
+ * Runs away from `from`. False when it could not get away within `stall`.
  */
-async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean): Promise<boolean> {
+async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean, stall = fleeStallThreshold(false)): Promise<boolean> {
   const until = Date.now() + ms;
   let mark = bot.entity.position.clone();
   let markAt = Date.now();
   while (Date.now() < until && !shouldStop()) {
-    if (Date.now() - markAt > 1500) {
-      if (bot.entity.position.distanceTo(mark) < 1.5) {
+    if (Date.now() - markAt > stall.stallMs) {
+      if (bot.entity.position.distanceTo(mark) < stall.minBlocks) {
         setShield(bot, false);
         bot.clearControlStates();
         return false;
@@ -932,8 +936,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       // Run until clear of the range that called the emergency, with a margin: hurt, that range is 8, and a run that
       // stopped at 6.5 started again at once, a few blocks at a time, until the creeper caught seed 42 on 5.6 health.
       const clearAt = (bot.health ?? 20) <= 8 ? 10 : 6.5;
+      const stall = fleeStallThreshold(creeperFusing(bomb));
       void act('flee', async () => {
-        const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12);
+        const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12, stall);
         // Cornered with the creeper at arm's length: hit it, which knocks it back out of its fuse range. Seed 42 ran 45
         // blocks into a corner, stood there 15 s with the run starting over and over, and was blown up.
         if (!away && bomb.isValid !== false && bomb.position.distanceTo(bot.entity.position) <= 4) {
