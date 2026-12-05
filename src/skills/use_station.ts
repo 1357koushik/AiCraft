@@ -137,6 +137,8 @@ const FUEL_EXACT: Record<string, number> = {
 };
 const NON_FUEL_WOODS = /^(crimson|warped)_/;
 const STATION_FUELS = new Set(['crafting_table', 'chest', 'trapped_chest', 'bookshelf']);
+/** Fuels kept for recipe progression rather than burned automatically as furnace fuel (seed 42 burned blaze rods smelting gold). */
+const RESERVED_AUTO_FUELS = new Set(['blaze_rod']);
 
 export function burnTicks(name: string): number {
   if (FUEL_EXACT[name] !== undefined) return FUEL_EXACT[name];
@@ -154,11 +156,9 @@ function bag(bot: Bot): Record<string, number> {
   return bagCounts(bot);
 }
 
-/** Held fuels in the order they should be used: one that covers the whole job alone (the weakest such), then the rest weakest first. */
-function fuelOrder(bot: Bot, args: UseStationArgs, needTicks: number): string[] {
-  const held = bag(bot);
-  if (args.fuel) return [args.fuel];
-  const names = Object.keys(held).filter((n) => burnTicks(n) > 0 && n !== args.input && n !== args.output);
+/** Pure order in which held items may be burned automatically (excludes progression items like blaze_rod). */
+export function autoFuelOrder(held: Record<string, number>, needTicks: number, excludeInput?: string, excludeOutput?: string): string[] {
+  const names = Object.keys(held).filter((n) => burnTicks(n) > 0 && !RESERVED_AUTO_FUELS.has(n) && n !== excludeInput && n !== excludeOutput);
   // Shortest-burning first, but sticks last of all: they make tools, and burned first they left stage 2 on seed 7
   // without the two its diamond pickaxe needed, deep down with no tree in reach.
   // Stations (a table, a chest) only when nothing else burns.
@@ -166,6 +166,12 @@ function fuelOrder(bot: Bot, args: UseStationArgs, needTicks: number): string[] 
   names.sort((a, b) => kept(a) - kept(b) || Number(a === 'stick') - Number(b === 'stick') || burnTicks(a) - burnTicks(b));
   const single = names.find((n) => held[n] * burnTicks(n) >= needTicks);
   return single ? [single, ...names.filter((n) => n !== single)] : names;
+}
+
+/** Held fuels in the order they should be used: one that covers the whole job alone (the weakest such), then the rest weakest first. */
+function fuelOrder(bot: Bot, args: UseStationArgs, needTicks: number): string[] {
+  if (args.fuel) return [args.fuel];
+  return autoFuelOrder(bag(bot), needTicks, args.input, args.output);
 }
 
 // ---------------------------------------------------------------------------------------------

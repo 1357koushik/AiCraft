@@ -44,9 +44,9 @@ type ObtainArgs = z.infer<typeof Args>;
 
 const MAX_DEPTH = 12;
 const MAX_STEPS = 64;
-const FUELS = ['coal', 'charcoal', 'coal_block', 'blaze_rod', 'lava_bucket', 'dried_kelp_block'];
-/** Burnable things not kept for their use: the table and chests are stations, not fuel. */
-const KEPT_BURNABLE = new Set(['crafting_table', 'chest', 'trapped_chest', 'bookshelf']);
+const FUELS = ['coal', 'charcoal', 'coal_block', 'lava_bucket', 'dried_kelp_block'];
+/** Burnable things not kept for their use: blaze rods, tables, and chests are never spent as furnace fuel. */
+const KEPT_BURNABLE = new Set(['blaze_rod', 'crafting_table', 'chest', 'trapped_chest', 'bookshelf']);
 
 interface Job {
   ctx: SkillContext;
