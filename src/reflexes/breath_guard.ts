@@ -4,6 +4,7 @@ import { Vec3 } from 'vec3';
 import { body } from './body.js';
 import { noFloorColumn, BlockAt } from './void_guard.js';
 import { FluidBlockAt, fluidAimPoint } from '../skills/fluid_aim.js';
+import { besideDrop } from '../skills/world.js';
 
 /**
  * Dragon breath: the lingering purple cloud (an area_effect_cloud) the dragon leaves with its fireball and breathes
@@ -337,6 +338,23 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     }
     return true;
   };
+  const stepOffRim = async () => {
+    const f = bot.entity.position.floored();
+    if (!besideDrop(bot, f)) return;
+    const solid = (x: number, y: number, z: number) => (bot.blockAt(new Vec3(x, y, z)) as any)?.boundingBox === 'block';
+    const open = (x: number, y: number, z: number) => !solid(x, y, z) && !solid(x, y + 1, z) && !/lava|fire/.test(bot.blockAt(new Vec3(x, y, z))?.name ?? '');
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const c = { x: f.x + dx, y: f.y, z: f.z + dz };
+      if (!solid(c.x, c.y - 1, c.z) || !open(c.x, c.y, c.z) || besideDrop(bot, c)) continue;
+      onEvent({ reflex: 'breath', detail: `beside a drop with a ghast charging: stepping away to ${c.x} ${c.y} ${c.z}` });
+      await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
+      bot.setControlState('forward', true);
+      const until = Date.now() + 700;
+      while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
+      bot.clearControlStates();
+      return;
+    }
+  };
   const blockGhast = async (ghast: any) => {
     running = true;
     body.takeover('breath');
@@ -348,6 +366,9 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         // nothing to stop
       }
       bot.clearControlStates();
+      // Beside a drop, a step away from it first: a blocked fireball still explodes at the bot and throws it, and seed 7
+      // went off the same rim into the lava sea that way with the shield up.
+      await stepOffRim();
       await bot.lookAt(ghast.position.offset(0, 2, 0), true);
       bot.activateItem(true);
       const until = Date.now() + 3000;

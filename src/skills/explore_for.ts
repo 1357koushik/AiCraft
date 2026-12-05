@@ -586,7 +586,10 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           const before = me2.clone();
           const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y, z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 80);
           walk.walked += bot.entity.position.distanceTo(before);
-          if (t === 0 || tr.stop !== 'arrived') evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
+          if (t === 0 || tr.stop !== 'arrived') {
+            evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps${tr.detail ? ` (${tr.detail})` : ''}`);
+            if (tr.stop !== 'arrived') ctx.log(`[explore_for] tunnel toward ${Math.floor(wx)} ${Math.floor(wz)} ${tr.stop} after ${tr.steps} steps${tr.detail ? `: ${tr.detail}` : ''}`);
+          }
           if (peek()) {
             end = 'stopped';
             break;
