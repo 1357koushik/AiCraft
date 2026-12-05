@@ -695,10 +695,28 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 12) {
       void act('drowning', async () => {
         const until = Date.now() + 8000;
+        let lastY = bot.entity.position.y;
+        let stillSince = Date.now();
         while (Date.now() < until && underWater(eyeIn())) {
           await bot.look(bot.entity.yaw, Math.PI / 2, true);
           bot.setControlState('jump', true);
           await sleep(100);
+          // Not rising: a block over the head (seed 20261109 went under water after an iron ore below a ledge and drowned
+          // swimming up into it for 20 s). Dig it out.
+          if (bot.entity.position.y > lastY + 0.1) {
+            lastY = bot.entity.position.y;
+            stillSince = Date.now();
+          } else if (Date.now() - stillSince > 800) {
+            const over = bot.blockAt(bot.entity.position.offset(0, 2, 0));
+            if (over && over.boundingBox === 'block' && !/bedrock|obsidian/.test(over.name)) {
+              try {
+                await bot.dig(over, true);
+              } catch {
+                // try again next round
+              }
+            }
+            stillSince = Date.now();
+          }
         }
         // Breathe before handing back: a moment at the surface fills the air again.
         const breathe = Date.now() + 2000;
