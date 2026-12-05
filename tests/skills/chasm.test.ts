@@ -30,11 +30,12 @@ describe('crossesChasm', () => {
   it('is false on flat ground', () => {
     expect(crossesChasm(bot(1000, 1001), 80, 0)).toBe(false);
   });
-  it('stops skipping legs once 4 in a row cross a chasm and guides Nether tunnels to y 42..52', () => {
+  it('stops skipping legs once 4 in a row cross a chasm and keeps Nether tunnels in y 42..96', () => {
     expect(shouldSkipChasmLeg(true, true, 0)).toBe(true);
     expect(shouldSkipChasmLeg(true, true, 3)).toBe(true);
     expect(shouldSkipChasmLeg(true, true, 4)).toBe(false);
-    expect(netherTunnelY(79)).toBe(52);
+    expect(netherTunnelY(105)).toBe(96);
+    expect(netherTunnelY(79)).toBe(79);
     expect(netherTunnelY(47)).toBe(47);
     expect(netherTunnelY(35)).toBe(42);
   });

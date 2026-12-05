@@ -47,7 +47,7 @@ const LEG = 56;
 /** Longest walk is this many times maxDistance. */
 const WALK_BUDGET_FACTOR = 8;
 /** Legs in a row that could not be walked before the search stops as unreachable. */
-const MAX_FAILED_LEGS = 6;
+const MAX_FAILED_LEGS = 10;
 
 // ---------------------------------------------------------------------------------------------
 // Pure parts (unit tested)
@@ -175,9 +175,9 @@ export function crossesChasm(bot: Bot, x: number, z: number): boolean {
   return false;
 }
 
-/** Target Y for Nether exploration tunnels: safely inside rock above the y=31 lava sea rather than cliff tops (seed 7). */
+/** Target Y for Nether exploration tunnels: stay at the rock layer y=42..96 without diving through cliff bottoms into chasms (seed 7). */
 export function netherTunnelY(currentY: number): number {
-  return Math.min(52, Math.max(42, Math.floor(currentY)));
+  return Math.min(96, Math.max(42, Math.floor(currentY)));
 }
 
 /**
