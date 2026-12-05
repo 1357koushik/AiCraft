@@ -302,6 +302,21 @@ describe('hunt with nothing spared', () => {
     expect(shouldStopUnreachableDrops(3, true)).toBe(true);
     expect(shouldStopUnreachableDrops(3, false)).toBe(false);
   });
+
+  it('gaze-pulls an isolated unreachable enderman in line of sight once, nudged off pitch 0', async () => {
+    const { shouldGazePullEnderman, endermanEyePoint } = await import('../../src/skills/hunt.js');
+    const { Vec3 } = await import('vec3');
+    const me = new Vec3(0, 60, 0);
+    const far = { id: 1, name: 'enderman', position: new Vec3(12, 56, 0), height: 2.9, isValid: true };
+    const close = { id: 2, name: 'enderman', position: new Vec3(2.5, 60, 0), height: 2.9, isValid: true };
+    expect(shouldGazePullEnderman(far, me, true, false)).toBe(true);
+    expect(shouldGazePullEnderman(far, me, false, false)).toBe(false);
+    expect(shouldGazePullEnderman(far, me, true, true)).toBe(false);
+    expect(shouldGazePullEnderman(close, me, true, false)).toBe(false);
+    // Dead-level enderman eye (me.y + 1.62 === enderman.y + 2.552 when dy ~ -0.932) is nudged off pitch 0.
+    const level = { position: new Vec3(10, 60 + 1.62 - 2.9 * 0.88, 0), height: 2.9 };
+    expect(Math.abs(endermanEyePoint(level, me).y - (me.y + 1.62))).toBeGreaterThanOrEqual(0.02);
+  });
 });
 
 describe('gold for piglins', () => {

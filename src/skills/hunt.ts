@@ -10,7 +10,7 @@ import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './con
 import { pickUpDrops } from './collect_drops.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, goTo, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
-import { hasBowAndArrows, hasLineOfSight, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
+import { hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
 
 /**
@@ -93,6 +93,23 @@ export function shouldStopUnreachableHunt(giveUpsSinceKill: number, mobDrops: bo
  */
 export function shouldStopUnreachableDrops(unreachableStreak: number, hasItem: boolean, limit = 3): boolean {
   return hasItem && unreachableStreak >= limit;
+}
+
+/**
+ * True when an enderman is out of sword reach across a ledge with eye line-of-sight and has not yet been
+ * gaze-pulled in this hunt (seed 42 stage 5 stalled above warped forest shelves because installEndermanGaze avoids eyes).
+ */
+export function shouldGazePullEnderman(mob: { name?: string; position: Vec3; isValid?: boolean }, me: Vec3, hasEyeLos: boolean, alreadyPulled: boolean): boolean {
+  if (mob.name !== 'enderman' || mob.isValid === false || !hasEyeLos || alreadyPulled) return false;
+  const d = mob.position.distanceTo(me);
+  return d > SWING_REACH && d <= 28;
+}
+
+/** Eye target for an enderman, nudged off dead-level pitch so installEndermanGaze lets the look through. */
+export function endermanEyePoint(mob: { position: Vec3; height?: number }, me: Vec3): Vec3 {
+  let y = mob.position.y + (mob.height ?? 2.9) * 0.88;
+  if (Math.abs(y - (me.y + 1.62)) < 0.02) y += 0.04;
+  return new Vec3(mob.position.x, y, mob.position.z);
 }
 
 /** Animals whose loot table drops `item` (from the game's loot tables), in HUNTABLE order. */
@@ -278,6 +295,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
 
     const ignored = new Map<number, number>();
     const engagedSince = new Map<number, number>();
+    const gazePulled = new Set<number>();
     let lastSwing = 0;
     let backoffUntil = 0;
     let goalFor: number | null = null;
@@ -297,6 +315,25 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     const done = () => (args.item ? heldCount(ctx.bot, args.item) >= wantHeld : speciesKills() >= args.count);
     const gained = () => (args.item ? heldCount(ctx.bot, args.item) - startHeld : speciesKills());
     const unit = args.item ?? `${args.animal} kill(s)`;
+
+    const tryGazePull = async (e: any): Promise<boolean> => {
+      const eyeTarget = endermanEyePoint(e, bot.entity.position);
+      const eyeLos = typeof bot.blockAt === 'function' ? hasLineOfSightAt((p: Vec3) => bot.blockAt(p), bot.entity.position.offset(0, 1.62, 0), eyeTarget) : true;
+      if (!shouldGazePullEnderman(e, bot.entity.position, eyeLos, gazePulled.has(e.id))) return false;
+      gazePulled.add(e.id);
+      stopPathfinder(ctx.bot);
+      goalFor = null;
+      const before = e.position.distanceTo(bot.entity.position);
+      const until = Date.now() + 1800;
+      while (Date.now() < until && !ctx.signal.aborted && !body.reflexActive && e.isValid !== false) {
+        if (e.position.distanceTo(bot.entity.position) <= SWING_REACH + 1.5) break;
+        await bot.lookAt(endermanEyePoint(e, bot.entity.position), true);
+        await sleep(180);
+      }
+      engagedSince.set(e.id, Date.now());
+      ctx.log(`[hunt] gaze-pulled enderman ${e.id} (${before.toFixed(1)}m -> ${e.position.distanceTo(bot.entity.position).toFixed(1)}m)`);
+      return true;
+    };
 
     const cleanup = () => {
       bot.attack = originalAttack;
@@ -359,6 +396,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         const e = c.targets[0];
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
         if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
+          if (await tryGazePull(e)) continue;
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
           giveUpsSinceKill++;
@@ -413,6 +451,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
               const target = e.position.clone();
               const g = await goTo(ctx, new goals.GoalNear(Math.floor(target.x), Math.floor(target.y), Math.floor(target.z), 2), () => bot.entity.position.distanceTo(e.position), 8000, true);
               if (!g.ok && e.isValid !== false && e.position.distanceTo(bot.entity.position) > SWING_REACH) {
+                if (await tryGazePull(e)) {
+                  chaseFrom = bot.entity.position.clone();
+                  chaseSince = Date.now();
+                  continue;
+                }
                 ignored.set(e.id, Date.now() + IGNORE_MS);
                 engagedSince.delete(e.id);
                 giveUpsSinceKill++;
