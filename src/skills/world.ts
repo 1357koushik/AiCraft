@@ -190,6 +190,11 @@ let allowPillar = false;
 export function setAllowPillar(on: boolean): void {
   allowPillar = on;
 }
+let allowPortal = false;
+/** Lets the pathfinder walk into nether/end portal blocks during deliberate portal traversal only. */
+export function setAllowPortal(on: boolean): void {
+  allowPortal = on;
+}
 /** Extra path cost for a block under the walk floor. */
 export const BELOW_FLOOR_COST = 40;
 /** Blocks piglins guard: breaking one angers every piglin that sees it. */
@@ -251,7 +256,7 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   const bot: any = ctx.bot;
   if (!bot.pathfinder) return { ok: false, reason: 'error', detail: 'pathfinder plugin not loaded' };
   if (ctx.signal.aborted) return { ok: false, reason: 'aborted' };
-  const movements = updatePathfinderMovements(ctx.bot, { allowPillaring: allowPillar });
+  const movements = updatePathfinderMovements(ctx.bot, { allowPillaring: allowPillar, allowPortal });
   if (movements) movements.canDig = canDig;
   // No bridging over the Nether's drops: seed 7's stage 4 bridged out at y 80 over the lava sea, a placement one block
   // down did not take, and it walked off onto nothing (55 blocks into the lava). Blocks are placed there only when

@@ -8,7 +8,7 @@ import { BlockAtFn, digStairsUp, equipFastest, skyAbove, tunnelToward } from './
 import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
-import { sleep } from './world.js';
+import { setAllowPortal, sleep } from './world.js';
 
 /**
  * portal: build and light a Nether portal (4x5 minimum-10 obsidian frame, verified by live `nether_portal`
@@ -411,14 +411,19 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         bot.clearControlStates();
       }
     };
-    await stepIntoPortal();
-    evidence.push(`walked into the portal (${inPortal() ? 'in it' : 'still outside'})`);
-    const deadline = Date.now() + 25000;
-    while (Date.now() < deadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
-      if (needsPortalReentry(inPortal(), body.reflexActive)) {
-        await stepIntoPortal();
+    setAllowPortal(true);
+    try {
+      await stepIntoPortal();
+      evidence.push(`walked into the portal (${inPortal() ? 'in it' : 'still outside'})`);
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
+        if (needsPortalReentry(inPortal(), body.reflexActive)) {
+          await stepIntoPortal();
+        }
+        await sleep(250);
       }
-      await sleep(250);
+    } finally {
+      setAllowPortal(false);
     }
     const endDim = String(bot.game?.dimension ?? '');
     evidence.push(`dimension ${startDim} -> ${endDim}`);

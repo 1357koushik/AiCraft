@@ -56,7 +56,7 @@ export function isSafeScaffoldingItem(item: any, bot?: Bot): boolean {
  * Dynamically updates the pathfinder Movements instance with blocks currently in inventory,
  * enabling automatic 1x1 tower pillaring, bridging across gaps, and digging obstacles.
  */
-export function updatePathfinderMovements(bot: Bot, options?: { allowPillaring?: boolean }): Movements | null {
+export function updatePathfinderMovements(bot: Bot, options?: { allowPillaring?: boolean; allowPortal?: boolean }): Movements | null {
   if (!bot || !(bot as any).pathfinder || !bot.registry) return null;
   let move: Movements = (bot as any).pathfinder?.movements;
   if (!move) {
@@ -100,6 +100,15 @@ export function updatePathfinderMovements(bot: Bot, options?: { allowPillaring?:
     } else {
       if (water) move.blocksToAvoid?.delete(water.id);
       if (flowingWater) move.blocksToAvoid?.delete(flowingWater.id);
+    }
+
+    // Never walk accidentally into portals during normal travel/hunting (stage 4 seed 20261109 walked back into the Nether mid-hunt).
+    for (const pName of ['nether_portal', 'end_portal']) {
+      const pb = bot.registry.blocksByName[pName];
+      if (!pb) continue;
+      move.blocksCantBreak?.add(pb.id);
+      if (options?.allowPortal) move.blocksToAvoid?.delete(pb.id);
+      else move.blocksToAvoid?.add(pb.id);
     }
   }
 

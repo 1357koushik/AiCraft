@@ -392,6 +392,8 @@ describe('Autonomous Physical Techniques & Macros', () => {
           magma_block: { id: 102 },
           sweet_berry_bush: { id: 103 },
           cactus: { id: 104 },
+          nether_portal: { id: 105 },
+          end_portal: { id: 106 },
         },
       },
       pathfinder: {
@@ -408,6 +410,9 @@ describe('Autonomous Physical Techniques & Macros', () => {
     expect(movements.scafoldingBlocks).toContain(20);
     expect(movements.blocksToAvoid.has(102)).toBe(true); // magma_block
     expect(movements.blocksToAvoid.has(103)).toBe(true); // sweet_berry_bush
+    expect(movements.blocksToAvoid.has(105)).toBe(true); // nether_portal
+    expect(movements.blocksToAvoid.has(106)).toBe(true); // end_portal
+    expect(updatePathfinderMovements(mockBot, { allowPortal: true })?.blocksToAvoid.has(105)).toBe(false);
   });
 
   it('strictly excludes redstone, torches, non-solid items, and gravity blocks from scaffolding', () => {

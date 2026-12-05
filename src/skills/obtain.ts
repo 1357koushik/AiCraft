@@ -476,7 +476,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`mushroom stew fell short: ${err.message}`);
     }
   }
-  if (held(bot, MEALS) < target) throw new ObtainStop(`Could only make ${count - (target - held(bot, MEALS))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
+  if (held(bot, MEALS) < target) throw new ObtainStop(`Could only make ${Math.max(0, count - (target - held(bot, MEALS)))} of ${count} cooked meat: not enough farm animals found.`, 'not_found_nearby', 'look for animals further off');
 }
 
 /** Buckets filled at a source block, by the fluid they take. */
