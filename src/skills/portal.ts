@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
+import { body } from '../reflexes/body.js';
 import { equipItem } from './equip.js';
 import { BlockAtFn, digStairsUp, equipFastest, skyAbove, tunnelToward } from './dig_stairs.js';
 import { travel } from './go_to.js';
@@ -28,6 +29,11 @@ const SCAFFOLDS = ['cobblestone', 'cobbled_deepslate', 'dirt', 'netherrack', 'st
 function findScaffold(bot: Bot): string | null {
   const bag = bagCounts(bot);
   return SCAFFOLDS.find((n) => (bag[n] ?? 0) >= 3) ?? null;
+}
+
+/** True when standing outside the portal while idle so `enter_*` walks back in after a reflex push-off (seed 7). */
+export function needsPortalReentry(inPortalNow: boolean, waitingOnReflex: boolean): boolean {
+  return !inPortalNow && !waitingOnReflex;
 }
 
 /** Minimum 10-obsidian 4x5 Nether portal frame (2x3 interior air) along X at base `(x, y, z)`. */
@@ -392,20 +398,26 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       await sleep(1000);
       evidence.push(`stepped out of the portal first (${inPortal() ? 'still in it' : 'out'})`);
     }
-    await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
-    // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
-    // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
-    if (!inPortal()) {
-      const mid = portal.position.offset(0.5, 0, 0.5);
-      await bot.lookAt(mid.offset(0, 1.6, 0), true);
-      bot.setControlState('forward', true);
-      const until = Date.now() + 2000;
-      while (Date.now() < until && !inPortal() && !ctx.signal.aborted) await sleep(50);
-      bot.clearControlStates();
-      evidence.push(`walked into the portal by hand (${inPortal() ? 'in it' : 'still outside'})`);
-    }
-    const deadline = Date.now() + 15000;
+    const stepIntoPortal = async () => {
+      await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
+      // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
+      // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
+      if (!inPortal() && !body.reflexActive) {
+        const mid = portal.position.offset(0.5, 0, 0.5);
+        await bot.lookAt(mid.offset(0, 1.6, 0), true);
+        bot.setControlState('forward', true);
+        const until = Date.now() + 2000;
+        while (Date.now() < until && !inPortal() && !body.reflexActive && !ctx.signal.aborted) await sleep(50);
+        bot.clearControlStates();
+      }
+    };
+    await stepIntoPortal();
+    evidence.push(`walked into the portal (${inPortal() ? 'in it' : 'still outside'})`);
+    const deadline = Date.now() + 25000;
     while (Date.now() < deadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
+      if (needsPortalReentry(inPortal(), body.reflexActive)) {
+        await stepIntoPortal();
+      }
       await sleep(250);
     }
     const endDim = String(bot.game?.dimension ?? '');

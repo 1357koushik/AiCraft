@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findPortalSite, portalSiteDig } from '../../src/skills/portal.js';
+import { findPortalSite, portalSiteDig, needsPortalReentry } from '../../src/skills/portal.js';
 
 type B = { name: string; boundingBox?: string } | null;
 const stone = { name: 'stone', boundingBox: 'block' };
@@ -45,5 +45,11 @@ describe('portal site', () => {
     const blockAt = world({ '3,64,0': { name: 'obsidian', boundingBox: 'block' }, '2,64,0': { name: 'dirt', boundingBox: 'block' } });
     // Base (2,64,0): (3,64,0) is a frame cell (bottom row), (2,64,0) is a corner: one block to dig.
     expect(portalSiteDig(blockAt, { x: 2, y: 64, z: 0 }, feet)).toBe(1);
+  });
+
+  it('walks back into the portal if pushed out by a reflex while idle', () => {
+    expect(needsPortalReentry(false, false)).toBe(true);
+    expect(needsPortalReentry(true, false)).toBe(false);
+    expect(needsPortalReentry(false, true)).toBe(false);
   });
 });
