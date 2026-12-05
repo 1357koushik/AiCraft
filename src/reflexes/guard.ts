@@ -295,9 +295,28 @@ function fuseLitNear(bot: Bot, range: number): boolean {
   return Object.values(bot.entities).some((e) => e !== bot.entity && e.position && e.name === 'creeper' && creeperFusing(e) && e.position.distanceTo(bot.entity.position) <= range);
 }
 
-async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean): Promise<void> {
+/**
+ * Until when the bot counts as cornered: a flee that could not get away (every way a ledge, or held at one). Fights
+ * then go on to the usual low mark rather than break off at 12 for a run that cannot happen: seed 42's stage 5 broke
+ * off from a hoglin at 12, could not pillar or run on a Nether ledge, and stood still for five seconds while it died.
+ */
+let corneredUntil = 0;
+export const isCornered = (): boolean => Date.now() < corneredUntil;
+export function setCornered(ms: number): void {
+  corneredUntil = Date.now() + ms;
+}
+
+/** Runs away from `from`. False when it could not get away: under 1.5 blocks moved in the first 1.5 s. */
+async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean): Promise<boolean> {
   const until = Date.now() + ms;
+  const start = bot.entity.position.clone();
+  const checkAt = Date.now() + 1500;
   while (Date.now() < until && !shouldStop()) {
+    if (Date.now() > checkAt && bot.entity.position.distanceTo(start) < 1.5) {
+      setShield(bot, false);
+      bot.clearControlStates();
+      return false;
+    }
     const me = bot.entity.position;
     const away = me.minus(from);
     const dir = safeAwayDir(bot, new Vec3(away.x, 0, away.z));
@@ -318,6 +337,7 @@ async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => 
   }
   setShield(bot, false);
   bot.clearControlStates();
+  return true;
 }
 
 /** Mob health at or below which even bare fists finish the job quickly enough to be worth it. */
@@ -394,7 +414,7 @@ export const HARD_HITTERS = /^(hoglin|zoglin|piglin_brute|wither_skeleton)$/;
  */
 export function fightBreakHealth(bot: Bot, target: Entity): number {
   const me = bot.entity?.position;
-  if (!me) return 0;
+  if (!me || isCornered()) return 0;
   const brute = (n?: string) => HARD_HITTERS.test(n ?? '');
   if (brute(target.name)) return 12;
   let close = 0;
@@ -750,11 +770,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       // Run until clear of the range that called the emergency, with a margin: hurt, that range is 8, and a run that
       // stopped at 6.5 started again at once, a few blocks at a time, until the creeper caught seed 42 on 5.6 health.
       const clearAt = (bot.health ?? 20) <= 8 ? 10 : 6.5;
-      void act('flee', async () => moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12));
+      void act('flee', async () => void (await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12)));
       return;
     }
     if (threat && threat.name !== 'creeper' && FLEE_FROM.has(threat.name!) && threat.position.distanceTo(pos) < 7) {
-      void act('flee', async () => moveAwayFrom(bot, threat.position, 4000, () => threat.isValid === false || threat.position.distanceTo(bot.entity.position) > 12));
+      void act('flee', async () => void (await moveAwayFrom(bot, threat.position, 4000, () => threat.isValid === false || threat.position.distanceTo(bot.entity.position) > 12)));
       return;
     }
     // Low on health with the nearest mob still a few blocks off: eat first, then deal with it (fleeing never heals).
@@ -805,12 +825,16 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       lastPillarAt = Date.now();
       void act('pillar', async () => {
         const r = await techniquePillarUp(bot, 3);
-        onEvent({ reflex: 'pillar', detail: `${from.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}`}` });
+        onEvent({ reflex: 'pillar', detail: `${from.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
       });
       return;
     }
-    if (bot.health <= (brute(from) ? 12 : 6) && from && !ranged(from)) {
-      void act('flee', async () => moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16));
+    if (bot.health <= (brute(from) && !isCornered() ? 12 : 6) && from && !ranged(from)) {
+      void act('flee', async () => {
+        if (await moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16)) return;
+        setCornered(15000);
+        onEvent({ reflex: 'flee', detail: `cornered by ${from.name} at ${Math.round(bot.health)} health: fighting back` });
+      });
       return;
     }
 
@@ -836,7 +860,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Bare fists do 1 damage: a brawl with a healthy zombie only trades the bot's health for nothing (shelter_adjacent
     // seed 42 lost 12 hp punching for 15 s before the shelter even started). Step away instead.
     if (fightTarget && !body.holdFight && !worthBrawling(hasFightingItem(bot), fightTarget)) {
-      void act('flee', async () => moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10));
+      void act('flee', async () => void (await moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10)));
       return;
     }
     if (fightTarget && !body.holdFight) {

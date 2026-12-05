@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { fightBreakHealth } from '../../src/reflexes/guard.js';
+import { fightBreakHealth, setCornered } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -33,5 +33,15 @@ describe('fightBreakHealth with wither skeletons', () => {
   it('breaks at 12 against a wither skeleton', () => {
     const w = mob(1, 'wither_skeleton', 2);
     expect(fightBreakHealth(botWith([w]), w as any)).toBe(12);
+  });
+});
+
+describe('fightBreakHealth when cornered', () => {
+  it('fights on against a hoglin when a flee could not get away', () => {
+    const h = mob(1, 'hoglin', 2);
+    setCornered(10000);
+    expect(fightBreakHealth(botWith([h]), h as any)).toBe(0);
+    setCornered(-1);
+    expect(fightBreakHealth(botWith([h]), h as any)).toBe(12);
   });
 });
