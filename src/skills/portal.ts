@@ -273,6 +273,17 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const startDim = String(bot.game?.dimension ?? '');
     // Back to the portal the bot came out of in this dimension when none is near (a food trip walked it away).
     const back = cameOutAt.get(dimOf(bot));
+    // Up to the sky first in the overworld when under rock: seed 42's gold mining ended at y 23, 130 blocks from its
+    // portal, and every walk and tunnel back stuck at once.
+    if (blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && String(bot.game?.dimension ?? '').includes('overworld')) {
+      const bAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+      const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+      for (const [dx, dz] of [[back.x - bot.entity.position.x, back.z - bot.entity.position.z], [1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        if (skyAbove(bAt, feet()) || ctx.signal.aborted) break;
+        const up = await digStairsUp(ctx, { x: bot.entity.position.x + Math.sign(dx) * 64, z: bot.entity.position.z + Math.sign(dz) * 64 }, 200, true);
+        evidence.push(`dug stairs up before walking back to the portal: ${up.stop} after ${up.steps} steps, now at y ${feet().y}`);
+      }
+    }
     // Up to three walks: seed 42's shield trip ended out of sight of the portal and one walk did not bring it back.
     for (let tries = 0; tries < 3 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
       const r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
