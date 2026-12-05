@@ -274,6 +274,25 @@ function setShield(bot: Bot, up: boolean): void {
   }
 }
 
+/** Melee mobs whose blows are worth taking on the shield between swings. */
+const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindicator)$/;
+
+/**
+ * Against a hard-hitting melee mob at arm's length, the shield is up between swings and down for the swing: up from
+ * 150 ms after a swing until 200 ms before the next one is due (`swingMs` apart). Endermen hit seed 42 for about 4 a
+ * blow through iron, two at once.
+ */
+export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number): void {
+  const d = target.position.distanceTo(bot.entity.position);
+  const since = Date.now() - lastSwing;
+  setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 150 && since < swingMs - 200);
+}
+
+/** Lowers the shield if it is up. */
+export function lowerShield(bot: Bot): void {
+  setShield(bot, false);
+}
+
 const ARCHERS = new Set(['skeleton', 'stray', 'bogged']);
 const FIREBALL_THROWERS = new Set(['blaze', 'ghast']);
 /** A skeleton within 16 blocks with clear line of sight and its bow drawn (living-entity hand-state flag, metadata 8, bit 1). */
@@ -468,8 +487,10 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     const headIn = bot.blockAt(bot.entity.position.offset(0, 1.62, 0))?.name;
     if ((headIn === 'water' || headIn === 'flowing_water') && ((bot as any).oxygenLevel ?? 20) < 14) break;
     await bot.lookAt(meleeAimPoint(target), true);
-    // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing.
-    setShield(bot, d > 3 && archerAiming(bot));
+    // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing. At arm's
+    // length from a hard hitter, up between swings.
+    if (d > 3) setShield(bot, archerAiming(bot));
+    else shieldBetweenSwings(bot, target, lastSwing, 650);
     if (d > 3) {
       const toward = target.position.minus(bot.entity.position);
       const creeperInPath = Object.values(bot.entities).some(

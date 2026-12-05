@@ -4,7 +4,7 @@ import { Vec3 } from 'vec3';
 import { goals } from 'mineflayer-pathfinder';
 import { updatePathfinderMovements } from '../actions/techniques.js';
 import { body } from '../reflexes/body.js';
-import { HOSTILE, bestWeaponInHand, creeperFusing } from '../reflexes/guard.js';
+import { HOSTILE, bestWeaponInHand, creeperFusing, lowerShield, shieldBetweenSwings } from '../reflexes/guard.js';
 import { lootTableItems } from '../knowledge/harvest.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
@@ -144,7 +144,10 @@ export function pickTargets(entities: Iterable<any>, species: readonly string[],
   }
   // With nothing to spare every one in range is a target: the spared ones are counted within SPARE_RADIUS only, so an
   // animal 32 to 48 blocks off counted none alive and was never taken, even at spare 0 ("only 3 sheep ... 0 spared").
-  const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) - b.position.distanceTo(me));
+  // Endermen one at a time: one hit draws in the others near it, and two at once took seed 42 from 12 health to 1 in
+  // five seconds. An enderman with others within 8 blocks counts 24 blocks further off for each.
+  const crowd = (e: any) => (e.name === 'enderman' ? all.filter((o) => o !== e && o.name === 'enderman' && o.position.distanceTo(e.position) <= 8).length * 24 : 0);
+  const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) + crowd(a) - (b.position.distanceTo(me) + crowd(b)));
   return { targets, alive, spared: all.length - targets.length };
 }
 
@@ -201,6 +204,9 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     const { species } = speciesFor(args);
     const movements = updatePathfinderMovements(ctx.bot);
     if (movements) movements.canDig = false; // Hunting never digs through the world.
+    // Nor bridges in the Nether: seed 42 chased an enderman out over a drop placing blocks, its sword away, and was hit
+    // there. A bridge one placement short is the lava sea.
+    if (movements && /nether/.test(String((bot.game as any)?.dimension ?? ''))) (movements as any).scafoldingBlocks = [];
     bot.pathfinder.thinkTimeout = 3000;
 
     const spot: Vec3 = bot.entity.position.clone();
@@ -385,12 +391,15 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         goalFor = null;
         await bestWeaponInHand(ctx.bot);
         await bot.lookAt(meleeAimPoint(e), true);
+        if (!body.reflexActive) shieldBetweenSwings(ctx.bot, e, lastSwing, SWING_MS);
         if (Date.now() - lastSwing >= SWING_MS && e.isValid !== false && !body.reflexActive && e.position.distanceTo(bot.entity.position) <= SWING_REACH + 0.5) {
+          shieldBetweenSwings(ctx.bot, e, Date.now() - SWING_MS, SWING_MS);
           bot.attack(e);
           lastSwing = Date.now();
         }
         await sleep(100);
       }
+      lowerShield(ctx.bot);
       // A kill made on the last swing: collect its drops before judging.
       await collectKills();
       if (!done()) await sleep(300);
