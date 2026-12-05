@@ -4,6 +4,7 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { goTo, sleep } from './world.js';
 import { body } from '../reflexes/body.js';
+import { suspendLedgeStop } from '../reflexes/guard.js';
 import { goals } from 'mineflayer-pathfinder';
 import { pickBridgeBlock } from './void_bridge.js';
 
@@ -311,6 +312,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
         }
       }
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
+      suspendLedgeStop(1700);
       bot.setControlState('forward', true);
       if (up || attempt >= 3) bot.setControlState('jump', true);
       const until = Date.now() + 1500;

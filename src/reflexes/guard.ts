@@ -288,6 +288,15 @@ export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number,
   setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 150 && since < swingMs - 200);
 }
 
+/**
+ * Until when the Nether ledge stop stands aside: a tunnel step moves onto floor it has checked or filled, and on a
+ * cliff top the stop, seeing the drop beyond that cell, kept seed 7's tunnels from taking a single step.
+ */
+let ledgeStopOffUntil = 0;
+export function suspendLedgeStop(ms: number): void {
+  ledgeStopOffUntil = Date.now() + ms;
+}
+
 /** Lowers the shield if it is up. */
 export function lowerShield(bot: Bot): void {
   setShield(bot, false);
@@ -960,7 +969,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   // 250 ms, the pathfinder pressed forward again 50 ms later, and seed 7 jumped against a wall on a cliff, drifted along
   // it and fell from y 91 into the lava sea.
   const ledge = () => {
-    if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether')) return;
+    if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether') || Date.now() < ledgeStopOffUntil) return;
     if (bot.blockAt(bot.entity.position)?.name === 'lava') return;
     const v: any = (bot.entity as any).velocity;
     // 0.8 blocks ahead, checked every tick: looking 1 and 2 blocks ahead stopped a walk along a rim every few steps
