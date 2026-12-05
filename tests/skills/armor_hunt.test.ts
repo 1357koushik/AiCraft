@@ -140,6 +140,8 @@ describe('hunt targets', () => {
     const herd = [animal(1, 'cow', 60, 0), animal(2, 'cow', 4, 0), animal(3, 'cow', 5, 0), animal(4, 'cow', 6, 0)];
     expect(pickTargets(herd, ['cow'], me, me, 1, new Map(), 0, new Set()).targets.map((e) => e.id)).toEqual([2, 3, 4]);
     expect(pickTargets(herd, ['cow'], me, me, 1, new Map([[2, 100]]), 0, new Set()).targets.map((e) => e.id)).toEqual([3, 4]);
+    // Respects custom radius around the hunt spot so spawner hunts do not chase blazes down corridors.
+    expect(pickTargets([animal(1, 'blaze', 12, 0), animal(2, 'blaze', 25, 0)], ['blaze'], me, me, 0, new Map(), 0, new Set(), undefined, 16).targets.map((e) => e.id)).toEqual([1]);
   });
 });
 

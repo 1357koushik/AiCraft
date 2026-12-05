@@ -55,6 +55,7 @@ const Args = z
     item: z.string().min(1).transform(stripNs).optional(),
     count: z.number().int().min(1).max(64).default(1),
     spare: z.number().int().min(0).max(32).default(2),
+    radius: z.number().int().min(4).max(48).optional(),
   })
   .refine((a) => a.animal || a.item, { message: 'give an animal or an item to hunt for' });
 type HuntArgs = z.infer<typeof Args>;
@@ -151,13 +152,13 @@ interface Candidates {
   spared: number;
 }
 
-export function pickTargets(entities: Iterable<any>, species: readonly string[], me: Vec3, spot: Vec3, spare: number, ignored: Map<number, number>, now: number, dead: Set<number>, bot?: Bot): Candidates {
+export function pickTargets(entities: Iterable<any>, species: readonly string[], me: Vec3, spot: Vec3, spare: number, ignored: Map<number, number>, now: number, dead: Set<number>, bot?: Bot, radius = SEARCH_RADIUS): Candidates {
   const alive: Record<string, number> = {};
   const all: any[] = [];
   for (const e of entities) {
     if (!isHuntTarget(e, species, bot) || dead.has(e.id)) continue;
     if (e.position.distanceTo(spot) <= SPARE_RADIUS) alive[e.name] = (alive[e.name] ?? 0) + 1;
-    if (e.position.distanceTo(me) <= SEARCH_RADIUS && (ignored.get(e.id) ?? 0) <= now) all.push(e);
+    if (e.position.distanceTo(me) <= radius && (radius >= SEARCH_RADIUS || e.position.distanceTo(spot) <= radius) && (ignored.get(e.id) ?? 0) <= now) all.push(e);
   }
   // With nothing to spare every one in range is a target: the spared ones are counted within SPARE_RADIUS only, so an
   // animal 32 to 48 blocks off counted none alive and was never taken, even at spare 0 ("only 3 sheep ... 0 spared").
@@ -343,7 +344,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         const now = Date.now();
         const me: Vec3 = bot.entity.position;
         for (const m of Object.values(bot.entities) as any[]) if (m?.name === 'creeper' && creeperFusing(m)) fusingSeenAt.set(m.id, now);
-        const c = pickTargets(Object.values(bot.entities), species, me, spot, args.spare, ignored, now, counted, ctx.bot);
+        const c = pickTargets(Object.values(bot.entities), species, me, spot, args.spare, ignored, now, counted, ctx.bot, args.radius ?? SEARCH_RADIUS);
         sparedSeen = Math.max(sparedSeen, c.spared);
         if (!c.targets.length) {
           // Give the entity list a moment: animals can be briefly out of the loaded set while chasing.

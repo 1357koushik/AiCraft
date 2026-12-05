@@ -156,4 +156,21 @@ describe('obtain routes', () => {
     const lavaRoom = (x: number, y: number, z: number) => (y === 75 ? { name: 'lava', boundingBox: 'empty' } : room(x, y, z));
     expect(findRoofDropCell(lavaRoom as any, feet, spawner)).toBeNull();
   });
+
+  it('picks a safe spawner cell 2-3 blocks away with side walls and roof facing the spawner', async () => {
+    const { chooseSpawnerCell } = await import('../../src/skills/obtain.js');
+    const spawner = { x: -101, y: 60, z: 58 };
+    const feet = { x: -101, y: 60, z: 55 };
+    const platform = (x: number, y: number, z: number) => {
+      if (y === 59 && Math.abs(x - spawner.x) <= 4 && Math.abs(z - spawner.z) <= 4) return { name: 'nether_bricks', boundingBox: 'block' };
+      return { name: 'air', boundingBox: 'empty' };
+    };
+    const slot = chooseSpawnerCell(platform as any, feet, spawner);
+    expect(slot).not.toBeNull();
+    expect(slot!.cell).toEqual({ x: -101, y: 60, z: 55 });
+    expect(slot!.openDir).toEqual({ dx: 0, dz: 1 });
+    expect(slot!.blocks.some((b) => b.x === -101 && b.y === 62 && b.z === 55)).toBe(true);
+    // The opening facing the spawner is left unblocked.
+    expect(slot!.blocks.some((b) => b.x === -101 && b.z === 56)).toBe(false);
+  });
 });

@@ -18,6 +18,9 @@ import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 import { BlockAtFn, digStairsUp, equipFastest, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { suspendLedgeStop } from '../reflexes/guard.js';
+import { placeSkill } from './place.js';
+import { bagCounts } from './store.js';
+import { pickBridgeBlock } from './void_bridge.js';
 import { dropJunk } from './junk.js';
 import { shelterSkill } from './shelter.js';
 import { eatSkill } from './eat.js';
@@ -789,6 +792,7 @@ export function findRoofDropCell(
 
 async function dropThroughRoofToSpawner(ctx: SkillContext, spawner: Vec3): Promise<boolean> {
   const bot: any = ctx.bot;
+  if (typeof bot.blockAt !== 'function') return false;
   const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
   const at = feet();
   if (Math.hypot(at.x - spawner.x, at.z - spawner.z) > 6 || at.y <= spawner.y + 2) return false;
@@ -819,6 +823,85 @@ async function dropThroughRoofToSpawner(ctx: SkillContext, spawner: Vec3): Promi
   }
   await sleep(300);
   return atSpawnerFloor(bot.entity.position, spawner);
+}
+
+export interface SpawnerSlotPlan {
+  cell: { x: number; y: number; z: number };
+  openDir: { dx: number; dz: number };
+  /** Wall, back-scaffold and roof cells in placeable order. */
+  blocks: Array<{ x: number; y: number; z: number }>;
+}
+
+/**
+ * Chooses a 1-wide, 2-high cell 2 to 3 blocks from `spawner` on the spawner floor where side walls and a roof
+ * shield the bot from blaze fireballs and keep 2.4-tall wither skeletons out (DRAGON_PLAN 6.2.3).
+ */
+export function chooseSpawnerCell(
+  blockAt: BlockAtFn,
+  botFeet: { x: number; y: number; z: number },
+  spawner: { x: number; y: number; z: number }
+): SpawnerSlotPlan | null {
+  const solid = (x: number, y: number, z: number) => blockAt(x, y, z)?.boundingBox === 'block';
+  const hazard = (x: number, y: number, z: number) => ROOF_HAZARD.test(blockAt(x, y, z)?.name ?? '');
+  const open = (x: number, y: number, z: number) => !solid(x, y, z) && !hazard(x, y, z);
+  const candidates: Array<{ x: number; y: number; z: number; dist: number }> = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    const cy = spawner.y + dy;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const flat = Math.hypot(dx, dz);
+        if (flat < 2 || flat > 3.6) continue;
+        const cx = spawner.x + dx;
+        const cz = spawner.z + dz;
+        candidates.push({ x: cx, y: cy, z: cz, dist: Math.hypot(cx - botFeet.x, cy - botFeet.y, cz - botFeet.z) });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.dist - b.dist);
+  for (const c of candidates) {
+    if (!solid(c.x, c.y - 1, c.z) || hazard(c.x, c.y - 1, c.z)) continue;
+    if (!open(c.x, c.y, c.z) || !open(c.x, c.y + 1, c.z) || hazard(c.x, c.y + 2, c.z)) continue;
+    const ax = spawner.x - c.x;
+    const az = spawner.z - c.z;
+    const openDir = Math.abs(ax) >= Math.abs(az) ? { dx: Math.sign(ax) || 1, dz: 0 } : { dx: 0, dz: Math.sign(az) || 1 };
+    if (!open(c.x + openDir.dx, c.y, c.z + openDir.dz) || !open(c.x + openDir.dx, c.y + 1, c.z + openDir.dz)) continue;
+    const left = { dx: -openDir.dz, dz: openDir.dx };
+    const right = { dx: openDir.dz, dz: -openDir.dx };
+    const back = { dx: -openDir.dx, dz: -openDir.dz };
+    const blocks: Array<{ x: number; y: number; z: number }> = [];
+    for (const d of [back, left, right]) {
+      for (const y of [c.y, c.y + 1]) {
+        const p = { x: c.x + d.dx, y, z: c.z + d.dz };
+        if (hazard(p.x, p.y, p.z)) continue;
+        if (!solid(p.x, p.y, p.z)) blocks.push(p);
+      }
+    }
+    const roof = { x: c.x, y: c.y + 2, z: c.z };
+    if (!solid(roof.x, roof.y, roof.z)) {
+      const scaffold = { x: c.x + back.dx, y: c.y + 2, z: c.z + back.dz };
+      if (!solid(scaffold.x, scaffold.y, scaffold.z) && !hazard(scaffold.x, scaffold.y, scaffold.z)) blocks.push(scaffold);
+      blocks.push(roof);
+    }
+    return { cell: { x: c.x, y: c.y, z: c.z }, openDir, blocks };
+  }
+  return null;
+}
+
+async function buildSpawnerSlot(job: Job, spawner: Vec3): Promise<SpawnerSlotPlan | null> {
+  const bot: any = job.ctx.bot;
+  if (typeof bot.blockAt !== 'function') return null;
+  const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const feet = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) };
+  const slot = chooseSpawnerCell(blockAt, feet, spawner);
+  if (!slot) return null;
+  await goTo(job.ctx, new goals.GoalBlock(slot.cell.x, slot.cell.y, slot.cell.z), () => bot.entity.position.distanceTo(new Vec3(slot.cell.x + 0.5, slot.cell.y, slot.cell.z + 0.5)), 8000, false);
+  for (const b of slot.blocks) {
+    if (job.ctx.signal.aborted || (bot.health ?? 20) < 14) break;
+    const item = pickBridgeBlock(bagCounts(bot));
+    if (!item) break;
+    await runSkill(placeSkill, job.ctx, { item, x: b.x, y: b.y, z: b.z });
+  }
+  return slot;
 }
 
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
@@ -911,6 +994,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         note(`tunnelled toward the spawner: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
+      if (atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
+        const slot = await buildSpawnerSlot(job, p);
+        if (slot) note(`built safe spawner cell at ${slot.cell.x} ${slot.cell.y} ${slot.cell.z} (${slot.blocks.length} block(s))`);
+      }
       spawnerAt = p;
     }
   }
@@ -970,7 +1057,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     note(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
   if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');
-  let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need });
+  let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need, ...(spawnerAt ? { radius: 16 } : {}) });
   // At the spawner, two blazes at a time, backing off to heal between: seed 42 killed two, then went from 19 health to
   // dead in ten seconds under their fire.
   if (item === 'blaze_rod' && spawnerAt) {
@@ -1058,7 +1145,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
       }
       const left = need - 2 - (held(bot, [item]) - start);
-      r = await step(job, `${left} ${item}`, huntSkill, { item, count: Math.min(left, 2) });
+      r = await step(job, `${left} ${item}`, huntSkill, { item, count: Math.min(left, 2), radius: 16 });
       if (r.status === 'failed' && r.cause !== 'not_found_nearby' && r.cause !== 'too_dangerous') break;
     }
   }
