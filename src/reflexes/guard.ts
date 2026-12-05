@@ -495,10 +495,18 @@ export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): 
   return Math.max(6, fightBreakHealth(bot, from));
 }
 
+/**
+ * True when the shield should be up while closing in on a ranged or hard-hitting melee mob.
+ * Seed 20261109 closed on a wither skeleton unshielded, ate two 4.5-HP hits in 1.8 s, and died fleeing.
+ */
+export function shouldShieldApproaching(targetName: string | undefined, dist: number, archerAim: boolean): boolean {
+  return archerAim || (SHIELD_FROM.test(targetName ?? '') && dist <= 5);
+}
+
 async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
-  let lastSwing = 0;
+  let lastSwing = SHIELD_FROM.test(target.name ?? '') ? Date.now() - 200 : 0;
   const aggroSwungAt = new Map<number, number>();
   let hurt = false;
   let targetDead = false;
@@ -531,7 +539,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     await bot.lookAt(meleeAimPoint(target), true);
     // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing. At arm's
     // length from a hard hitter, up between swings.
-    if (d > 3) setShield(bot, archerAiming(bot));
+    if (d > 3) setShield(bot, shouldShieldApproaching(target.name, d, archerAiming(bot)));
     else shieldBetweenSwings(bot, target, lastSwing, 650);
     if (d > 3) {
       const toward = target.position.minus(bot.entity.position);

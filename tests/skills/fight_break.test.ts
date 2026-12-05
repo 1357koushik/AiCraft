@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered, shouldFleeUnarmed } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered, shouldFleeUnarmed, shouldShieldApproaching } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -80,5 +80,12 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldFleeUnarmed(false, b, 1000, 0)).toBe(true);
     expect(shouldFleeUnarmed(false, b, 1000, 11000)).toBe(false);
     expect(shouldFleeUnarmed(true, b, 1000, 0)).toBe(false);
+  });
+
+  it('raises the shield while closing in on a wither skeleton', () => {
+    expect(shouldShieldApproaching('wither_skeleton', 4, false)).toBe(true);
+    expect(shouldShieldApproaching('wither_skeleton', 6, false)).toBe(false);
+    expect(shouldShieldApproaching('zombie', 4, false)).toBe(false);
+    expect(shouldShieldApproaching('zombie', 7, true)).toBe(true);
   });
 });
