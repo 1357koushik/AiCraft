@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered, shouldFleeUnarmed, shouldShieldApproaching } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered, shouldFleeUnarmed, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -87,5 +87,15 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldShieldApproaching('wither_skeleton', 6, false)).toBe(false);
     expect(shouldShieldApproaching('zombie', 4, false)).toBe(false);
     expect(shouldShieldApproaching('zombie', 7, true)).toBe(true);
+  });
+
+  it('finds an unobstructed water surface column to swim out from under an overhang when drowning', () => {
+    const at = (p: Vec3) => {
+      if (p.x === 1 && p.y >= 63) return { name: 'air', boundingBox: 'empty' };
+      if (p.x === 1 && p.y <= 62) return { name: 'water', boundingBox: 'empty' };
+      if (p.x === 0 && p.y === 63) return { name: 'dirt', boundingBox: 'block' };
+      return { name: 'water', boundingBox: 'empty' };
+    };
+    expect(findOpenWaterSurface(at, 0, 61, 0, 2)).toEqual({ x: 1, z: 0 });
   });
 });
