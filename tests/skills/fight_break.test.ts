@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, setCornered, shouldFleeUnarmed, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -121,5 +121,17 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
   it('uses a shorter stall threshold against a lit creeper so knockback acts before its 1.5 s fuse detonates', () => {
     expect(fleeStallThreshold(true)).toEqual({ stallMs: 600, minBlocks: 0.8 });
     expect(fleeStallThreshold(false)).toEqual({ stallMs: 1500, minBlocks: 1.5 });
+  });
+
+  it('prefers hostiles over nearby neutral zombified_piglins when picking who hurt the bot, and shields against provoked piglins', () => {
+    const zp = { ...mob(1, 'zombified_piglin', 1.5), type: 'hostile' };
+    const bl = { ...mob(2, 'blaze', 4), type: 'hostile' };
+    expect(pickHurtBlame(botWith([zp, bl]), () => true)?.name).toBe('blaze');
+    // Distant hostile (8 blocks) or 3.5-block distance still suppresses blaming an innocent zombified_piglin.
+    expect(pickHurtBlame(botWith([zp, { ...mob(3, 'blaze', 8), type: 'hostile' }]), () => false)).toBeNull();
+    expect(pickHurtBlame(botWith([{ ...mob(4, 'zombified_piglin', 3.5), type: 'hostile' }]), () => false)).toBeNull();
+    // Point-blank hit with no other hostile around still defends against an actually provoked zombified_piglin.
+    expect(pickHurtBlame(botWith([zp]), () => false)?.name).toBe('zombified_piglin');
+    expect(shouldShieldApproaching('zombified_piglin', 4, false)).toBe(true);
   });
 });

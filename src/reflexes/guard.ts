@@ -301,7 +301,7 @@ function setShield(bot: Bot, up: boolean): void {
 }
 
 /** Melee mobs whose blows are worth taking on the shield between swings. */
-const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindicator)$/;
+const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindicator|zombified_piglin|piglin)$/;
 
 /**
  * Against a hard-hitting melee mob at arm's length, the shield is up between swings and down for the swing: up from
@@ -725,6 +725,57 @@ function installPauseWrappers(bot: Bot): void {
   };
 }
 
+const PACK_NEUTRAL = /^(zombified_piglin|piglin)$/;
+
+/**
+ * Picks who hurt the bot: nearest truly hostile mob within 5 blocks first, then a visible archer within 24 blocks,
+ * and only then non-pack neutral attackers at arm's length — never blaming an innocent zombified_piglin for a blaze
+ * hit or fall nearby (stage4_20261109_09 attacked one after a blaze fight and died to the angered pack).
+ */
+export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean): Entity | null {
+  const pos = bot.entity.position;
+  const ents = Object.values(bot.entities);
+  let best: Entity | null = null;
+  let bestD = 5;
+  let hostileNearby = false;
+  for (const e of ents) {
+    if (e === bot.entity || !e.position || !e.name || !HOSTILE.has(e.name) || (e as any).isValid === false) continue;
+    const d = e.position.distanceTo(pos);
+    if (d < 12) hostileNearby = true;
+    if (d < bestD) {
+      bestD = d;
+      best = e;
+    }
+  }
+  if (best) return best;
+
+  let archerD = 24;
+  for (const e of ents) {
+    if (e === bot.entity || !e.position || !e.name || !COVER_FROM.has(e.name) || (e as any).isValid === false) continue;
+    const d = e.position.distanceTo(pos);
+    if (d < archerD && hasSight(e)) {
+      archerD = d;
+      best = e;
+    }
+  }
+  if (best) return best;
+
+  let fallbackD = 5;
+  for (const e of ents) {
+    const kind = String(e.type);
+    if (e === bot.entity || !e.position || (e as any).isValid === false || kind === 'player' || kind === 'animal') continue;
+    if (kind !== 'hostile' && kind !== 'mob') continue;
+    const d = e.position.distanceTo(pos);
+    // Neutral pack mobs are only blamed at point-blank (< 2.8) when grounded and no hostile is within 12.
+    if (PACK_NEUTRAL.test(e.name ?? '') && (hostileNearby || bot.entity.onGround === false || d >= 2.8)) continue;
+    if (d < fallbackD) {
+      fallbackD = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
 /** Starts the reflex guard on this bot. Returns a function that stops it. */
 export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void = () => undefined): () => void {
   installPauseWrappers(bot);
@@ -741,32 +792,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const head = bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name;
     const feet = bot.blockAt(bot.entity.position)?.name;
     if (head === 'water' || feet === 'lava' || feet === 'fire' || head === 'lava' || (bot.entity as any).onFire) return;
-    // Who hit us: the nearest living mob (never a player, item or projectile) within 5 blocks.
-    let best: Entity | null = null;
-    let bestD = 5;
-    for (const e of Object.values(bot.entities)) {
-      const kind = String(e.type);
-      const living = kind === 'hostile' || kind === 'mob' || kind === 'animal' || (e.name !== undefined && HOSTILE.has(e.name));
-      if (e === bot.entity || !e.position || !living || kind === 'player') continue;
-      const d = e.position.distanceTo(bot.entity.position);
-      if (d < bestD) {
-        bestD = d;
-        best = e;
-      }
-    }
-    // Nobody that close: an arrow. Blame the nearest archer that can see the bot (seed 20261109's stage 2 lost 15 health
-    // to a skeleton across a cave and no reflex ever looked at it).
-    if (!best) {
-      let archerD = 24;
-      for (const e of Object.values(bot.entities)) {
-        if (e === bot.entity || !e.position || !e.name || !COVER_FROM.has(e.name) || (e as any).isValid === false) continue;
-        const d = e.position.distanceTo(bot.entity.position);
-        if (d < archerD && hasLineOfSight(bot, e)) {
-          archerD = d;
-          best = e;
-        }
-      }
-    }
+    const best = pickHurtBlame(bot, (e) => hasLineOfSight(bot, e));
     if (best) {
       lastHurtBy = best;
       lastHurtAt = Date.now();
