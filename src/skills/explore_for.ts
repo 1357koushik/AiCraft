@@ -143,6 +143,36 @@ export function compass(dx: number, dz: number): string {
 // Strongholds: underground, so looking from the surface is not enough
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * True when the straight line from the bot to (x, z), sampled every 3 blocks up to 96 out, has three samples in a row
+ * with no solid ground within 12 blocks under the bot's height (lava does not count). Unloaded columns break a run.
+ */
+export function crossesChasm(bot: Bot, x: number, z: number): boolean {
+  const me = bot.entity.position;
+  const dist = Math.hypot(x - me.x, z - me.z);
+  if (dist < 6) return false;
+  const y0 = Math.floor(me.y);
+  let run = 0;
+  for (let d = 4; d <= Math.min(dist, 96); d += 3) {
+    const cx = Math.floor(me.x + ((x - me.x) / dist) * d);
+    const cz = Math.floor(me.z + ((z - me.z) / dist) * d);
+    let ground = false;
+    let known = false;
+    for (let y = y0; y >= y0 - 12; y--) {
+      const b: any = bot.blockAt(new Vec3(cx, y, cz));
+      if (!b) continue;
+      known = true;
+      if (b.boundingBox === 'block' && !/magma/.test(b.name)) {
+        ground = true;
+        break;
+      }
+    }
+    if (!known || ground) run = 0;
+    else if (++run >= 3) return true;
+  }
+  return false;
+}
+
 /** Blocks that mark a stronghold. A portal frame settles it; brick alone could be a ruin, so it takes several. */
 export const STRONGHOLD_FRAME = 'end_portal_frame';
 export const STRONGHOLD_BRICKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'infested_stone_bricks', 'infested_mossy_stone_bricks', 'infested_cracked_stone_bricks'];
@@ -576,6 +606,13 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       // was thrown off the same rim into the lava sea five times, by ghast blasts and small drops. A tunnel is out of a
       // ghast's sight and has no edge, the diamond pickaxe digs netherrack about as fast as the bot walks, and the blocks
       // of a fortress are seen through the rock (the client holds every block of its loaded chunks).
+      // A leg straight across a chasm in the Nether is left out: seed 7's first leg crossed the same hole by its portal
+      // run after run, and walks, bridges and tunnels at its rim put the bot in the lava sea some ten times.
+      if (/nether/.test(String((bot.game as any)?.dimension ?? '')) && crossesChasm(bot, wx, wz)) {
+        evidence.push(`left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
+        ctx.log(`[explore_for] left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
+        continue;
+      }
       if (/nether/.test(String((bot.game as any)?.dimension ?? ''))) {
         for (let t = 0; t < 12 && !ctx.signal.aborted; t++) {
           const me2 = bot.entity.position;

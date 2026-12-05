@@ -333,7 +333,10 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
       while (Date.now() < until && !ctx.signal.aborted) {
         const p = bot.entity.position;
         if (Math.hypot(p.x - dest.x, p.z - dest.z) < 0.35 && Math.abs(Math.floor(p.y + 0.01) - dest.y) === 0) break;
-        await sleep(50);
+        // Never past the middle of the cell along the heading: the ledge stop stands aside for these steps, and seed 7's
+        // tunnel went a block past a cell at a rim's edge and into the lava sea.
+        if ((p.x - dest.x) * used.dx + (p.z - dest.z) * used.dz > 0.05) break;
+        await sleep(25);
       }
       bot.clearControlStates();
       await sleep(100);
