@@ -829,6 +829,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
     job.evidence.push(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
+  if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');
   let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need });
   // At the spawner, two blazes at a time, backing off to heal between: seed 42 killed two, then went from 19 health to
   // dead in ten seconds under their fire.
@@ -906,11 +907,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       job.evidence.push(`walked ${dx} ${dz} looking for endermen: ${w}`);
       const left = need - (held(bot, [item]) - start);
       // Back to health before the next round: endermen hit hard, and one night of rounds back to back killed the bot
-      // eight times.
-      for (let i = 0; i < 4 && (bot.health ?? 20) < 16 && (bot.food ?? 20) < 20; i++) {
-        const e = await runSkill(eatSkill, job.ctx, {});
-        if (e.status !== 'done') break;
-      }
+      // eight times. Sealed in and rested to 18, not just fed: seed 42 went back at 14.9 and an enderman took it to 3.6
+      // in three seconds.
+      await healIfLow(job, 18, 'before the next round of endermen');
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
     }
   }
