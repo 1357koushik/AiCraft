@@ -139,4 +139,21 @@ describe('obtain routes', () => {
     expect(movedEnoughForEndermen(4, 0)).toBe(true);
     expect(movedEnoughForEndermen(0, 4)).toBe(true);
   });
+
+  it('finds a safe roof cell to drop onto the spawner floor and refuses lava below', async () => {
+    const { findRoofDropCell } = await import('../../src/skills/obtain.js');
+    const spawner = { x: -156, y: 76, z: -136 };
+    const feet = { x: -156, y: 80, z: -136 };
+    const solid = { name: 'nether_bricks', boundingBox: 'block' };
+    const air = { name: 'air', boundingBox: 'empty' };
+    const room = (x: number, y: number, z: number) => {
+      if (x === spawner.x && y === spawner.y && z === spawner.z) return { name: 'spawner', boundingBox: 'block' };
+      if (y === 79 || y === 75) return solid;
+      return air;
+    };
+    const cell = findRoofDropCell(room as any, feet, spawner);
+    expect(cell).toEqual({ x: -157, z: -136, landY: 75 });
+    const lavaRoom = (x: number, y: number, z: number) => (y === 75 ? { name: 'lava', boundingBox: 'empty' } : room(x, y, z));
+    expect(findRoofDropCell(lavaRoom as any, feet, spawner)).toBeNull();
+  });
 });

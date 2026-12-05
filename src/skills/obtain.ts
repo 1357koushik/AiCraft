@@ -16,7 +16,8 @@ import { goTo, setAllowPillar, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
-import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
+import { BlockAtFn, digStairsUp, equipFastest, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
+import { suspendLedgeStop } from '../reflexes/guard.js';
 import { dropJunk } from './junk.js';
 import { shelterSkill } from './shelter.js';
 import { eatSkill } from './eat.js';
@@ -736,6 +737,90 @@ export function movedEnoughForEndermen(walked: number, tunnelSteps: number): boo
   return walked >= 4 || tunnelSteps >= 4;
 }
 
+const ROOF_UNBREAKABLE = /^(bedrock|barrier|spawner|obsidian|crying_obsidian|end_portal_frame|end_portal|nether_portal)$/;
+const ROOF_HAZARD = /^(lava|flowing_lava|water|flowing_water|fire|soul_fire|magma_block)$/;
+
+/**
+ * Finds a column within 2 blocks horizontally of `botFeet` (and within 5 of `spawner`) where breaking 1-2 roof
+ * blocks drops safely onto a solid, non-lava floor at `spawner.y +- 2`. Seed 7 walked onto the y=80 balcony roof
+ * directly over its y=76 spawner, where tunnelToward refused to step into mid-air over the room and looped 200 steps.
+ */
+export function findRoofDropCell(
+  blockAt: BlockAtFn,
+  botFeet: { x: number; y: number; z: number },
+  spawner: { x: number; y: number; z: number }
+): { x: number; z: number; landY: number } | null {
+  const candidates: Array<{ x: number; z: number; rank: number }> = [];
+  for (let dx = -2; dx <= 2; dx++) {
+    for (let dz = -2; dz <= 2; dz++) {
+      const cx = botFeet.x + dx;
+      const cz = botFeet.z + dz;
+      if (Math.hypot(cx - spawner.x, cz - spawner.z) > 5) continue;
+      const manhattan = Math.abs(dx) + Math.abs(dz);
+      candidates.push({ x: cx, z: cz, rank: manhattan === 0 ? 99 : manhattan });
+    }
+  }
+  candidates.sort((a, b) => a.rank - b.rank);
+  for (const c of candidates) {
+    let landY: number | null = null;
+    for (let y = botFeet.y - 2; y >= Math.max(spawner.y - 2, botFeet.y - 6); y--) {
+      const b = blockAt(c.x, y, c.z);
+      if (!b) continue;
+      if (ROOF_HAZARD.test(b.name) || b.name === 'spawner') break;
+      if (b.boundingBox === 'block') {
+        if (Math.abs(y + 1 - spawner.y) <= 2) landY = y;
+        break;
+      }
+    }
+    if (landY === null) continue;
+    let safe = true;
+    for (let y = botFeet.y + 1; y >= landY + 1 && safe; y--) {
+      const b = blockAt(c.x, y, c.z);
+      if (b && (ROOF_UNBREAKABLE.test(b.name) || ROOF_HAZARD.test(b.name))) safe = false;
+      for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nb = blockAt(c.x + ox, y, c.z + oz);
+        if (nb && /^(lava|flowing_lava|water|flowing_water)$/.test(nb.name)) safe = false;
+      }
+    }
+    if (safe) return { x: c.x, z: c.z, landY };
+  }
+  return null;
+}
+
+async function dropThroughRoofToSpawner(ctx: SkillContext, spawner: Vec3): Promise<boolean> {
+  const bot: any = ctx.bot;
+  const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+  const at = feet();
+  if (Math.hypot(at.x - spawner.x, at.z - spawner.z) > 6 || at.y <= spawner.y + 2) return false;
+  const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const cell = findRoofDropCell(blockAt, at, spawner);
+  if (!cell) return false;
+  for (let y = at.y + 1; y >= cell.landY + 1; y--) {
+    if (ctx.signal.aborted) return false;
+    const b = bot.blockAt(new Vec3(cell.x, y, cell.z));
+    if (!b || b.boundingBox !== 'block') continue;
+    try {
+      await equipFastest(bot, b);
+      await bot.dig(b, true);
+    } catch {
+      return false;
+    }
+  }
+  if (cell.x !== at.x || cell.z !== at.z) {
+    const dest = new Vec3(cell.x + 0.5, at.y, cell.z + 0.5);
+    await bot.lookAt(dest.offset(0, 1.6, 0), true);
+    suspendLedgeStop(2500);
+    bot.setControlState('forward', true);
+    const until = Date.now() + 2000;
+    while (Date.now() < until && !ctx.signal.aborted && bot.entity.position.y > spawner.y + 2) {
+      await sleep(50);
+    }
+    bot.clearControlStates();
+  }
+  await sleep(300);
+  return atSpawnerFloor(bot.entity.position, spawner);
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Into the plan log as well as the evidence: a run stopped by a death keeps no evidence, and seed 20261109 stood 40 s
@@ -814,9 +899,15 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
         note(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
+      // Standing directly above the spawner on a roof/balcony: drop through onto the spawner floor instead of circling 200 tunnel steps.
+      if (!atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
+        if (await dropThroughRoofToSpawner(job.ctx, p)) {
+          note(`dropped through roof onto spawner floor; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+        }
+      }
       // Still far (seed 42 stood 39 blocks under its spawner, the walks and the pillar both stuck): dig a tunnel up to it.
       if (!atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
-        const t = await tunnelToward(job.ctx, { x: p.x, y: p.y - 1, z: p.z }, 2, 200);
+        const t = await tunnelToward(job.ctx, { x: p.x, y: p.y - 1, z: p.z }, 2, 80);
         note(`tunnelled toward the spawner: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
@@ -947,7 +1038,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           continue;
         }
         if (!atSpawnerFloor(bot.entity.position, sp) && !job.ctx.signal.aborted) {
-          const t = await tunnelToward(job.ctx, { x: sp.x, y: sp.y - 1, z: sp.z }, 2, 200);
+          if (await dropThroughRoofToSpawner(job.ctx, sp)) {
+            note(`dropped through roof back onto spawner floor; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+          }
+        }
+        if (!atSpawnerFloor(bot.entity.position, sp) && !job.ctx.signal.aborted) {
+          const t = await tunnelToward(job.ctx, { x: sp.x, y: sp.y - 1, z: sp.z }, 2, 80);
           note(`tunnelled back toward the spawner: ${t.stop}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         }
         if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
