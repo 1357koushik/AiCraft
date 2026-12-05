@@ -107,6 +107,12 @@ export function isCharging(e: any): boolean {
   return e?.metadata?.[16] === true;
 }
 
+/** True when a blaze is within 20 blocks or a ghast within 48. */
+function rangedNear(bot: Bot): boolean {
+  const me = bot.entity.position;
+  return (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.position && ((e.name === 'blaze' && e.position.distanceTo(me) <= 20) || (e.name === 'ghast' && e.position.distanceTo(me) <= 48)));
+}
+
 /** The nearest ghast within 64 blocks charging a fireball, else null. */
 function chargingGhast(bot: Bot): any | null {
   const me = bot.entity.position;
@@ -338,15 +344,23 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     }
     return true;
   };
-  const stepOffRim = async () => {
+  let lastRimStep = 0;
+  /** A cell next to the bot off the rim (solid floor, open, not itself beside a drop), or null. */
+  const offRimCell = (): { x: number; y: number; z: number } | null => {
     const f = bot.entity.position.floored();
-    if (!besideDrop(bot, f)) return;
+    if (!besideDrop(bot, f)) return null;
     const solid = (x: number, y: number, z: number) => (bot.blockAt(new Vec3(x, y, z)) as any)?.boundingBox === 'block';
     const open = (x: number, y: number, z: number) => !solid(x, y, z) && !solid(x, y + 1, z) && !/lava|fire/.test(bot.blockAt(new Vec3(x, y, z))?.name ?? '');
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const c = { x: f.x + dx, y: f.y, z: f.z + dz };
-      if (!solid(c.x, c.y - 1, c.z) || !open(c.x, c.y, c.z) || besideDrop(bot, c)) continue;
-      onEvent({ reflex: 'breath', detail: `beside a drop with a ghast charging: stepping away to ${c.x} ${c.y} ${c.z}` });
+      if (solid(c.x, c.y - 1, c.z) && open(c.x, c.y, c.z) && !besideDrop(bot, c)) return c;
+    }
+    return null;
+  };
+  const stepOffRim = async () => {
+    const c = offRimCell();
+    if (c) {
+      onEvent({ reflex: 'breath', detail: `beside a drop with a blaze or ghast about: stepping away to ${c.x} ${c.y} ${c.z}` });
       await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
       bot.setControlState('forward', true);
       const until = Date.now() + 700;
@@ -462,6 +476,24 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       // thrown off a cliff at y 97 into the lava sea anyway.
       const charging = dimension.includes('nether') && (bot.inventory.slots as any[])[45]?.name === 'shield' ? chargingGhast(bot) : null;
       if (charging) return blockGhast(charging);
+      // Any blaze or ghast about and the bot beside a drop: a block back from the edge. A blaze's hit knocked seed
+      // 20261109 off a fortress edge into the lava sea with four rods.
+      if (dimension.includes('nether') && Date.now() - lastRimStep > 2000 && rangedNear(bot)) {
+        lastRimStep = Date.now();
+        if (offRimCell()) {
+          running = true;
+          body.takeover('breath');
+          try {
+            (bot as any).pathfinder?.setGoal?.(null);
+            await stepOffRim();
+          } finally {
+            bot.clearControlStates();
+            body.release('breath');
+            running = false;
+          }
+          return;
+        }
+      }
       const incoming = incomingFireball(bot, fireballSeen);
       // In the Nether with a shield on the arm: face a ghast's fireball behind it rather than step aside. Seed 7 stood on
       // a ledge at y 81, stepped aside from one, and its blast threw the bot off into the lava sea.
