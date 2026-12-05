@@ -381,6 +381,26 @@ export function creeperForGuard(bot: Bot, skill: string | null): boolean {
   return Object.values(bot.entities).some((e: any) => e !== bot.entity && e?.name === 'creeper' && e.isValid !== false && e.position && !creeperFusing(e) && e.position.distanceTo(me) <= CREEPER_HANDOVER_RANGE);
 }
 
+/**
+ * The health at which a fight breaks off so the flee and pillar rules get their turn: 12 with a hoglin or brute on the
+ * bot (those rules act at 12), 10 with two or more hostiles at arm's length, else 0. Seed 42's stage 5 fought a hoglin
+ * with an enderman beside it from 20 health to 4 in six seconds, the fight holding the body until it fell below 6.
+ */
+export function fightBreakHealth(bot: Bot, target: Entity): number {
+  const me = bot.entity?.position;
+  if (!me) return 0;
+  const brute = (n?: string) => /^(hoglin|zoglin|piglin_brute)$/.test(n ?? '');
+  if (brute(target.name)) return 12;
+  let close = 0;
+  for (const e of Object.values(bot.entities)) {
+    if (e === bot.entity || !e?.position || (e as any).isValid === false || !HOSTILE.has(e.name ?? '')) continue;
+    const d = e.position.distanceTo(me);
+    if (brute(e.name) && d <= 6) return 12;
+    if (d <= 4) close++;
+  }
+  return close >= 2 ? 10 : 0;
+}
+
 async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
@@ -401,7 +421,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   // A lit fuse or a creeper at arm's length ends the fight at once, so the next tick can flee (explosions come first).
   // With a golden apple in the bag, break off sooner so the eat path gets its turn: a fight with endermen ran a bot from
   // 20 health to dead over 30 s with three apples, the fight holding the body all the way down.
-  const breakAt = () => (bot.inventory.items().some((i) => i.name === 'golden_apple' || i.name === 'enchanted_golden_apple') ? APPLE_HEALTH : 6);
+  const breakAt = () => Math.max(bot.inventory.items().some((i) => i.name === 'golden_apple' || i.name === 'enchanted_golden_apple') ? APPLE_HEALTH : 6, fightBreakHealth(bot, target));
   while (Date.now() < until && !targetDead && target.isValid !== false && bot.health > breakAt() && !explosiveEmergency(bot)) {
     // While guarding, a creeper walking up is guard's job; staying on this mob would let it reach the owner.
     if (target.name !== 'creeper' && creeperForGuard(bot, body.activeSkill)) {

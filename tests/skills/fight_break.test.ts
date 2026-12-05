@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { Vec3 } from 'vec3';
+import { fightBreakHealth } from '../../src/reflexes/guard.js';
+
+const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
+function botWith(mobs: any[]): any {
+  const me = { id: 0, position: new Vec3(0, 64, 0) };
+  const entities: Record<number, any> = { 0: me };
+  for (const m of mobs) entities[m.id] = m;
+  return { entity: me, entities };
+}
+
+describe('fightBreakHealth (when a fight lets the flee and pillar rules act)', () => {
+  it('breaks at 12 against a hoglin', () => {
+    const h = mob(1, 'hoglin', 2);
+    expect(fightBreakHealth(botWith([h]), h as any)).toBe(12);
+  });
+  it('breaks at 12 fighting an enderman with a hoglin nearby', () => {
+    const e = mob(1, 'enderman', 2);
+    expect(fightBreakHealth(botWith([e, mob(2, 'hoglin', 5)]), e as any)).toBe(12);
+  });
+  it('breaks at 10 with two hostiles at arm\'s length', () => {
+    const z = mob(1, 'zombie', 2);
+    expect(fightBreakHealth(botWith([z, mob(2, 'skeleton', 3)]), z as any)).toBe(10);
+  });
+  it('leaves a lone zombie to the usual threshold', () => {
+    const z = mob(1, 'zombie', 2);
+    expect(fightBreakHealth(botWith([z, mob(2, 'hoglin', 20)]), z as any)).toBe(0);
+  });
+});
