@@ -174,8 +174,29 @@ function chargingGhast(bot: Bot): any | null {
 }
 
 /**
+ * True when stepping sideways along unit vector (px, pz) keeps at least 4 blocks of solid, unobstructed floor ahead
+ * so sidestepping a ghast or dragon fireball cannot run into a cliff or wall (seed 7 ghast blast off y=70 ridge).
+ */
+export function safeFireballSidestep(blockAt: BlockAt, me: { x: number; y: number; z: number }, px: number, pz: number): boolean {
+  for (const k of [1, 2, 3, 4]) {
+    const x = me.x + px * k;
+    const z = me.z + pz * k;
+    if (noFloorColumn(blockAt, x, me.y, z)) return false;
+    const fx = Math.floor(x);
+    const fy = Math.floor(me.y);
+    const fz = Math.floor(z);
+    const feet: any = blockAt(fx, fy, fz);
+    const head: any = blockAt(fx, fy + 1, fz);
+    const above: any = blockAt(fx, fy + 2, fz);
+    if (/lava|fire/.test(feet?.name ?? '') || /lava|fire/.test(head?.name ?? '')) return false;
+    if (k <= 3 && (head?.boundingBox === 'block' || (feet?.boundingBox === 'block' && above?.boundingBox === 'block'))) return false;
+  }
+  return true;
+}
+
+/**
  * A dragon fireball closing on the bot within 24 blocks, as the sideways heading to step out of its line (the side
- * with floor, nearer side first); null when none is coming. `seen` keeps each fireball's last position.
+ * with 4 blocks of clear floor, nearer side first); null when none is coming. `seen` keeps each fireball's last position.
  */
 function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: number; ball: any } | null {
   const me = bot.entity.position;
@@ -195,17 +216,17 @@ function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: nu
     const vz = e.position.z - prev.z;
     const n = Math.hypot(vx, vz);
     if (n < 0.01) continue;
-    // Across its line, on the side the bot already is, else the other; never over the void.
+    // Across its line, on the side the bot already is, else the other; never into a wall or off a ledge.
     const px = -vz / n;
     const pz = vx / n;
     const side = (me.x - e.position.x) * px + (me.z - e.position.z) * pz >= 0 ? 1 : -1;
     for (const s of [side, -side]) {
-      if (![1, 2, 3].some((k) => noFloorColumn(blockAt, me.x + px * s * k, me.y, me.z + pz * s * k))) {
+      if (safeFireballSidestep(blockAt, me, px * s, pz * s)) {
         out = { x: px * s, z: pz * s, ball: e };
         break;
       }
     }
-    // No side to step to: still report it, so a shield can take it.
+    // No clear sidestep: still report it, so a shield can block or deflect it.
     if (!out && e.name === 'fireball') out = { x: 0, z: 0, ball: e };
   }
   for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
@@ -381,12 +402,15 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
    * bot and throws it, which off a Nether cliff is death. True when it swung.
    */
   const deflected = new Set<number>();
-  const deflect = (ball: any): boolean => {
+  const deflect = async (ball: any): Promise<boolean> => {
     if (deflected.has(ball.id) || ball.position.distanceTo(bot.entity.position.offset(0, 1.6, 0)) > 4.5) return false;
     deflected.add(ball.id);
     if (deflected.size > 50) deflected.clear();
     try {
+      await bot.lookAt(ball.position, true);
+      try { bot.deactivateItem(); } catch { /* not raised */ }
       bot.attack(ball);
+      if ((bot.inventory.slots as any[])[45]?.name === 'shield') bot.activateItem(true);
     } catch {
       // gone already
     }
@@ -433,7 +457,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       let quietSince = 0;
       while (Date.now() < until) {
         const ball = (Object.values(bot.entities) as any[]).filter((e) => e?.name === 'fireball' && e.position && e.position.distanceTo(bot.entity.position) < 30).sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
-        if (ball && deflect(ball)) continue;
+        if (ball && (await deflect(ball))) continue;
         await bot.lookAt(ball ? ball.position : ghast.position.offset(0, 2, 0), true).catch(() => undefined);
         // Down again once the ghast has stopped charging and no fireball is near, for a moment.
         if (!ball && !isCharging(ghast)) {
@@ -470,7 +494,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       bot.activateItem(true);
       const until = Date.now() + 2000;
       while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
-        if (deflect(ball)) continue;
+        if (await deflect(ball)) continue;
         await bot.lookAt(ball.position, true).catch(() => undefined);
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -543,10 +567,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         }
       }
       const incoming = incomingFireball(bot, fireballSeen);
-      // In the Nether with a shield on the arm: face a ghast's fireball behind it rather than step aside. Seed 7 stood on
-      // a ledge at y 81, stepped aside from one, and its blast threw the bot off into the lava sea.
-      if (incoming && incoming.ball?.name === 'fireball' && (bot.inventory.slots as any[])[45]?.name === 'shield') return blockFireball(incoming.ball);
+      // Sidestep out of the fireball's path whenever 4 clear blocks of safe floor exist; only stand and block/deflect
+      // behind the shield when cornered on a narrow ledge or bridge (seed 7 blast at y=70).
       if (incoming && (incoming.x !== 0 || incoming.z !== 0)) return sidestep(incoming);
+      if (incoming && incoming.ball?.name === 'fireball' && (bot.inventory.slots as any[])[45]?.name === 'shield') return blockFireball(incoming.ball);
     }
     if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
     const me = bot.entity.position;

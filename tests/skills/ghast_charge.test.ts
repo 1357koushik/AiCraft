@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCharging, pickSaferRimCell } from '../../src/reflexes/breath_guard.js';
+import { isCharging, pickSaferRimCell, safeFireballSidestep } from '../../src/reflexes/breath_guard.js';
 
 describe('isCharging (a ghast about to fire)', () => {
   it('reads the is_charging flag, metadata 16', () => {
@@ -18,5 +18,14 @@ describe('isCharging (a ghast about to fire)', () => {
     // Safe flat shelf has no drops so returns null.
     const flat = (_x: number, y: number) => (y === 80 ? { name: 'netherrack', boundingBox: 'block' } : null);
     expect(pickSaferRimCell(flat, { x: 100, y: 81, z: 87 })).toBeNull();
+  });
+
+  it('requires 4 blocks of unobstructed floor before sidestepping a fireball', () => {
+    const ledge = (x: number, y: number) => (y === 69 && x <= 3 ? { name: 'netherrack', boundingBox: 'block' } : null);
+    expect(safeFireballSidestep(ledge, { x: 0.5, y: 70, z: 0.5 }, 1, 0)).toBe(false);
+    const wide = (x: number, y: number) => (y === 69 && x <= 5 ? { name: 'netherrack', boundingBox: 'block' } : null);
+    expect(safeFireballSidestep(wide, { x: 0.5, y: 70, z: 0.5 }, 1, 0)).toBe(true);
+    const walled = (x: number, y: number) => (y === 69 || (x === 2 && y === 71) ? { name: 'netherrack', boundingBox: 'block' } : null);
+    expect(safeFireballSidestep(walled, { x: 0.5, y: 70, z: 0.5 }, 1, 0)).toBe(false);
   });
 });
