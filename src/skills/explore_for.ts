@@ -595,6 +595,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
             break;
           }
           if (tr.steps === 0) break;
+          // Steps taken but no nearer: seed 7's tunnel paced 70 steps along a ridge and back at a gap it had no block
+          // for, call after call, for minutes.
+          if (Math.hypot(wx - bot.entity.position.x, wz - bot.entity.position.z) > flat - 4) break;
         }
         if (ctx.signal.aborted) return interrupted();
       }

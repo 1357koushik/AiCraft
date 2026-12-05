@@ -12,7 +12,11 @@ import { nudgeFree, sleep } from './world.js';
  * level in the next cell toward the target, sneak onto it, repeat, until the way ahead has a floor again.
  */
 
-export const BRIDGE_BLOCKS = ['cobblestone', 'end_stone', 'netherrack', 'dirt', 'cobbled_deepslate', 'stone', 'oak_planks', 'spruce_planks'];
+/**
+ * Blocks to bridge and fill floors with, best first. The Nether's other ground too: in a soul sand valley seed 7 dug
+ * no netherrack, held 14 soul sand and 2 soul soil, and its tunnel stopped at every gap for want of a block.
+ */
+export const BRIDGE_BLOCKS = ['cobblestone', 'end_stone', 'netherrack', 'dirt', 'cobbled_deepslate', 'stone', 'oak_planks', 'spruce_planks', 'blackstone', 'basalt', 'soul_soil', 'andesite', 'diorite', 'granite', 'tuff', 'sandstone', 'soul_sand'];
 /** Columns looked at ahead when deciding whether the way crosses the void. */
 const LOOK_AHEAD = 6;
 
