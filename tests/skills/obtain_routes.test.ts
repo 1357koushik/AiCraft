@@ -131,4 +131,12 @@ describe('obtain routes', () => {
     expect(outOfFoodToHeal(6, 18)).toBe(false);
     expect(outOfFoodToHeal(15, 17)).toBe(false);
   });
+
+  it('skips hunting endermen after a motionless walk and tunnel attempt', async () => {
+    const { movedEnoughForEndermen } = await import('../../src/skills/obtain.js');
+    expect(movedEnoughForEndermen(0, 0)).toBe(false);
+    expect(movedEnoughForEndermen(3, 2)).toBe(false);
+    expect(movedEnoughForEndermen(4, 0)).toBe(true);
+    expect(movedEnoughForEndermen(0, 4)).toBe(true);
+  });
 });

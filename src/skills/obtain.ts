@@ -728,6 +728,14 @@ export function outOfFoodToHeal(health: number, food: number): boolean {
   return health < 14 && food < 18;
 }
 
+/**
+ * True when an enderman search walk or tunnel actually left the current spot so running a 45 s hunt makes sense.
+ * Seed 42 stranded at (163, 33, -80) in stage 5, stuck on all 12 walkXZ offsets, and burnt 9 min waiting there.
+ */
+export function movedEnoughForEndermen(walked: number, tunnelSteps: number): boolean {
+  return walked >= 4 || tunnelSteps >= 4;
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Into the plan log as well as the evidence: a run stopped by a death keeps no evidence, and seed 20261109 stood 40 s
@@ -971,6 +979,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < (walkState.walked >= 20 ? 36 : 14))
       );
       note(`walked ${dx} ${dz} looking for endermen: ${w}`);
+      let tunnelSteps = 0;
+      if (w !== 'arrived' && walkState.walked < 8 && !job.ctx.signal.aborted) {
+        const me = bot.entity.position;
+        const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + dx * 0.4), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + dz * 0.4) }, 2, 40);
+        tunnelSteps = t.steps;
+        note(`tunnelled looking for endermen: ${t.stop} after ${t.steps} steps`);
+      }
+      if (!movedEnoughForEndermen(walkState.walked, tunnelSteps)) continue;
       const left = need - (held(bot, [item]) - start);
       // Back to health before the next round: endermen hit hard, and one night of rounds back to back killed the bot
       // eight times. Sealed in and rested to 18, not just fed: seed 42 went back at 14.9 and an enderman took it to 3.6
