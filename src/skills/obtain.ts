@@ -696,6 +696,12 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
 
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
+  // Into the plan log as well as the evidence: a run stopped by a death keeps no evidence, and seed 20261109 stood 40 s
+  // burning by its fortress with nothing in the log to say what the hunt was doing.
+  const note = (line: string) => {
+    job.evidence.push(line);
+    job.ctx.log(`[obtain] ${line}`);
+  };
   // Blazes come from their spawner deep in a fortress; at the fortress's edge none came within 48 blocks (stage 4 on
   // seed 42). Find the spawner (searching the fortress when none is in sight) and wait a few blocks from it.
   const before = bot.entity.position.clone();
@@ -731,13 +737,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
         seen.push(next.b.clone(), bot.entity.position.clone());
         if (g.ok || bot.entity.position.distanceTo(next.b) < 4) fortressPath.push(bot.entity.position.clone());
-        job.evidence.push(`along the fortress to ${next.b}: ${how}; ${bot.entity.position.distanceTo(next.b).toFixed(0)} blocks off`);
+        note(`along the fortress to ${next.b}: ${how}; ${bot.entity.position.distanceTo(next.b).toFixed(0)} blocks off`);
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
       }
     }
     if (!spawner) {
       const found = await step(job, 'find the blaze spawner', exploreForSkill, { target: 'spawner', maxDistance: 256 });
-      job.evidence.push(`looked for a spawner: ${found.status}`);
+      note(`looked for a spawner: ${found.status}`);
       spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     }
     if (spawner) {
@@ -746,10 +752,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // 8 health and died to the blazes while building a shelter beside it.
       if ((bot.health ?? 20) < 16 && !job.ctx.signal.aborted) {
         const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
-        job.evidence.push(`healed before going to the spawner: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
+        note(`healed before going to the spawner: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
         if ((bot.health ?? 20) < 16) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-          job.evidence.push(`rested before going to the spawner: ${rest.message}`);
+          note(`rested before going to the spawner: ${rest.message}`);
         }
       }
       // Up to three tries with time to plan and dig: seed 42's spawner stood 39 blocks above the bot, one 15 s walk gave
@@ -763,14 +769,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         } finally {
           setAllowPillar(false);
         }
-        job.evidence.push(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+        note(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
       // Still far (seed 42 stood 39 blocks under its spawner, the walks and the pillar both stuck): dig a tunnel up to it.
       if (bot.entity.position.distanceTo(p) > 8 && !job.ctx.signal.aborted) {
         const t = await tunnelToward(job.ctx, { x: p.x, y: p.y - 1, z: p.z }, 5, 200);
-        job.evidence.push(`tunnelled toward the spawner: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+        note(`tunnelled toward the spawner: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
-      job.evidence.push(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
+      note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
       spawnerAt = p;
     }
   }
@@ -783,7 +789,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       waited = true;
       await sleep(5000);
     }
-    if (waited) job.evidence.push(`waited for night to hunt endermen (time of day ${(bot as any).time?.timeOfDay})`);
+    if (waited) note(`waited for night to hunt endermen (time of day ${(bot as any).time?.timeOfDay})`);
   }
   // In the Nether, endermen crowd the warped forests at any hour with nothing else hostile about (seed 42's portal sat in
   // crimson forest with hoglins, and the overworld nights killed the bot eight times): go to one first.
@@ -793,7 +799,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const forest = item === 'ender_pearl' && inNether && !nyliumNear(24) ? nearestBiomeXZ(bot, 'warped_forest', 192) : null;
   if (item === 'ender_pearl' && inNether) {
     const id = (bot as any).world?.getBiome?.(bot.entity.position.floored());
-    job.evidence.push(`biome here: ${(bot.registry as any).biomes?.[id]?.name ?? `id ${id}`}; a warped forest ${forest ? `at ${Math.floor(forest.x)} ${Math.floor(forest.z)}` : 'not in the loaded chunks'}`);
+    note(`biome here: ${(bot.registry as any).biomes?.[id]?.name ?? `id ${id}`}; a warped forest ${forest ? `at ${Math.floor(forest.x)} ${Math.floor(forest.z)}` : 'not in the loaded chunks'}`);
   }
   // None loaded yet: walk out 48 blocks at a time, each way in turn, and look at the loaded biomes again after each leg
   // (chunks load as the bot goes). The open spiral looked only for nylium blocks in sight, dug for twenty minutes and
@@ -806,7 +812,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       await healIfLow(job, 12, 'before a probe for the warped forest');
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, from.x + dx, from.z + dz, 6, () => Boolean(nearestBiomeXZ(bot, 'warped_forest', 192)));
       probe = nearestBiomeXZ(bot, 'warped_forest', 192);
-      job.evidence.push(`probed ${dx} ${dz} for a warped forest: ${w}; ${probe ? `one at ${Math.floor(probe.x)} ${Math.floor(probe.z)}` : 'none loaded'}`);
+      note(`probed ${dx} ${dz} for a warped forest: ${w}; ${probe ? `one at ${Math.floor(probe.x)} ${Math.floor(probe.z)}` : 'none loaded'}`);
     }
   }
   if (probe) {
@@ -816,18 +822,18 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     for (let tries = 0; tries < 5 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
       await healIfLow(job, 12, 'on the way to the warped forest');
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12) || (bot.health ?? 20) < 10);
-      job.evidence.push(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
+      note(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
       if (w === 'arrived' || nyliumNear(12)) break;
       const me = bot.entity.position;
       const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
       const step = Math.min(24, len);
       const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40);
-      job.evidence.push(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
+      note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
     }
   }
   if (item === 'ender_pearl' && inNether && !nyliumNear(24)) {
     const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
-    job.evidence.push(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
+    note(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
   if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');
   let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need });
@@ -845,12 +851,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const back = fortressPath.filter((q) => q.distanceTo(sp) >= 16 && q.distanceTo(sp) <= 40).sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
         if (back) {
           const g = await goTo(job.ctx, new goals.GoalNear(back.x, back.y, back.z, 1), () => bot.entity.position.distanceTo(back), 15000, true);
-          job.evidence.push(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+          note(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
         } else {
           // No fortress floor on record (the spawner was found at once): anywhere 20 blocks off it that the pathfinder
           // can reach. Seed 20261109 took three rods, then stayed by the spawner to heal and was fireballed dead.
           const g = await goTo(job.ctx, new goals.GoalInvert(new goals.GoalNear(sp.x, sp.y, sp.z, 20)), () => Math.max(0, 20 - bot.entity.position.distanceTo(sp)), 15000, true);
-          job.evidence.push(`fell back 20 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+          note(`fell back 20 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         }
         // Blocks for the walls first: three shelters used up seed 20261109's cobblestone, the fourth could not be built,
         // and it healed in the open and was knocked into the lava with four rods.
@@ -859,14 +865,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             await acquire(job, 'netherrack', 16);
           } catch (err) {
             if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-            job.evidence.push(`no netherrack for shelter walls: ${err.message}`);
+            note(`no netherrack for shelter walls: ${err.message}`);
           }
         }
         const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
-        job.evidence.push(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
+        note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
         if (sh.status !== 'done' || (bot.health ?? 20) < 14) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-          job.evidence.push(`rested by the spawner: ${rest.message}`);
+          note(`rested by the spawner: ${rest.message}`);
         }
       }
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
@@ -875,18 +881,18 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         setAllowPillar(true);
         try {
           const g = await goTo(job.ctx, new goals.GoalNear(sp.x, sp.y, sp.z, 5), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
-          job.evidence.push(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+          note(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         } finally {
           setAllowPillar(false);
         }
         if (bot.entity.position.distanceTo(sp) > 12) {
           const t = await tunnelToward(job.ctx, { x: sp.x, y: sp.y - 1, z: sp.z }, 5, 200);
-          job.evidence.push(`tunnelled back toward the spawner: ${t.stop}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+          note(`tunnelled back toward the spawner: ${t.stop}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         }
         // Out of reach of its blazes all the same: more rounds here only spend the time (seed 42 hunted ten, 39 blocks
         // under the spawner, for nothing).
         if (bot.entity.position.distanceTo(sp) > 16) {
-          job.evidence.push(`could not get back within 16 blocks of the spawner; stopping the rounds`);
+          note(`could not get back within 16 blocks of the spawner; stopping the rounds`);
           break;
         }
       }
@@ -904,7 +910,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const inForest = inNether ? forestWalkTarget(bot, walk) : null;
       if (inForest) [dx, dz] = [inForest.x - bot.entity.position.x, inForest.z - bot.entity.position.z];
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () => Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < 40));
-      job.evidence.push(`walked ${dx} ${dz} looking for endermen: ${w}`);
+      note(`walked ${dx} ${dz} looking for endermen: ${w}`);
       const left = need - (held(bot, [item]) - start);
       // Back to health before the next round: endermen hit hard, and one night of rounds back to back killed the bot
       // eight times. Sealed in and rested to 18, not just fed: seed 42 went back at 14.9 and an enderman took it to 3.6
@@ -916,7 +922,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // Back to the portal the Nether hunt started by, so the next step can go through it.
   if (item === 'ender_pearl' && inNether) {
     const back = await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
-    job.evidence.push(`walked back from the warped forest toward ${before.floored()}: ${back}`);
+    note(`walked back from the warped forest toward ${before.floored()}: ${back}`);
   }
   // Away from the spawner and fed again before going on: stage 4 ended at the spawner on 9.9 health, and the next
   // stage, starting there, was fireballed dead in 2 s.
@@ -926,7 +932,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const e = await runSkill(eatSkill, job.ctx, {});
       if (e.status !== 'done') break;
     }
-    job.evidence.push(`left the spawner; health ${Math.round(bot.health ?? 0)}, food ${bot.food}`);
+    note(`left the spawner; health ${Math.round(bot.health ?? 0)}, food ${bot.food}`);
   }
   // A partial hunt (some got, then none left or none to spare) is retried by the caller's loop, which then stops on the failure.
   if (r.status === 'failed') throw new ObtainStop(`Hunting for ${item} failed: ${r.message}`, r.cause ?? 'unknown', r.fix);

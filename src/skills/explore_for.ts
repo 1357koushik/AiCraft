@@ -335,7 +335,10 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       // In the Nether the pathfinder never goes below y 34 now (see goTo), so its dig cannot open the way to the lava
       // sea; the by-hand steps below are left out there (stage 5 on seed 42 fell 25 blocks into it five seconds after a
       // dig started, before that floor). Without any digging, stage 4 on seed 20261109 stood boxed in for seven minutes.
-      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly) {
+      // Not in the Nether, though: there the search legs and the forest walk tunnel instead, checking every floor, and
+      // the digging walk went off a cliff into the lava sea twice in one afternoon (seed 7 from y 99, seed 42 from 54),
+      // each within 11 s of starting.
+      if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly && !dim.includes('nether')) {
         const before = bot.entity.position.clone();
         ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
         r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);
