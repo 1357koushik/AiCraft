@@ -250,7 +250,9 @@ export const StepSchema = z.object({
       /** It is night in the world (time of day 13000 to 23000; the clock runs in every dimension). */
       night: z.boolean().optional(),
       /** At least one of these holds (each checked like the fields above). */
-      anyOf: z.array(z.object({ healthBelow: z.number().optional(), lacks: z.string().optional() })).optional(),
+      anyOf: z.array(z.object({ healthBelow: z.number().optional(), lacks: z.string().optional(), mealsBelow: z.number().optional() })).optional(),
+      /** The bot carries fewer cooked meals (cooked meat, bread, stew) than this. */
+      mealsBelow: z.number().optional(),
     })
     .optional(),
 });
@@ -262,7 +264,9 @@ export function stepApplies(step: Step, bot: { health?: number; game?: { dimensi
   if (!c) return true;
   // Worn and held count too: seed 7's shield sat in the off hand, and items() alone sent it off to make another.
   const lacks = (item: string) => !(bot.inventory?.items() ?? []).some((i) => i.name === item) && !(bot.inventory?.slots ?? []).some((s) => s?.name === item);
-  const one = (x: { healthBelow?: number; lacks?: string }) => (x.healthBelow === undefined || (bot.health ?? 20) < x.healthBelow) && (x.lacks === undefined || lacks(x.lacks));
+  // Seed 7's fortress search ate its three meals in eight minutes and starved on: a stage can fetch food when it is short.
+  const meals = () => (bot.inventory?.items() ?? []).filter((i) => /^(cooked_|bread$|baked_potato$|mushroom_stew$|golden_carrot$)/.test(i.name)).reduce((n, i: any) => n + (i.count ?? 1), 0);
+  const one = (x: { healthBelow?: number; lacks?: string; mealsBelow?: number }) => (x.healthBelow === undefined || (bot.health ?? 20) < x.healthBelow) && (x.lacks === undefined || lacks(x.lacks)) && (x.mealsBelow === undefined || meals() < x.mealsBelow);
   if (!one(c)) return false;
   if (c.dimension && !String(bot.game?.dimension ?? '').endsWith(c.dimension)) return false;
   if (c.night !== undefined) {

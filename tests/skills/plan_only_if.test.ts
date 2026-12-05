@@ -33,3 +33,12 @@ describe('plan steps run only at night', () => {
     expect(stepApplies(step, { time: { timeOfDay: 6000 } } as any)).toBe(false);
   });
 });
+
+describe('plan steps run only if the bot is short of meals', () => {
+  it('counts cooked food held', () => {
+    const step = { skill: 'portal', args: {}, onlyIf: { anyOf: [{ mealsBelow: 6 }] } } as any;
+    const bot = (items: Array<[string, number]>) => ({ inventory: { items: () => items.map(([name, count]) => ({ name, count })) } });
+    expect(stepApplies(step, bot([['cooked_mutton', 1], ['cooked_chicken', 2]]) as any)).toBe(true);
+    expect(stepApplies(step, bot([['cooked_beef', 6]]) as any)).toBe(false);
+  });
+});

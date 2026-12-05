@@ -6,7 +6,7 @@
   "timeoutSec": 3600,
   "setup": [],
   "plan": {
-    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool). No food step here: in the Nether every run that looked for food died in lava; stage 3 gets food and rests before the portal instead. Come in hurt (under 16 health), go back through the portal first to eat and rest in the overworld, then return: seed 7 reached here on 5 health with no food, and in the Nether every food search died in lava. A shield too on that trip when the bot has none: blaze fireballs killed seed 42 at the spawner three times without one. A night in the overworld waits in a shelter on the Nether side first: seed 7 comes out at night on 5 health and was shot or blown up four times. A golden helmet too on the overworld trip when the bot has none: a piglin shot seed 42 dead on its way to the endermen.",
+    "notes": "The fortress by its nether bricks, then blazes from its spawners. Eight rods: sixteen powder for twelve eyes and the ones lost while triangulating. Rest to health first (stage 3 on seed 7 ended on 5 health and stage 4 set out like that, dying in the first lava pool). No food step here: in the Nether every run that looked for food died in lava; stage 3 gets food and rests before the portal instead. Come in hurt (under 16 health), go back through the portal first to eat and rest in the overworld, then return: seed 7 reached here on 5 health with no food, and in the Nether every food search died in lava. A shield too on that trip when the bot has none: blaze fireballs killed seed 42 at the spawner three times without one. A night in the overworld waits in a shelter on the Nether side first: seed 7 comes out at night on 5 health and was shot or blown up four times. A golden helmet too on the overworld trip when the bot has none: a piglin shot seed 42 dead on its way to the endermen. Also when it carries fewer than six meals: seed 7's long fortress search ate three meals in eight minutes and starved.",
     "steps": [
       {
         "skill": "shelter",
@@ -26,6 +26,9 @@
             },
             {
               "lacks": "golden_helmet"
+            },
+            {
+              "mealsBelow": 6
             }
           ]
         }
@@ -46,6 +49,9 @@
             },
             {
               "lacks": "golden_helmet"
+            },
+            {
+              "mealsBelow": 6
             }
           ]
         }
@@ -54,7 +60,7 @@
         "skill": "obtain",
         "args": {
           "item": "food",
-          "count": 4
+          "count": 8
         },
         "bestEffort": true,
         "onlyIf": {
