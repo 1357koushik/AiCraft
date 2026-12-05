@@ -182,8 +182,12 @@ function heldCount(bot: Bot, item: string): number {
   return countItems(bot, (n) => n === item);
 }
 
-/** Below this health a hunt for drops (rods, pearls) stops and hands back to heal. */
-const HUNT_MIN_HEALTH = 10;
+/**
+ * Below this health a hunt for drops (rods, pearls) stops and hands back to heal. 14, not 10: a blaze sets the bot
+ * alight, the fire cannot be put out in the Nether, and seed 20261109 burned to death from there while building its
+ * shelter, three rods in hand.
+ */
+const HUNT_MIN_HEALTH = 14;
 
 export const huntSkill: SkillDefinition<HuntArgs> = {
   name: 'hunt',
