@@ -45,3 +45,10 @@ describe('fightBreakHealth when cornered', () => {
     expect(fightBreakHealth(botWith([h]), h as any)).toBe(12);
   });
 });
+
+describe('fightBreakHealth with blazes', () => {
+  it('breaks at 14 against a blaze', () => {
+    const b = mob(1, 'blaze', 3);
+    expect(fightBreakHealth(botWith([b]), b as any)).toBe(14);
+  });
+});

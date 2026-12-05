@@ -452,6 +452,9 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
   if (!me || isCornered()) return 0;
   const brute = (n?: string) => HARD_HITTERS.test(n ?? '');
   if (brute(target.name)) return 12;
+  // A blaze sets the bot alight, which nothing puts out in the Nether: break off at the hunt's own floor (14) so it can
+  // fall back and heal. A 15 s fight with one at seed 20261109's spawner ran it down to 6, then 0, six rods in hand.
+  if (target.name === 'blaze') return 14;
   let close = 0;
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e?.position || (e as any).isValid === false || !HOSTILE.has(e.name ?? '')) continue;
