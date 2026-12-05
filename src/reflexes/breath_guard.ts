@@ -174,6 +174,15 @@ function chargingGhast(bot: Bot): any | null {
 }
 
 /**
+ * True when the ambient rim step-back should step off a Nether ledge; yields while another guard/reflex holds
+ * the body (`fight`/`flee`/`eat`/`lava`) so `stepOffRim` does not spin the bot away mid-swing (seed 20261109 magma cube).
+ */
+export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRangedNear: boolean, activeReason: string | null): boolean {
+  if (!inNether || elapsedMs <= 2000 || !hasRangedNear) return false;
+  return !activeReason || !/^(fight|flee|eat|lava|drowning|fall|void|cover)$/.test(activeReason);
+}
+
+/**
  * True when stepping sideways along unit vector (px, pz) keeps at least 4 blocks of solid, unobstructed floor ahead
  * so sidestepping a ghast or dragon fireball cannot run into a cliff or wall (seed 7 ghast blast off y=70 ridge).
  */
@@ -550,7 +559,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       if (charging) return blockGhast(charging);
       // Any blaze or ghast about and the bot beside a drop: a block back from the edge. A blaze's hit knocked seed
       // 20261109 off a fortress edge into the lava sea with four rods.
-      if (dimension.includes('nether') && Date.now() - lastRimStep > 2000 && rangedNear(bot)) {
+      if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason)) {
         lastRimStep = Date.now();
         if (offRimCell()) {
           running = true;

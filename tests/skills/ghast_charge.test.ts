@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCharging, pickSaferRimCell, safeFireballSidestep } from '../../src/reflexes/breath_guard.js';
+import { isCharging, pickSaferRimCell, safeFireballSidestep, shouldStepOffRimNow } from '../../src/reflexes/breath_guard.js';
 
 describe('isCharging (a ghast about to fire)', () => {
   it('reads the is_charging flag, metadata 16', () => {
@@ -27,5 +27,12 @@ describe('isCharging (a ghast about to fire)', () => {
     expect(safeFireballSidestep(wide, { x: 0.5, y: 70, z: 0.5 }, 1, 0)).toBe(true);
     const walled = (x: number, y: number) => (y === 69 || (x === 2 && y === 71) ? { name: 'netherrack', boundingBox: 'block' } : null);
     expect(safeFireballSidestep(walled, { x: 0.5, y: 70, z: 0.5 }, 1, 0)).toBe(false);
+  });
+
+  it('yields ambient rim stepping while fight, flee, eat, or lava already holds the body', () => {
+    expect(shouldStepOffRimNow(true, 3000, true, null)).toBe(true);
+    expect(shouldStepOffRimNow(true, 3000, true, 'fight')).toBe(false);
+    expect(shouldStepOffRimNow(true, 3000, true, 'flee')).toBe(false);
+    expect(shouldStepOffRimNow(false, 3000, true, null)).toBe(false);
   });
 });
