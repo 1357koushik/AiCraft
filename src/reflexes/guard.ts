@@ -7,6 +7,7 @@ import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
 import { installVoidGuard } from './void_guard.js';
 import { installBreathGuard, isBurning } from './breath_guard.js';
+import { techniquePillarUp } from '../actions/techniques.js';
 import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, takeCover } from './cover.js';
@@ -642,6 +643,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
   let lastAppleAt = 0;
   let lastLedgeLog = 0;
+  let lastPillarAt = 0;
   const tick = () => {
     if (busy || !bot.entity) return;
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
@@ -765,6 +767,17 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Hoglins and brutes hit too hard to trade blows with near the end: get away at 12 (a hoglin took seed 42 from 17 to
     // 3 in ten seconds).
     const brute = (e: any) => e && /^(hoglin|zoglin|piglin_brute)$/.test(e.name ?? '');
+    // A hoglin runs as fast as the bot: fleeing one, seed 42 went from 12.9 health to dead in fourteen seconds. Hoglins
+    // do not climb: pillar up three blocks out of its reach instead, when there are blocks to stand on.
+    const pillarBlocks = bot.inventory.items().filter((i) => /^(cobblestone|cobbled_deepslate|netherrack|dirt|blackstone)$/.test(i.name)).reduce((n, i) => n + i.count, 0);
+    if (from && /^(hoglin|zoglin)$/.test(from.name ?? '') && bot.health <= 12 && pillarBlocks >= 3 && bot.entity.onGround && Date.now() - lastPillarAt > 20000) {
+      lastPillarAt = Date.now();
+      void act('pillar', async () => {
+        const r = await techniquePillarUp(bot, 3);
+        onEvent({ reflex: 'pillar', detail: `${from.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}`}` });
+      });
+      return;
+    }
     if (bot.health <= (brute(from) ? 12 : 6) && from && !ranged(from)) {
       void act('flee', async () => moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16));
       return;
