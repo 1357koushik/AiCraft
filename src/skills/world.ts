@@ -196,6 +196,15 @@ export const BELOW_FLOOR_COST = 40;
 const PIGLIN_GUARDED = ['nether_gold_ore', 'gilded_blackstone', 'gold_block', 'chest', 'trapped_chest', 'barrel', 'shulker_box'];
 /** In the Nether, cells below this are not walked into (the lava sea's top is y 31). */
 export const NETHER_FLOOR = 34;
+
+/** True when the two blocks under `p` are both open (air, liquid, fire): breaking `p` would leave a drop of 2 or more. */
+export function overDrop(bot: Bot, p: { x: number; y: number; z: number }): boolean {
+  for (const dy of [1, 2]) {
+    const under = bot.blockAt(new Vec3(p.x, p.y - dy, p.z)) as any;
+    if (!under || under.boundingBox === 'block') return false;
+  }
+  return true;
+}
 /** Extra path cost for a step through crimson forest (hoglins) in the Nether. */
 const CRIMSON_COST = 4;
 /** Over the pathfinder's 100 move-cost limit: such a move is never taken. */
@@ -274,6 +283,10 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       // Nothing below the feet at all (digging down through a fortress bridge at y 61 dropped seed 20261109 thirty blocks
       // into the lava sea); its own level and above stay open, so it can still dig sideways out of a pocket.
       (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.floor(ctx.bot.entity.position.y + 0.2) ? NETHER_BELOW_COST : 0),
+      // Nor a block with a drop under it: that rule reads the height the walk started at, and a path that climbs first
+      // can dig out a floor higher up. Seed 7's stage 4 climbed from y 89 to 97 on a cliff and fell 60 blocks with full
+      // health. A head-high block (the feet cell under it, then a floor) stays open.
+      (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && overDrop(ctx.bot, b.position) ? NETHER_BELOW_COST : 0),
     ];
   }
   if (movements && swim) {
