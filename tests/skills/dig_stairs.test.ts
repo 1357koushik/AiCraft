@@ -125,3 +125,13 @@ describe('floorSupport', () => {
     expect(floorSupport(ledge, { x: 0, y: 0, z: 0 })).toBe(true);
   });
 });
+
+describe('deepGap', () => {
+  it('is true with no ground within 4 under the gap', async () => {
+    const { deepGap } = await import('../../src/skills/dig_stairs.js');
+    const air = () => ({ name: 'air', boundingBox: 'empty' });
+    expect(deepGap(air, { x: 0, y: 90, z: 0 })).toBe(true);
+    const shallow = (x: number, y: number) => (y === 87 ? { name: 'netherrack', boundingBox: 'block' } : air());
+    expect(deepGap(shallow, { x: 0, y: 90, z: 0 })).toBe(false);
+  });
+});

@@ -231,6 +231,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
   let prev: Cell | null = null;
+  const nether = String((bot as any).game?.dimension ?? '').includes('nether');
   let lastUnsafe = '';
   let leftWater = false;
   const blocked = new Set<string>();
@@ -264,6 +265,12 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
         // placement and gave up at their first step, and the search walked the cliff tops instead.
         if (!isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && !floorSupport(blockAt, p.floor)) {
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} with nothing to place against`;
+          continue;
+        }
+        // No bridging over a deep drop in the Nether: seed 7's tunnel bridged west over a void at y 95, turned at the
+        // end of its bridge, stepped past the last block and fell to its death.
+        if (nether && !isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && deepGap(blockAt, p.floor)) {
+          lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} over a drop`;
           continue;
         }
         plan = p;
@@ -345,6 +352,12 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     prev = at;
   }
   return { steps: maxSteps, stop: 'limit' };
+}
+
+/** True when nothing solid lies within 4 blocks under the gap `c`. */
+export function deepGap(blockAt: BlockAtFn, c: Cell): boolean {
+  for (let dy = 1; dy <= 4; dy++) if (isSolid(blockAt(c.x, c.y - dy, c.z))) return false;
+  return true;
 }
 
 /** True when a block placed at `c` would have something solid under it or beside it to go against. */
