@@ -382,6 +382,12 @@ export function creeperForGuard(bot: Bot, skill: string | null): boolean {
 }
 
 /**
+ * Mobs that hit too hard to trade blows with when hurt: the fight breaks off and the bot gets away at 12. Wither
+ * skeletons too: one took seed 20261109, in full iron, from 15.5 health to 4 in three seconds at the fortress.
+ */
+export const HARD_HITTERS = /^(hoglin|zoglin|piglin_brute|wither_skeleton)$/;
+
+/**
  * The health at which a fight breaks off so the flee and pillar rules get their turn: 12 with a hoglin or brute on the
  * bot (those rules act at 12), 10 with two or more hostiles at arm's length, else 0. Seed 42's stage 5 fought a hoglin
  * with an enderman beside it from 20 health to 4 in six seconds, the fight holding the body until it fell below 6.
@@ -389,7 +395,7 @@ export function creeperForGuard(bot: Bot, skill: string | null): boolean {
 export function fightBreakHealth(bot: Bot, target: Entity): number {
   const me = bot.entity?.position;
   if (!me) return 0;
-  const brute = (n?: string) => /^(hoglin|zoglin|piglin_brute)$/.test(n ?? '');
+  const brute = (n?: string) => HARD_HITTERS.test(n ?? '');
   if (brute(target.name)) return 12;
   let close = 0;
   for (const e of Object.values(bot.entities)) {
@@ -789,9 +795,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // The blaze hunt stops below 10 health and shelters to heal instead.
     const ranged = (e: any) => e && /^(blaze|ghast)$/.test(e.name ?? '');
     const from = threat ?? recentAttacker;
-    // Hoglins and brutes hit too hard to trade blows with near the end: get away at 12 (a hoglin took seed 42 from 17 to
+    // Hoglins, brutes and wither skeletons hit too hard to trade blows with near the end: get away at 12 (a hoglin took seed 42 from 17 to
     // 3 in ten seconds).
-    const brute = (e: any) => e && /^(hoglin|zoglin|piglin_brute)$/.test(e.name ?? '');
+    const brute = (e: any) => e && HARD_HITTERS.test(e.name ?? '');
     // A hoglin runs as fast as the bot: fleeing one, seed 42 went from 12.9 health to dead in fourteen seconds. Hoglins
     // do not climb: pillar up three blocks out of its reach instead, when there are blocks to stand on.
     const pillarBlocks = bot.inventory.items().filter((i) => /^(cobblestone|cobbled_deepslate|netherrack|dirt|blackstone)$/.test(i.name)).reduce((n, i) => n + i.count, 0);

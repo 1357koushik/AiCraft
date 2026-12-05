@@ -34,7 +34,29 @@ export const JUNK_KEEP: Record<string, number> = {
   smooth_basalt: 0,
   blackstone: 16,
   sand: 16,
+  // Seed 20261109's stage 4 bag was too full to chop logs for its golden helmet, holding these among 37 kinds.
+  egg: 0,
+  lily_pad: 0,
+  bone_block: 0,
+  nether_bricks: 0,
 };
+
+const BETTER_PICKS = ['iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'];
+
+/**
+ * Gear the bag holds twice over: copies of armour pieces already worn, a wooden or stone pickaxe beside an iron or
+ * better one, furnaces and crafting tables past the first, shields past one spare when one is on the arm.
+ */
+export function redundantGear(counts: Record<string, number>, worn: string[], offhand: string | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const w of worn) if ((counts[w] ?? 0) > 0 && /_(helmet|chestplate|leggings|boots)$/.test(w)) out[w] = counts[w];
+  if (BETTER_PICKS.some((p) => (counts[p] ?? 0) > 0)) {
+    for (const p of ['wooden_pickaxe', 'stone_pickaxe']) if ((counts[p] ?? 0) > 0) out[p] = counts[p];
+  }
+  for (const n of ['furnace', 'crafting_table']) if ((counts[n] ?? 0) > 1) out[n] = counts[n] - 1;
+  if (offhand === 'shield' && (counts.shield ?? 0) > 1) out.shield = counts.shield - 1;
+  return out;
+}
 
 /** How many of each junk item to drop so that only the kept amounts remain, given the bag's counts. */
 export function junkToDrop(counts: Record<string, number>, spare: string[] = []): Record<string, number> {
@@ -54,7 +76,10 @@ export async function dropJunk(bot: Bot, minFree = 4, spare: string[] = []): Pro
   if (free >= minFree) return {};
   const counts: Record<string, number> = {};
   for (const it of bot.inventory.items()) counts[it.name] = (counts[it.name] ?? 0) + it.count;
-  const drop = junkToDrop(counts, spare);
+  const slots: any[] = (inv as any).slots ?? [];
+  const worn = [5, 6, 7, 8].map((i) => slots[i]?.name).filter(Boolean) as string[];
+  const drop = { ...junkToDrop(counts, spare), ...redundantGear(counts, worn, slots[45]?.name ?? null) };
+  for (const s of spare) delete drop[s];
   for (const [name, n] of Object.entries(drop)) {
     const type = (bot.registry as any).itemsByName[name]?.id;
     if (type === undefined) continue;

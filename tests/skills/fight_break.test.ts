@@ -28,3 +28,10 @@ describe('fightBreakHealth (when a fight lets the flee and pillar rules act)', (
     expect(fightBreakHealth(botWith([z, mob(2, 'hoglin', 20)]), z as any)).toBe(0);
   });
 });
+
+describe('fightBreakHealth with wither skeletons', () => {
+  it('breaks at 12 against a wither skeleton', () => {
+    const w = mob(1, 'wither_skeleton', 2);
+    expect(fightBreakHealth(botWith([w]), w as any)).toBe(12);
+  });
+});
