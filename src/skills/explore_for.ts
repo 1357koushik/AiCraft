@@ -145,7 +145,9 @@ export function compass(dx: number, dz: number): string {
 
 /**
  * True when the straight line from the bot to (x, z), sampled every 3 blocks up to 96 out, has three samples in a row
- * with no solid ground within 12 blocks under the bot's height (lava does not count). Unloaded columns break a run.
+ * open all the way down to the lava sea: no solid ground from the bot's height to y 32 (lava does not count). A valley
+ * with a floor is not one: counting any drop over 12 blocks left out every leg of seed 7's search. Unloaded columns
+ * break a run.
  */
 export function crossesChasm(bot: Bot, x: number, z: number): boolean {
   const me = bot.entity.position;
@@ -158,7 +160,7 @@ export function crossesChasm(bot: Bot, x: number, z: number): boolean {
     const cz = Math.floor(me.z + ((z - me.z) / dist) * d);
     let ground = false;
     let known = false;
-    for (let y = y0; y >= y0 - 12; y--) {
+    for (let y = y0; y >= 32; y--) {
       const b: any = bot.blockAt(new Vec3(cx, y, cz));
       if (!b) continue;
       known = true;

@@ -11,6 +11,16 @@ function bot(hole0: number, hole1: number): any {
 }
 
 describe('crossesChasm', () => {
+  it('lets a deep valley with a floor pass', () => {
+    const valley: any = {
+      entity: { position: new Vec3(0.5, 90, 0.5) },
+      blockAt: (p: Vec3) => {
+        const floorY = p.x >= 20 && p.x < 40 ? 50 : 89;
+        return p.y === floorY ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+      },
+    };
+    expect(crossesChasm(valley, 80, 0)).toBe(false);
+  });
   it('sees a wide hole on the way', () => {
     expect(crossesChasm(bot(20, 40), 80, 0)).toBe(true);
   });
