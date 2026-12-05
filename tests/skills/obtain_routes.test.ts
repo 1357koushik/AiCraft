@@ -109,4 +109,11 @@ describe('obtain routes', () => {
     expect(reachedFortressHop(true, 3.2)).toBe(true);
     expect(reachedFortressHop(false, 2)).toBe(false);
   });
+
+  it('rests to 18 after spawner shelter when shelter ended at 14.5 health', async () => {
+    const { needsSpawnerRest } = await import('../../src/skills/obtain.js');
+    expect(needsSpawnerRest('done', 14.5)).toBe(true);
+    expect(needsSpawnerRest('done', 18)).toBe(false);
+    expect(needsSpawnerRest('failed', 19)).toBe(true);
+  });
 });

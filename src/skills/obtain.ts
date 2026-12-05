@@ -703,6 +703,15 @@ export function reachedFortressHop(goOk: boolean, distToTarget: number, maxDist 
   return goOk && distToTarget <= maxDist;
 }
 
+/**
+ * True when the post-shelter rest step must still run: either the shelter failed or health has not reached 18.
+ * Seed 20261109 left its spawner shelter at 14.46 health (food 17, regen stalled), skipped rest (< 14), and died
+ * walking back into three blazes.
+ */
+export function needsSpawnerRest(shelterStatus: string, health: number): boolean {
+  return shelterStatus !== 'done' || health < 18;
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Into the plan log as well as the evidence: a run stopped by a death keeps no evidence, and seed 20261109 stood 40 s
@@ -880,7 +889,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
         const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
         note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
-        if (sh.status !== 'done' || (bot.health ?? 20) < 14) {
+        if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
           note(`rested by the spawner: ${rest.message}`);
         }
@@ -888,16 +897,35 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
       // reach of every blaze.
       if (bot.entity.position.distanceTo(sp) > 12) {
+        // Abort the return walk if health drops below 14 on the way so the next iteration falls back to heal instead of
+        // walking straight into the spawner hurt (seed 20261109 died in 4 s walking back at 14.46 -> 11.96 -> 0).
+        const walkAc = new AbortController();
+        const onParentAbort = () => walkAc.abort();
+        job.ctx.signal.addEventListener('abort', onParentAbort, { once: true });
+        const hpWatch = setInterval(() => {
+          if ((bot.health ?? 20) < 14) walkAc.abort();
+        }, 250);
+        const walkCtx: SkillContext = { ...job.ctx, signal: walkAc.signal };
         setAllowPillar(true);
         try {
-          const g = await goTo(job.ctx, new goals.GoalNear(sp.x, sp.y, sp.z, 5), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
+          const g = await goTo(walkCtx, new goals.GoalNear(sp.x, sp.y, sp.z, 5), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
           note(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         } finally {
           setAllowPillar(false);
+          clearInterval(hpWatch);
+          job.ctx.signal.removeEventListener('abort', onParentAbort);
         }
-        if (bot.entity.position.distanceTo(sp) > 12) {
+        if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
+          note(`hurt on the way back to the spawner (health ${Math.round(bot.health ?? 0)}); healing first`);
+          continue;
+        }
+        if (bot.entity.position.distanceTo(sp) > 12 && !job.ctx.signal.aborted) {
           const t = await tunnelToward(job.ctx, { x: sp.x, y: sp.y - 1, z: sp.z }, 5, 200);
           note(`tunnelled back toward the spawner: ${t.stop}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+        }
+        if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
+          note(`hurt while tunnelling back to the spawner (health ${Math.round(bot.health ?? 0)}); healing first`);
+          continue;
         }
         // Out of reach of its blazes all the same: more rounds here only spend the time (seed 42 hunted ten, 39 blocks
         // under the spawner, for nothing).
