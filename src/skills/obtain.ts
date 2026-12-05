@@ -74,7 +74,16 @@ async function step(job: Job, label: string, def: SkillDefinition, args: Record<
   if (++job.steps > MAX_STEPS) throw new ObtainStop(`Gave up after ${MAX_STEPS} sub-steps.`, 'no_progress', 'split the task or choose a different route');
   if (job.ctx.signal.aborted) throw new ObtainStop('Cancelled.', 'interrupted');
   job.ctx.log(`[obtain] ${'  '.repeat(job.stack.length)}${label}: ${def.name} ${JSON.stringify(args)}`);
-  const r = await runSkill(def, job.ctx, args);
+  let r = await runSkill(def, job.ctx, args);
+  // A full bag: drop the junk and try once more. Seed 7's stage 3 carried 448 cobbled deepslate, 256 cobblestone and 124
+  // tuff, the bag filled during a step, and the logs for its flint and steel's sticks had no room.
+  if (r.cause === 'inventory_full' && !job.ctx.signal.aborted) {
+    const dropped = await dropJunk(job.ctx.bot, 36, [...job.stack]);
+    if (Object.keys(dropped).length) {
+      job.evidence.push(`bag full: dropped ${Object.entries(dropped).map(([k, n]) => `${n} ${k}`).join(', ')}; trying again`);
+      r = await runSkill(def, job.ctx, args);
+    }
+  }
   job.evidence.push(`${def.name} ${JSON.stringify(args)} -> ${r.status}${r.cause ? ` (${r.cause})` : ''}`);
   // A failed step's own last few evidence lines, so a failure deep in a chain can be read from the plan's report.
   if (r.status === 'failed' || r.status === 'partial') for (const e of (r.evidence ?? []).slice(-4)) job.evidence.push(`  ${def.name}: ${e}`);
@@ -140,7 +149,7 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   // Room in the bag first: digging fills it with stone, and a full bag picks up nothing (seed 42 cast ten obsidian and
   // then could not take one gravel for flint).
   // Never what is being fetched, or anything further up the chain (a furnace wanted its cobbled deepslate).
-  const dropped = await dropJunk(bot, 4, [item, ...names, ...job.stack]);
+  const dropped = await dropJunk(bot, 8, [item, ...names, ...job.stack]);
   if (Object.keys(dropped).length) job.evidence.push(`dropped junk to make room: ${Object.entries(dropped).map(([n, c]) => `${c} ${n}`).join(', ')}`);
   try {
     for (let rounds = 0; held(bot, names) < target; rounds++) {
@@ -787,6 +796,16 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           // can reach. Seed 20261109 took three rods, then stayed by the spawner to heal and was fireballed dead.
           const g = await goTo(job.ctx, new goals.GoalInvert(new goals.GoalNear(sp.x, sp.y, sp.z, 20)), () => Math.max(0, 20 - bot.entity.position.distanceTo(sp)), 15000, true);
           job.evidence.push(`fell back 20 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+        }
+        // Blocks for the walls first: three shelters used up seed 20261109's cobblestone, the fourth could not be built,
+        // and it healed in the open and was knocked into the lava with four rods.
+        if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
+          try {
+            await acquire(job, 'netherrack', 16);
+          } catch (err) {
+            if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+            job.evidence.push(`no netherrack for shelter walls: ${err.message}`);
+          }
         }
         const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
         job.evidence.push(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
