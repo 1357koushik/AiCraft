@@ -101,6 +101,23 @@ export function isBurning(e: any): boolean {
   return typeof flags === 'number' && (flags & 0x01) !== 0;
 }
 
+/** A ghast's charging flag (metadata 16, is_charging): it shows the open-mouthed face about a second before firing. */
+export function isCharging(e: any): boolean {
+  return e?.metadata?.[16] === true;
+}
+
+/** The nearest ghast within 64 blocks charging a fireball, else null. */
+function chargingGhast(bot: Bot): any | null {
+  const me = bot.entity.position;
+  let best: any = null;
+  for (const e of Object.values(bot.entities ?? {}) as any[]) {
+    if (e?.name !== 'ghast' || !e.position || !isCharging(e)) continue;
+    const d = e.position.distanceTo(me);
+    if (d <= 64 && (!best || d < best.position.distanceTo(me))) best = e;
+  }
+  return best;
+}
+
 /**
  * A dragon fireball closing on the bot within 24 blocks, as the sideways heading to step out of its line (the side
  * with floor, nearer side first); null when none is coming. `seen` keeps each fireball's last position.
@@ -304,6 +321,58 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       running = false;
     }
   };
+  /**
+   * A ghast's fireball within 4.5 blocks is hit back the way it came (one hit each): blocked, it still explodes at the
+   * bot and throws it, which off a Nether cliff is death. True when it swung.
+   */
+  const deflected = new Set<number>();
+  const deflect = (ball: any): boolean => {
+    if (deflected.has(ball.id) || ball.position.distanceTo(bot.entity.position.offset(0, 1.6, 0)) > 4.5) return false;
+    deflected.add(ball.id);
+    if (deflected.size > 50) deflected.clear();
+    try {
+      bot.attack(ball);
+    } catch {
+      // gone already
+    }
+    return true;
+  };
+  const blockGhast = async (ghast: any) => {
+    running = true;
+    body.takeover('breath');
+    onEvent({ reflex: 'breath', detail: 'ghast charging a fireball: shield up facing it' });
+    try {
+      try {
+        (bot as any).pathfinder?.setGoal?.(null);
+      } catch {
+        // nothing to stop
+      }
+      bot.clearControlStates();
+      await bot.lookAt(ghast.position.offset(0, 2, 0), true);
+      bot.activateItem(true);
+      const until = Date.now() + 3000;
+      let quietSince = 0;
+      while (Date.now() < until) {
+        const ball = (Object.values(bot.entities) as any[]).filter((e) => e?.name === 'fireball' && e.position && e.position.distanceTo(bot.entity.position) < 30).sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
+        if (ball && deflect(ball)) continue;
+        await bot.lookAt(ball ? ball.position : ghast.position.offset(0, 2, 0), true).catch(() => undefined);
+        // Down again once the ghast has stopped charging and no fireball is near, for a moment.
+        if (!ball && !isCharging(ghast)) {
+          if (!quietSince) quietSince = Date.now();
+          if (Date.now() - quietSince > 400) break;
+        } else quietSince = 0;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    } finally {
+      try {
+        bot.deactivateItem();
+      } catch {
+        // already down
+      }
+      body.release('breath');
+      running = false;
+    }
+  };
   const blockFireball = async (ball: any) => {
     running = true;
     body.takeover('breath');
@@ -319,6 +388,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       bot.activateItem(true);
       const until = Date.now() + 2000;
       while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
+        if (deflect(ball)) continue;
         await bot.lookAt(ball.position, true).catch(() => undefined);
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -366,6 +436,11 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     // A dragon's or a ghast's fireball flies straight at where the bot was when it left: step across its line early. A
     // fight standing still to shoot took a dragon's square on and lost 20 health in 3 s in the cloud it left.
     if (/the_end|the_nether/.test(dimension)) {
+      // A ghast about to fire (its charging flag comes about a second before the fireball): shield up facing it now. Up
+      // only once the fireball was seen coming, the shield rose 0.17 s before the hit (it needs 0.25 s), and seed 7 was
+      // thrown off a cliff at y 97 into the lava sea anyway.
+      const charging = dimension.includes('nether') && (bot.inventory.slots as any[])[45]?.name === 'shield' ? chargingGhast(bot) : null;
+      if (charging) return blockGhast(charging);
       const incoming = incomingFireball(bot, fireballSeen);
       // In the Nether with a shield on the arm: face a ghast's fireball behind it rather than step aside. Seed 7 stood on
       // a ledge at y 81, stepped aside from one, and its blast threw the bot off into the lava sea.
