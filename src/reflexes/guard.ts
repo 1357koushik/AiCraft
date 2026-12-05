@@ -507,7 +507,7 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
     if (brute(e.name) && (e.name !== 'wither_skeleton' || witherNoShield(e.name)) && d <= 6) return 12;
     if (d <= 4) close++;
   }
-  return close >= 2 ? 10 : 0;
+  return close >= 2 && !(target.name === 'enderman' && hasShield) ? 10 : 0;
 }
 
 /**
@@ -527,7 +527,7 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
  * running only finds an edge (seed 20261109).
  */
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
-  if (!from || isCornered() || /^(blaze|ghast)$/.test(from.name ?? '')) return 0;
+  if (!from || isCornered() || /^(blaze|ghast|enderman)$/.test(from.name ?? '')) return 0;
   return Math.max(6, fightBreakHealth(bot, from));
 }
 

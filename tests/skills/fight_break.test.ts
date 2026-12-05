@@ -108,6 +108,16 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(findOpenWaterSurface(at, 0, 61, 0, 2)).toEqual({ x: 1, z: 0 });
   });
 
+  it('never flees on foot from an enderman even when two are close behind a shield', () => {
+    const e1 = mob(1, 'enderman', 2);
+    const e2 = mob(2, 'enderman', 3);
+    const slots: any[] = [];
+    slots[45] = { name: 'shield', count: 1 };
+    const bot = { ...botWith([e1, e2]), inventory: { slots, items: () => slots.filter(Boolean) } } as any;
+    expect(fightBreakHealth(bot, e1 as any)).toBe(0);
+    expect(fleeHealthThreshold(bot, e1 as any)).toBe(0);
+  });
+
   it('uses a shorter stall threshold against a lit creeper so knockback acts before its 1.5 s fuse detonates', () => {
     expect(fleeStallThreshold(true)).toEqual({ stallMs: 600, minBlocks: 0.8 });
     expect(fleeStallThreshold(false)).toEqual({ stallMs: 1500, minBlocks: 1.5 });
