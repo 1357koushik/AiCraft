@@ -568,7 +568,34 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       headings.add(compass(w.dx, w.dz));
       legs++;
       peekSaw = false;
-      let end = await walkXZ(ctx, walk, wx, wz, 6, peek);
+      let end: WalkEnd | null = null;
+      // In the Nether, tunnel each leg first, through the rock between y 45 and 70: walking the open cliff tops, seed 7
+      // was thrown off the same rim into the lava sea five times, by ghast blasts and small drops. A tunnel is out of a
+      // ghast's sight and has no edge, the diamond pickaxe digs netherrack about as fast as the bot walks, and the blocks
+      // of a fortress are seen through the rock (the client holds every block of its loaded chunks).
+      if (/nether/.test(String((bot.game as any)?.dimension ?? ''))) {
+        for (let t = 0; t < 12 && !ctx.signal.aborted; t++) {
+          const me2 = bot.entity.position;
+          const flat = Math.hypot(wx - me2.x, wz - me2.z);
+          if (flat < 12) {
+            end = 'arrived';
+            break;
+          }
+          const step = Math.min(32, flat);
+          const y = Math.min(70, Math.max(45, Math.floor(me2.y)));
+          const before = me2.clone();
+          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y, z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 80);
+          walk.walked += bot.entity.position.distanceTo(before);
+          if (t === 0 || tr.stop !== 'arrived') evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
+          if (peek()) {
+            end = 'stopped';
+            break;
+          }
+          if (tr.steps === 0) break;
+        }
+        if (ctx.signal.aborted) return interrupted();
+      }
+      if (end === null) end = await walkXZ(ctx, walk, wx, wz, 6, peek);
       if (end === 'aborted') return interrupted();
       // Water, a cliff or a thicket in the way: step aside at an angle (never digging), then try the point again.
       for (const turn of end === 'stuck' || end === 'no_path' || end === 'error' ? [60, -60, 120, -120] : []) {
