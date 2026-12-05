@@ -210,7 +210,8 @@ export function underWater(b: any): boolean {
   }
 }
 
-export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [1, 2]): boolean {
+// Seed 20261109 stepped 0.6 blocks off an edge at z=42.0 during a flee when [1, 2] checked z=43,44 and skipped z=42.
+export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [0.4, 1, 2]): boolean {
   const len = Math.hypot(dx, dz);
   if (len < 1e-6) return false;
   const me = bot.entity.position;

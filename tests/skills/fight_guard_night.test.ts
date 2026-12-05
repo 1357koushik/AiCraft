@@ -118,11 +118,18 @@ describe('ledge check before running', () => {
     expect(dropAhead(botAt(world(() => null), 2.5), 1, 0)).toBe(true);
   });
 
-  it('looks two blocks ahead', () => {
+  it('looks two blocks ahead and right at the leading edge', () => {
     // From x=1.5 the first cell (2.5) is floor and the second (3.5) is the void.
     expect(dropAhead(botAt(world(() => 'air'), 1.5), 1, 0)).toBe(true);
     // From x=0.5 the cells at 1.5 and 2.5 are floor.
     expect(dropAhead(botAt(world(() => 'air'), 0.5), 1, 0)).toBe(false);
+    // A 1-block gap at x=3 right ahead of x=2.9 (with floor resuming at x=4) must still be caught.
+    const oneGap = (p: Vec3) => {
+      const x = Math.floor(p.x);
+      const name = x === 3 ? 'air' : p.y < 1 ? 'stone' : 'air';
+      return { name, boundingBox: name === 'air' ? 'empty' : 'block' };
+    };
+    expect(dropAhead(botAt(oneGap, 2.9), 1, 0)).toBe(true);
   });
 
   it('accepts water as a landing, and moving away from the edge or not at all is always fine', () => {
