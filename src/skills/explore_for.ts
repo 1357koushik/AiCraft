@@ -485,8 +485,27 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (me.distanceTo(p) <= CLOSE) return 'ok';
       const end = await walkXZ(ctx, walk, p.x + 0.5, p.z + 0.5, 8, () => false);
       if (end === 'aborted') return 'aborted';
-      const flat = Math.hypot(bot.entity.position.x - p.x, bot.entity.position.z - p.z);
+      let flat = Math.hypot(bot.entity.position.x - p.x, bot.entity.position.z - p.z);
       if (bot.entity.position.distanceTo(p) <= CLOSE * 1.6 || flat <= 16) return 'ok';
+      // A structure in sight within 64 blocks is found: the next step works its way onto it (the blaze search pillars and
+      // tunnels along the fortress). Seed 7 saw its fortress 106 blocks off, could not walk to it and searched on until a
+      // skeleton shot it, 2755 blocks walked.
+      if (target.structure && bot.entity.position.distanceTo(p) <= 64) return 'ok';
+      // In the Nether, tunnel toward what it cannot walk to, above the lava sea.
+      if (/nether/.test(String((bot.game as any)?.dimension ?? ''))) {
+        for (let tries = 0; tries < 4 && flat > 16 && !ctx.signal.aborted; tries++) {
+          const me2 = bot.entity.position;
+          const step = Math.min(32, flat);
+          const tx = Math.floor(me2.x + ((p.x - me2.x) / flat) * step);
+          const tz = Math.floor(me2.z + ((p.z - me2.z) / flat) * step);
+          const t = await tunnelToward(ctx, { x: tx, y: Math.max(40, Math.floor(me2.y)), z: tz }, 2, 60);
+          evidence.push(`tunnelled toward ${fmtPos(p)}: ${t.stop} after ${t.steps} steps`);
+          if (t.steps === 0) break;
+          flat = Math.hypot(bot.entity.position.x - p.x, bot.entity.position.z - p.z);
+          if (target.structure && bot.entity.position.distanceTo(p) <= 64) return 'ok';
+        }
+        if (flat <= 16) return 'ok';
+      }
       evidence.push(`could not get near ${fmtPos(p)} (${end}, ${flat.toFixed(0)} blocks away)`);
       return 'failed';
     };
