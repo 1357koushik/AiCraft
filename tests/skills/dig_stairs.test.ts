@@ -134,6 +134,16 @@ describe('deepGap', () => {
     const shallow = (x: number, y: number) => (y === 87 ? { name: 'netherrack', boundingBox: 'block' } : air());
     expect(deepGap(shallow, { x: 0, y: 90, z: 0 })).toBe(false);
   });
+
+  it('caps exposed Nether skybridges over deep drops after 3 consecutive bridged blocks', async () => {
+    const { tooFarOverChasm } = await import('../../src/skills/dig_stairs.js');
+    expect(tooFarOverChasm(true, true, true, true, 2)).toBe(false);
+    expect(tooFarOverChasm(true, true, true, true, 3)).toBe(true);
+    // Covered tunnels, shallow valleys, or non-Nether passages are allowed.
+    expect(tooFarOverChasm(true, true, true, false, 10)).toBe(false);
+    expect(tooFarOverChasm(true, true, false, true, 10)).toBe(false);
+    expect(tooFarOverChasm(false, true, true, true, 10)).toBe(false);
+  });
 });
 
 describe('place replaceable Nether plants', () => {

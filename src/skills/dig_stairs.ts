@@ -236,6 +236,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
   let leftWater = false;
   const blocked = new Set<string>();
   let lastStuck = '';
+  let openBridgeRun = 0;
   for (let steps = 0; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     // A reflex (eating, a fight in the tunnel) clears the controls: wait for it, or the step times out under it (a seed
@@ -267,6 +268,11 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} with nothing to place against`;
           continue;
         }
+        const isGap = !isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z));
+        if (tooFarOverChasm(nether, isGap, deepGap(blockAt, p.floor), !isSolid(blockAt(p.floor.x, p.floor.y + 3, p.floor.z)), openBridgeRun)) {
+          lastUnsafe = `open chasm ahead at ${p.floor.x} ${p.floor.y} ${p.floor.z}`;
+          continue;
+        }
         // A gap over a deep drop is bridged only crouching (every Nether tunnel step crouches, below): seed 7's tunnel
         // bridged west over a void at y 95 upright, turned at the end of its bridge, stepped past the last block and
         // fell to its death; refused outright, seed 7 could not leave the chasms round its portal at all.
@@ -294,6 +300,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
         return { steps, stop: 'stuck', detail: `could not dig ${b.name} at ${c.x} ${c.y} ${c.z}: ${(err as Error).message}` };
       }
     }
+    const bridgedOpen = nether && !isSolid(blockAt(plan.floor.x, plan.floor.y, plan.floor.z)) && deepGap(blockAt, plan.floor) && !isSolid(blockAt(plan.floor.x, plan.floor.y + 3, plan.floor.z));
     if (!isSolid(blockAt(plan.floor.x, plan.floor.y, plan.floor.z))) {
       const block = pickBridgeBlock(bagCounts(bot));
       if (!block) return { steps, stop: 'stuck', detail: 'a gap in the floor and no block to fill it' };
@@ -352,8 +359,17 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
       continue;
     }
     prev = at;
+    openBridgeRun = bridgedOpen ? openBridgeRun + 1 : 0;
   }
   return { steps: maxSteps, stop: 'limit' };
+}
+
+/**
+ * True when continuing a Nether tunnel would extend an exposed skybridge over a deep drop past `maxBridges`
+ * consecutive air-bridged steps (seed 7 skybridged 6+ dirt blocks over y=26 lava under ghast fire).
+ */
+export function tooFarOverChasm(nether: boolean, gap: boolean, deep: boolean, roofOpen: boolean, consecutiveBridges: number, maxBridges = 3): boolean {
+  return nether && gap && deep && roofOpen && consecutiveBridges >= maxBridges;
 }
 
 /** True when nothing solid lies within 4 blocks under the gap `c`. */
