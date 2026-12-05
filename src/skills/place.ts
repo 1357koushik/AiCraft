@@ -23,14 +23,14 @@ type PlaceArgs = z.infer<typeof Args>;
 const REACH = 4.0;
 const FACES = [new Vec3(0, -1, 0), new Vec3(0, 1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
 
-/** Blocks a placement simply replaces. */
-const REPLACEABLE = /^(air|cave_air|void_air|water|lava|short_grass|tall_grass|fern|large_fern|dead_bush|seagrass|tall_seagrass|snow|vine|glow_lichen|light|fire|soul_fire)$/;
+/** Blocks a placement simply replaces (including Nether roots/sprouts: seed 42's tunnel stuck filling floor over crimson_roots). */
+const REPLACEABLE = /^(air|cave_air|void_air|water|flowing_water|lava|flowing_lava|short_grass|tall_grass|fern|large_fern|dead_bush|seagrass|tall_seagrass|snow|vine|glow_lichen|crimson_roots|warped_roots|nether_sprouts|light|fire|soul_fire)$/;
 
 function isSolidRef(b: any): boolean {
   return Boolean(b) && b.boundingBox === 'block' && !REPLACEABLE.test(b.name);
 }
 
-function isOccupied(b: any): boolean {
+export function isOccupied(b: any): boolean {
   return Boolean(b) && !REPLACEABLE.test(b.name);
 }
 

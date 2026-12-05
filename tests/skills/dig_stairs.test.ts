@@ -135,3 +135,13 @@ describe('deepGap', () => {
     expect(deepGap(shallow, { x: 0, y: 90, z: 0 })).toBe(false);
   });
 });
+
+describe('place replaceable Nether plants', () => {
+  it('treats crimson_roots, warped_roots, and nether_sprouts as replaceable when placing blocks', async () => {
+    const { isOccupied } = await import('../../src/skills/place.js');
+    expect(isOccupied({ name: 'crimson_roots' })).toBe(false);
+    expect(isOccupied({ name: 'warped_roots' })).toBe(false);
+    expect(isOccupied({ name: 'nether_sprouts' })).toBe(false);
+    expect(isOccupied({ name: 'netherrack' })).toBe(true);
+  });
+});
