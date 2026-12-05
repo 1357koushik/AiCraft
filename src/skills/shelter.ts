@@ -5,7 +5,8 @@ import { body } from '../reflexes/body.js';
 import { HOSTILE, dropAhead, hasMeleeWeapon } from '../reflexes/guard.js';
 import { withInventoryLock, settleInventory } from '../actions/reliable_craft.js';
 import { techniquePillarUp } from '../actions/techniques.js';
-import { FailureCause, Precondition, SkillDefinition, SkillOutcome } from './contract.js';
+import { FailureCause, Precondition, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
+import { eatSkill } from './eat.js';
 import { equipItem } from './equip.js';
 import { travel } from './go_to.js';
 import { planTool } from './mine.js';
@@ -955,6 +956,10 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
   let lastCheck = 0;
   let ok = true;
   let waitFailure = '';
+  // Eat while sealed in when hurt and the bar is below 18, where health comes back on its own: seed 42 sat out a night
+  // on 15.5 health at food 15, came out no better and was blown up by a creeper on 5.6 while fetching food.
+  let lastMeal = 0;
+  let canEat = true;
   while (Date.now() < deadline) {
     if (ctx.signal.aborted) {
       ended = 'cancelled';
@@ -964,6 +969,12 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
     if (untilMorning && startTod !== undefined && tod !== undefined && tod < NIGHT_FROM) {
       ended = `morning (time of day ${tod})`;
       break;
+    }
+    if (canEat && !body.reflexActive && (bot.health ?? 20) < 20 && (bot.food ?? 20) < 18 && Date.now() - lastMeal > 10000) {
+      lastMeal = Date.now();
+      const e = await runSkill(eatSkill, ctx, {});
+      if (e.status === 'done') evidence.push(`ate in the shelter (health ${Math.round(bot.health ?? 0)}, food ${bot.food})`);
+      else canEat = false;
     }
     if (Date.now() - lastCheck > RECHECK_MS) {
       lastCheck = Date.now();

@@ -741,7 +741,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // guard skill), so a walking creeper is not run from. Warden, ravager and elder guardian are still fled at 7.
     const bomb = explosiveEmergency(bot);
     if (bomb) {
-      void act('flee', async () => moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > 6.5) || bomb.position.distanceTo(bot.entity.position) > 12));
+      // Run until clear of the range that called the emergency, with a margin: hurt, that range is 8, and a run that
+      // stopped at 6.5 started again at once, a few blocks at a time, until the creeper caught seed 42 on 5.6 health.
+      const clearAt = (bot.health ?? 20) <= 8 ? 10 : 6.5;
+      void act('flee', async () => moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12));
       return;
     }
     if (threat && threat.name !== 'creeper' && FLEE_FROM.has(threat.name!) && threat.position.distanceTo(pos) < 7) {
