@@ -694,6 +694,15 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
   job.evidence.push(`healed ${where}: ${note}; health ${Math.round(bot.health ?? 0)}`);
 }
 
+/**
+ * True when a fortress-floor hop actually reached the brick target rather than returning an empty-path 'arrived'
+ * dozens of blocks away. On seed 7 the pathfinder resolved arrived 30-51 blocks above the fortress, skipped
+ * tunnelling down, and left the bot on the y=97 cliff where a ghast burned it.
+ */
+export function reachedFortressHop(goOk: boolean, distToTarget: number, maxDist = 5): boolean {
+  return goOk && distToTarget <= maxDist;
+}
+
 async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const bot = job.ctx.bot;
   // Into the plan log as well as the evidence: a run stopped by a death keeps no evidence, and seed 20261109 stood 40 s
@@ -730,13 +739,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         } finally {
           setAllowPillar(false);
         }
-        let how = g.ok ? 'arrived' : g.reason;
-        if (!g.ok && bot.entity.position.distanceTo(next.b) > 4 && !job.ctx.signal.aborted) {
+        const distBeforeTunnel = bot.entity.position.distanceTo(next.b);
+        let how = g.ok ? (reachedFortressHop(g.ok, distBeforeTunnel) ? 'arrived' : 'arrived short') : g.reason;
+        if (!reachedFortressHop(g.ok, distBeforeTunnel) && !job.ctx.signal.aborted) {
           const t = await tunnelToward(job.ctx, { x: next.b.x, y: next.b.y + 1, z: next.b.z }, 2, 120);
           how += `, then tunnelled: ${t.stop}`;
         }
         seen.push(next.b.clone(), bot.entity.position.clone());
-        if (g.ok || bot.entity.position.distanceTo(next.b) < 4) fortressPath.push(bot.entity.position.clone());
+        if (bot.entity.position.distanceTo(next.b) <= 5) fortressPath.push(bot.entity.position.clone());
         note(`along the fortress to ${next.b}: ${how}; ${bot.entity.position.distanceTo(next.b).toFixed(0)} blocks off`);
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
       }

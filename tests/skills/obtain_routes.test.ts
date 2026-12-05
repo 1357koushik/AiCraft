@@ -102,4 +102,11 @@ describe('obtain routes', () => {
     expect(world.calls.filter((c) => c.startsWith('craft crafting_table'))).toHaveLength(1);
     expect(world.calls.filter((c) => c.startsWith('craft wooden_pickaxe'))).toHaveLength(1);
   });
+
+  it('rejects empty-path arrived hops that are still far from the fortress brick target', async () => {
+    const { reachedFortressHop } = await import('../../src/skills/obtain.js');
+    expect(reachedFortressHop(true, 30)).toBe(false);
+    expect(reachedFortressHop(true, 3.2)).toBe(true);
+    expect(reachedFortressHop(false, 2)).toBe(false);
+  });
 });
