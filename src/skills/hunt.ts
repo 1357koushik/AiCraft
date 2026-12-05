@@ -298,6 +298,13 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     try {
       while (!done()) {
         if (ctx.signal.aborted) return finish({ status: 'interrupted', cause: 'interrupted', message: `hunt was cancelled; killed ${killText()}, gained ${gained()} ${unit} of ${args.count}.` });
+        // Too hurt to go on: hand back so the caller can back off and heal. At a blaze spawner seed 42 killed three and
+        // fought on at 3 to 5 health until it burned to death. Checked before waiting out a reflex: the fight reflex took
+        // and released the body every 250 ms at seed 20261109's spawner, the hunt never got this far, and it burned and
+        // was shot from 18 health to dead holding six rods.
+        if ((bot.health ?? 20) < HUNT_MIN_HEALTH && args.item) {
+          return finish({ status: gained() > 0 ? 'partial' : 'failed', cause: 'too_dangerous', message: `stopped hunting at ${Math.round(bot.health ?? 0)} health to heal; killed ${killText()}, gained ${gained()} ${unit} of ${args.count}.` });
+        }
         if (body.reflexActive) {
           await sleep(100);
           continue;
@@ -305,11 +312,6 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (pending.length) {
           await collectKills();
           continue;
-        }
-        // Too hurt to go on: hand back so the caller can back off and heal. At a blaze spawner seed 42 killed three and
-        // fought on at 3 to 5 health until it burned to death.
-        if ((bot.health ?? 20) < HUNT_MIN_HEALTH && args.item) {
-          return finish({ status: gained() > 0 ? 'partial' : 'failed', cause: 'too_dangerous', message: `stopped hunting at ${Math.round(bot.health ?? 0)} health to heal; killed ${killText()}, gained ${gained()} ${unit} of ${args.count}.` });
         }
         const now = Date.now();
         const me: Vec3 = bot.entity.position;
