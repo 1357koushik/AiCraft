@@ -834,7 +834,20 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       // Run until clear of the range that called the emergency, with a margin: hurt, that range is 8, and a run that
       // stopped at 6.5 started again at once, a few blocks at a time, until the creeper caught seed 42 on 5.6 health.
       const clearAt = (bot.health ?? 20) <= 8 ? 10 : 6.5;
-      void act('flee', async () => void (await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12)));
+      void act('flee', async () => {
+        const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12);
+        // Cornered with the creeper at arm's length: hit it, which knocks it back out of its fuse range. Seed 42 ran 45
+        // blocks into a corner, stood there 15 s with the run starting over and over, and was blown up.
+        if (!away && bomb.isValid !== false && bomb.position.distanceTo(bot.entity.position) <= 4) {
+          await bestWeaponInHand(bot);
+          await bot.lookAt(meleeAimPoint(bomb), true);
+          await meleeStrike(bot, bomb, { crit: false, sprintReset: true });
+          onEvent({ reflex: 'flee', detail: `cornered by a creeper at ${Math.round(bot.health)} health: hit it back` });
+          bot.setControlState('back', true);
+          await sleep(400);
+          bot.setControlState('back', false);
+        }
+      });
       return;
     }
     if (threat && threat.name !== 'creeper' && FLEE_FROM.has(threat.name!) && threat.position.distanceTo(pos) < 7) {
