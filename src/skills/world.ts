@@ -196,6 +196,8 @@ export const BELOW_FLOOR_COST = 40;
 const PIGLIN_GUARDED = ['nether_gold_ore', 'gilded_blackstone', 'gold_block', 'chest', 'trapped_chest', 'barrel', 'shulker_box'];
 /** In the Nether, cells below this are not walked into (the lava sea's top is y 31). */
 export const NETHER_FLOOR = 34;
+/** Extra path cost for a step through crimson forest (hoglins) in the Nether. */
+const CRIMSON_COST = 4;
 /** Over the pathfinder's 100 move-cost limit: such a move is never taken. */
 const NETHER_BELOW_COST = 1000;
 
@@ -258,6 +260,13 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       // The Nether's lava sea (top at y 31): no path goes down to its shores unless the bot is there already. A cost was
       // not enough: stage 4 on seed 20261109 walked from y 41 down into it on 5 health looking for the spawner.
       (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.min(NETHER_FLOOR, Math.floor(ctx.bot.entity.position.y)) ? NETHER_BELOW_COST : 0),
+      // Round crimson forest where there is a way: its hoglins took seed 42's stage 5 from 17 health to dead on its way
+      // through to the warped forest beyond.
+      (b: any) => {
+        if (!b?.position || !String(ctx.bot.game?.dimension ?? '').includes('nether')) return 0;
+        const id = (ctx.bot as any).world?.getBiome?.(b.position);
+        return (ctx.bot.registry as any).biomes?.[id]?.name === 'crimson_forest' ? CRIMSON_COST : 0;
+      },
     ];
     // Nor any block broken low in the Nether: stage 4 on seed 20261109 stood at y 36, dug down beneath itself and fell
     // through to the lava sea at y 29.

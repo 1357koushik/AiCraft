@@ -762,7 +762,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // The blaze hunt stops below 10 health and shelters to heal instead.
     const ranged = (e: any) => e && /^(blaze|ghast)$/.test(e.name ?? '');
     const from = threat ?? recentAttacker;
-    if (bot.health <= 6 && from && !ranged(from)) {
+    // Hoglins and brutes hit too hard to trade blows with near the end: get away at 12 (a hoglin took seed 42 from 17 to
+    // 3 in ten seconds).
+    const brute = (e: any) => e && /^(hoglin|zoglin|piglin_brute)$/.test(e.name ?? '');
+    if (bot.health <= (brute(from) ? 12 : 6) && from && !ranged(from)) {
       void act('flee', async () => moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16));
       return;
     }
