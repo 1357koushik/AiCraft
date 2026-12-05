@@ -386,6 +386,14 @@ export function worthBrawling(armed: boolean, mob: { health?: number } | null): 
   return h !== undefined && h > 0 && h <= FIST_FINISH_HEALTH;
 }
 
+/**
+ * True when an unarmed bot should step away rather than brawl, unless a recent flee could not move (e.g. trapped on a
+ * Nether ledge: seed 7 lost its sword and looped a 1.5 s flee forever, starving out eating and the skill).
+ */
+export function shouldFleeUnarmed(armed: boolean, mob: { health?: number } | null, now: number, blockedUntil: number): boolean {
+  return now >= blockedUntil && !worthBrawling(armed, mob);
+}
+
 /** True when the bot holds something worth fighting with: a sword, an axe, or a stone-or-better pickaxe. */
 export function hasFightingItem(bot: Bot): boolean {
   const items: any[] = (bot.inventory as any)?.items?.() ?? [];
@@ -752,6 +760,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastAppleAt = 0;
   let lastLedgeLog = 0;
   let lastPillarAt = 0;
+  let unarmedFleeBlockedUntil = 0;
   const tick = () => {
     if (busy || !bot.entity) return;
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
@@ -955,11 +964,17 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.name !== 'ender_dragon' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
     // Bare fists do 1 damage: a brawl with a healthy zombie only trades the bot's health for nothing (shelter_adjacent
     // seed 42 lost 12 hp punching for 15 s before the shelter even started). Step away instead.
-    if (fightTarget && !body.holdFight && !worthBrawling(hasFightingItem(bot), fightTarget)) {
-      void act('flee', async () => void (await moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10)));
+    if (fightTarget && !body.holdFight && shouldFleeUnarmed(hasFightingItem(bot), fightTarget, Date.now(), unarmedFleeBlockedUntil)) {
+      void act('flee', async () => {
+        const away = await moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10);
+        if (!away) {
+          unarmedFleeBlockedUntil = Date.now() + 10000;
+          setCornered(15000);
+        }
+      });
       return;
     }
-    if (fightTarget && !body.holdFight && bot.health > effectiveFightBreakHealth(bot, fightTarget)) {
+    if (fightTarget && !body.holdFight && worthBrawling(hasFightingItem(bot), fightTarget) && bot.health > effectiveFightBreakHealth(bot, fightTarget)) {
       void act('fight', async () => {
         // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.
         const outcome = await fight(bot, fightTarget, onEvent);

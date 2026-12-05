@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered, shouldFleeUnarmed } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -73,5 +73,12 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     const z = mob(1, 'zombie', 2);
     const bot = { ...botWith([z]), inventory: { items: () => [{ name: 'golden_apple', count: 1 }] } } as any;
     expect(effectiveFightBreakHealth(bot, z as any)).toBe(8);
+  });
+
+  it('cools down unarmed flee after a blocked retreat on a ledge', () => {
+    const b = { health: 20 };
+    expect(shouldFleeUnarmed(false, b, 1000, 0)).toBe(true);
+    expect(shouldFleeUnarmed(false, b, 1000, 11000)).toBe(false);
+    expect(shouldFleeUnarmed(true, b, 1000, 0)).toBe(false);
   });
 });
