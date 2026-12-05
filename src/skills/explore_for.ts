@@ -175,6 +175,19 @@ export function crossesChasm(bot: Bot, x: number, z: number): boolean {
   return false;
 }
 
+/** Target Y for Nether exploration tunnels: safely inside rock above the y=31 lava sea rather than cliff tops (seed 7). */
+export function netherTunnelY(currentY: number): number {
+  return Math.min(52, Math.max(42, Math.floor(currentY)));
+}
+
+/**
+ * Skip a Nether leg straight across a chasm unless `maxSkips` legs in a row were already skipped (meaning the bot sits on
+ * a cliff peninsula where every straight ray crosses the lava sea, so pathfinding around the shore must run, seed 7).
+ */
+export function shouldSkipChasmLeg(nether: boolean, crosses: boolean, chasmSkipsInRow: number, maxSkips = 4): boolean {
+  return nether && crosses && chasmSkipsInRow < maxSkips;
+}
+
 /** Blocks that mark a stronghold. A portal frame settles it; brick alone could be a ruin, so it takes several. */
 export const STRONGHOLD_FRAME = 'end_portal_frame';
 export const STRONGHOLD_BRICKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'infested_stone_bricks', 'infested_mossy_stone_bricks', 'infested_cracked_stone_bricks'];
@@ -595,27 +608,30 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const maxDist = effectiveMaxDistance(a);
     const cap = maxDist * WALK_BUDGET_FACTOR;
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
+    let chasmSkipsInRow = 0;
     for (const w of waypoints) {
       if (ctx.signal.aborted) return interrupted();
       if (walk.walked > cap) break;
       const wx = start.x + w.dx;
       const wz = start.z + w.dz;
       headings.add(compass(w.dx, w.dz));
-      legs++;
-      peekSaw = false;
-      let end: WalkEnd | null = null;
-      // In the Nether, tunnel each leg first, through the rock between y 45 and 70: walking the open cliff tops, seed 7
-      // was thrown off the same rim into the lava sea five times, by ghast blasts and small drops. A tunnel is out of a
-      // ghast's sight and has no edge, the diamond pickaxe digs netherrack about as fast as the bot walks, and the blocks
-      // of a fortress are seen through the rock (the client holds every block of its loaded chunks).
-      // A leg straight across a chasm in the Nether is left out: seed 7's first leg crossed the same hole by its portal
-      // run after run, and walks, bridges and tunnels at its rim put the bot in the lava sea some ten times.
-      if (/nether/.test(String((bot.game as any)?.dimension ?? '')) && crossesChasm(bot, wx, wz)) {
+      const inNether = /nether/.test(String((bot.game as any)?.dimension ?? ''));
+      const legCrossesChasm = inNether && crossesChasm(bot, wx, wz);
+      if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow)) {
+        chasmSkipsInRow++;
         evidence.push(`left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         ctx.log(`[explore_for] left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         continue;
       }
-      if (/nether/.test(String((bot.game as any)?.dimension ?? ''))) {
+      chasmSkipsInRow = 0;
+      legs++;
+      peekSaw = false;
+      let end: WalkEnd | null = null;
+      // In the Nether, tunnel each leg first, through the rock between y 42 and 52: walking the open cliff tops, seed 7
+      // was thrown off the same rim into the lava sea five times, by ghast blasts and small drops. A tunnel is out of a
+      // ghast's sight and has no edge, the diamond pickaxe digs netherrack about as fast as the bot walks, and the blocks
+      // of a fortress are seen through the rock (the client holds every block of its loaded chunks).
+      if (inNether && !legCrossesChasm) {
         for (let t = 0; t < 12 && !ctx.signal.aborted; t++) {
           const me2 = bot.entity.position;
           const flat = Math.hypot(wx - me2.x, wz - me2.z);
@@ -624,7 +640,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
             break;
           }
           const step = Math.min(32, flat);
-          const y = Math.min(70, Math.max(45, Math.floor(me2.y)));
+          const y = netherTunnelY(me2.y);
           const before = me2.clone();
           const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y, z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 80);
           walk.walked += bot.entity.position.distanceTo(before);
@@ -672,7 +688,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           const flat = Math.hypot(wx - me2.x, wz - me2.z);
           if (flat < 12) break;
           const step = Math.min(32, flat);
-          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: Math.max(40, Math.floor(me2.y)), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
+          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
           evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
           if (peek()) {
             end = 'stopped';

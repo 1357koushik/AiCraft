@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { crossesChasm } from '../../src/skills/explore_for.js';
+import { crossesChasm, netherTunnelY, shouldSkipChasmLeg } from '../../src/skills/explore_for.js';
 
 /** Flat netherrack floor at y 63 except where x is in [hole0, hole1). */
 function bot(hole0: number, hole1: number): any {
@@ -29,5 +29,13 @@ describe('crossesChasm', () => {
   });
   it('is false on flat ground', () => {
     expect(crossesChasm(bot(1000, 1001), 80, 0)).toBe(false);
+  });
+  it('stops skipping legs once 4 in a row cross a chasm and guides Nether tunnels to y 42..52', () => {
+    expect(shouldSkipChasmLeg(true, true, 0)).toBe(true);
+    expect(shouldSkipChasmLeg(true, true, 3)).toBe(true);
+    expect(shouldSkipChasmLeg(true, true, 4)).toBe(false);
+    expect(netherTunnelY(79)).toBe(52);
+    expect(netherTunnelY(47)).toBe(47);
+    expect(netherTunnelY(35)).toBe(42);
   });
 });
