@@ -144,18 +144,17 @@ export function compass(dx: number, dz: number): string {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * True when the straight line from the bot to (x, z), sampled every 3 blocks up to 96 out, has three samples in a row
- * open all the way down to the lava sea: no solid ground from the bot's height to y 32 (lava does not count). A valley
- * with a floor is not one: counting any drop over 12 blocks left out every leg of seed 7's search. Unloaded columns
- * break a run.
+ * True when the straight line from the bot to (x, z), sampled every 3 blocks up to `horizon` (default one 56-block hop) out,
+ * has three samples in a row open all the way down to the lava sea: no solid ground from the bot's height to y 32
+ * (lava does not count). Checking beyond one hop caused seed 7 to skip valid 40 m ridge paths because of gaps 80 m out.
  */
-export function crossesChasm(bot: Bot, x: number, z: number): boolean {
+export function crossesChasm(bot: Bot, x: number, z: number, horizon = LEG): boolean {
   const me = bot.entity.position;
   const dist = Math.hypot(x - me.x, z - me.z);
   if (dist < 6) return false;
   const y0 = Math.floor(me.y);
   let run = 0;
-  for (let d = 4; d <= Math.min(dist, 96); d += 3) {
+  for (let d = 4; d <= Math.min(dist, horizon); d += 3) {
     const cx = Math.floor(me.x + ((x - me.x) / dist) * d);
     const cz = Math.floor(me.z + ((z - me.z) / dist) * d);
     let ground = false;
@@ -640,7 +639,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
             break;
           }
           const step = Math.min(32, flat);
-          const y = netherTunnelY(me2.y);
+          const y = netherTunnelY(me2.y + 0.01);
           const before = me2.clone();
           const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y, z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 80);
           walk.walked += bot.entity.position.distanceTo(before);
@@ -662,7 +661,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (end === null) end = await walkXZ(ctx, walk, wx, wz, 6, peek);
       if (end === 'aborted') return interrupted();
       // Water, a cliff or a thicket in the way: step aside at an angle (never digging), then try the point again.
-      for (const turn of end === 'stuck' || end === 'no_path' || end === 'error' ? [60, -60, 120, -120] : []) {
+      // In the Nether skip backward +/-120 turns so the search does not walk back onto a previous cliff ridge.
+      const sidesteps = inNether ? [60, -60] : [60, -60, 120, -120];
+      for (const turn of end === 'stuck' || end === 'no_path' || end === 'error' ? sidesteps : []) {
         const me = bot.entity.position;
         const heading = Math.atan2(wz - me.z, wx - me.x) + (turn * Math.PI) / 180;
         peekSaw = false;
@@ -688,7 +689,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           const flat = Math.hypot(wx - me2.x, wz - me2.z);
           if (flat < 12) break;
           const step = Math.min(32, flat);
-          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
+          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y + 0.01), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
           evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
           if (peek()) {
             end = 'stopped';

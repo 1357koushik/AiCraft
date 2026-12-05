@@ -27,8 +27,9 @@ describe('crossesChasm', () => {
   it('lets a narrow gap pass', () => {
     expect(crossesChasm(bot(20, 23), 80, 0)).toBe(false);
   });
-  it('is false on flat ground', () => {
+  it('is false on flat ground and ignores gaps beyond the 56-block hop horizon', () => {
     expect(crossesChasm(bot(1000, 1001), 80, 0)).toBe(false);
+    expect(crossesChasm(bot(65, 85), 120, 0)).toBe(false);
   });
   it('stops skipping legs once 4 in a row cross a chasm and keeps Nether tunnels in y 42..96', () => {
     expect(shouldSkipChasmLeg(true, true, 0)).toBe(true);
