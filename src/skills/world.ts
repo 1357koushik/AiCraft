@@ -197,6 +197,23 @@ const PIGLIN_GUARDED = ['nether_gold_ore', 'gilded_blackstone', 'gold_block', 'c
 /** In the Nether, cells below this are not walked into (the lava sea's top is y 31). */
 export const NETHER_FLOOR = 34;
 
+/** Extra path cost for a step beside a Nether drop of 5 or more. */
+export const RIM_COST = 15;
+
+/** True when a horizontal neighbour of the cell `p` (feet level) is open with nothing to land on for 5 blocks under it. */
+export function besideDrop(bot: Bot, p: { x: number; y: number; z: number }): boolean {
+  const solid = (x: number, y: number, z: number) => (bot.blockAt(new Vec3(x, y, z)) as any)?.boundingBox === 'block';
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const x = p.x + dx;
+    const z = p.z + dz;
+    if (solid(x, p.y, z) || !bot.blockAt(new Vec3(x, p.y - 1, z))) continue;
+    let floor = false;
+    for (let y = p.y - 1; y >= p.y - 5 && !floor; y--) floor = solid(x, y, z);
+    if (!floor) return true;
+  }
+  return false;
+}
+
 /** True when the two blocks under `p` are both open (air, liquid, fire): breaking `p` would leave a drop of 2 or more. */
 export function overDrop(bot: Bot, p: { x: number; y: number; z: number }): boolean {
   for (const dy of [1, 2]) {
@@ -240,6 +257,9 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   // down did not take, and it walked off onto nothing (55 blocks into the lava). Blocks are placed there only when
   // pillaring is asked for (up to a blaze spawner).
   if (movements && String((ctx.bot as any).game?.dimension ?? '').includes('nether') && !allowPillar) (movements as any).scafoldingBlocks = [];
+  // No sprinting in the Nether: a sprint or a sprint-jump overshoots a narrow landing, and the ledge stop cannot act in
+  // the air. Elsewhere it is set back on for each walk (the flee code turns it on too).
+  if (movements) (movements as any).allowSprinting = !String((ctx.bot as any).game?.dimension ?? '').includes('nether');
   // Gold the piglins guard is not dug through: breaking it turns every piglin in sight on the bot whatever it wears, and
   // seed 42's stage 5, golden helmet on, was chased by piglins into the lava sea after a walk that dug.
   if (movements && String((ctx.bot as any).game?.dimension ?? '').includes('nether')) {
@@ -269,6 +289,9 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       // The Nether's lava sea (top at y 31): no path goes down to its shores unless the bot is there already. A cost was
       // not enough: stage 4 on seed 20261109 walked from y 41 down into it on 5 health looking for the spawner.
       (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && b.position.y < Math.min(NETHER_FLOOR, Math.floor(ctx.bot.entity.position.y)) ? NETHER_BELOW_COST : 0),
+      // Keep off cliff rims in the Nether: seed 7's stage 4 went over the same rim three times, each after a small drop
+      // or a jump beside it carried it on, from y 87-97 into the lava sea.
+      (b: any) => (b?.position && String(ctx.bot.game?.dimension ?? '').includes('nether') && besideDrop(ctx.bot, b.position) ? RIM_COST : 0),
       // Round crimson forest where there is a way: its hoglins took seed 42's stage 5 from 17 health to dead on its way
       // through to the warped forest beyond.
       (b: any) => {
