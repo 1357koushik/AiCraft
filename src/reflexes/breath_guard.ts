@@ -36,6 +36,46 @@ export function hazardAt(me: { x: number; y: number; z: number }, hazards: Hazar
   return best;
 }
 
+/** Count of the 8 surrounding columns around (x, y, z) that drop 4+ blocks or contain lava/fire. */
+export function rimDropCount(blockAt: BlockAt, x: number, y: number, z: number): number {
+  const solid = (bx: number, by: number, bz: number) => (blockAt(bx, by, bz) as any)?.boundingBox === 'block';
+  const hazard = (bx: number, by: number, bz: number) => /lava|fire/.test((blockAt(bx, by, bz) as any)?.name ?? '');
+  let drops = 0;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const nx = x + dx;
+    const nz = z + dz;
+    if (hazard(nx, y, nz) || hazard(nx, y - 1, nz) || [1, 2, 3, 4].every((k) => !solid(nx, y - k, nz))) drops++;
+  }
+  return drops;
+}
+
+/**
+ * Picks an adjacent solid-floor cell with strictly fewer surrounding drops (including a 1-block climb out of a crater),
+ * or null when not beside a drop or no safer adjacent cell exists (seed 7 ghast blast off y=81 bridge tip).
+ */
+export function pickSaferRimCell(blockAt: BlockAt, feet: { x: number; y: number; z: number }): { x: number; y: number; z: number } | null {
+  const curDrops = rimDropCount(blockAt, feet.x, feet.y, feet.z);
+  if (curDrops === 0) return null;
+  const solid = (bx: number, by: number, bz: number) => (blockAt(bx, by, bz) as any)?.boundingBox === 'block';
+  const open = (bx: number, by: number, bz: number) => !solid(bx, by, bz) && !solid(bx, by + 1, bz) && !/lava|fire/.test((blockAt(bx, by, bz) as any)?.name ?? '');
+  let best: { x: number; y: number; z: number; drops: number; dy: number } | null = null;
+  for (const dy of [0, 1]) {
+    if (dy === 1 && solid(feet.x, feet.y + 2, feet.z)) continue;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const cx = feet.x + dx;
+      const cy = feet.y + dy;
+      const cz = feet.z + dz;
+      if (!solid(cx, cy - 1, cz) || !open(cx, cy, cz)) continue;
+      const drops = rimDropCount(blockAt, cx, cy, cz);
+      if (drops >= curDrops) continue;
+      if (!best || drops < best.drops || (drops === best.drops && dy < best.dy)) {
+        best = { x: cx, y: cy, z: cz, drops, dy };
+      }
+    }
+  }
+  return best ? { x: best.x, y: best.y, z: best.z } : null;
+}
+
 /**
  * The direction to step out: straight away from the hazard, or the nearest turn of it (up to 135 degrees either side)
  * that does not lead over the void. Null when every way out is over the void.
@@ -356,25 +396,20 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   /** A cell next to the bot off the rim (solid floor, open, not itself beside a drop), or null. */
   const offRimCell = (): { x: number; y: number; z: number } | null => {
     const f = bot.entity.position.floored();
-    if (!besideDrop(bot, f)) return null;
-    const solid = (x: number, y: number, z: number) => (bot.blockAt(new Vec3(x, y, z)) as any)?.boundingBox === 'block';
-    const open = (x: number, y: number, z: number) => !solid(x, y, z) && !solid(x, y + 1, z) && !/lava|fire/.test(bot.blockAt(new Vec3(x, y, z))?.name ?? '');
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const c = { x: f.x + dx, y: f.y, z: f.z + dz };
-      if (solid(c.x, c.y - 1, c.z) && open(c.x, c.y, c.z) && !besideDrop(bot, c)) return c;
-    }
-    return null;
+    return pickSaferRimCell(blockAt, f);
   };
   const stepOffRim = async () => {
-    const c = offRimCell();
-    if (c) {
+    for (let step = 0; step < 2; step++) {
+      const c = offRimCell();
+      if (!c) break;
+      const f = bot.entity.position.floored();
       onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
       await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
       bot.setControlState('forward', true);
-      const until = Date.now() + 700;
+      if (c.y > f.y) bot.setControlState('jump', true);
+      const until = Date.now() + 650;
       while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
       bot.clearControlStates();
-      return;
     }
   };
   const blockGhast = async (ghast: any) => {
@@ -391,6 +426,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       // Beside a drop, a step away from it first: a blocked fireball still explodes at the bot and throws it, and seed 7
       // went off the same rim into the lava sea that way with the shield up.
       await stepOffRim();
+      if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
       await bot.lookAt(ghast.position.offset(0, 2, 0), true);
       bot.activateItem(true);
       const until = Date.now() + 3000;
@@ -412,6 +448,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       } catch {
         // already down
       }
+      bot.clearControlStates();
       body.release('breath');
       running = false;
     }
@@ -427,6 +464,8 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         // nothing to stop
       }
       bot.clearControlStates();
+      if (String((bot as any).game?.dimension ?? '').includes('nether')) await stepOffRim();
+      if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
       await bot.lookAt(ball.position, true);
       bot.activateItem(true);
       const until = Date.now() + 2000;
@@ -442,6 +481,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       } catch {
         // already down
       }
+      bot.clearControlStates();
       body.release('breath');
       running = false;
     }
