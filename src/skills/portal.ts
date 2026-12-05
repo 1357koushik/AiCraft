@@ -133,6 +133,30 @@ export function findPortalSite(blockAt: BlockAtFn, feet: { x: number; y: number;
 const cameOutAt = new Map<string, { x: number; y: number; z: number }>();
 const dimOf = (bot: any): string => String(bot.game?.dimension ?? '');
 
+/**
+ * How far to look for the End portal frames. The client holds every block of its loaded chunks (view distance 10, 160
+ * blocks), and the stronghold search ends at the first brick it sees, which can be a corridor far from the portal room.
+ */
+export const END_FRAME_LOOK = 160;
+
+/**
+ * Gets within reach of the End portal frame at `p`: a walk (the pathfinder digs through stronghold walls), then a
+ * tunnel straight there for what the walk did not cover.
+ */
+async function reachPortalRoom(ctx: SkillContext, p: Vec3, evidence: string[]): Promise<void> {
+  const bot = ctx.bot;
+  const far = () => bot.entity.position.distanceTo(p.offset(0.5, 1, 0.5));
+  if (far() <= 6) return;
+  for (let tries = 0; tries < 3 && far() > 6 && !ctx.signal.aborted; tries++) {
+    const t = await travel(ctx, p.x, p.y + 1, p.z, 3);
+    evidence.push(`walked toward the portal frame at ${p.x} ${p.y} ${p.z}: ${t.ok ? 'arrived' : t.message} (${far().toFixed(0)} blocks left)`);
+    if (t.ok || far() <= 6) return;
+    const tun = await tunnelToward(ctx, { x: p.x, y: p.y + 1, z: p.z }, 3, 300);
+    evidence.push(`tunnelled toward the portal frame: ${tun.stop} after ${tun.steps} steps`);
+    if (tun.steps === 0 && !t.ok) return;
+  }
+}
+
 function findBlockNamed(bot: Bot, name: string, maxDistance = 32): any | null {
   const id = (bot.registry as any).blocksByName?.[name]?.id;
   if (id === undefined) return null;
@@ -158,8 +182,8 @@ function evaluate(bot: Bot, args: PortalArgs): Precondition {
     return { ok: true };
   }
   if (args.action === 'activate_end') {
-    if (!findBlockNamed(bot, 'end_portal_frame', 32)) {
-      return { ok: false, cause: 'not_found_nearby', message: 'No end_portal_frame within 32 blocks.' };
+    if (!findBlockNamed(bot, 'end_portal_frame', END_FRAME_LOOK)) {
+      return { ok: false, cause: 'not_found_nearby', message: `No end_portal_frame within ${END_FRAME_LOOK} blocks.`, fix: 'explore_for {target: "stronghold"} first' };
     }
     return { ok: true };
   }
@@ -247,6 +271,9 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
 
     if (args.action === 'activate_end') {
       const id = (bot.registry as any).blocksByName?.end_portal_frame?.id;
+      const nearest = findBlockNamed(bot, 'end_portal_frame', END_FRAME_LOOK);
+      if (nearest) await reachPortalRoom(ctx, nearest.position, evidence);
+      if (ctx.signal.aborted) return { status: 'interrupted', cause: 'interrupted', message: 'portal was cancelled on the way to the portal room.', evidence };
       const frames: Vec3[] = bot.findBlocks({ matching: id, maxDistance: 32, count: 24 });
       let filled = 0;
       for (const p of frames) {

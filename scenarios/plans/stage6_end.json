@@ -1,0 +1,27 @@
+{
+  "id": "stage6_end",
+  "description": "audit2-e stage 6, from the stage_pearls checkpoint (the bot back in the overworld by its Nether portal with the blaze rods and pearls, everything earned from a fresh spawn, nothing given): craft eyes of ender, find the stronghold by throwing them, reach the portal room, fill the frames and step into the End. Saved as the stage_end checkpoint for stage 7.",
+  "seed": "20261109",
+  "checkpoint": "stage_pearls/{seed}",
+  "timeoutSec": 7200,
+  "setup": [],
+  "plan": {
+    "notes": "Shelter out a night first (overworld nights killed the bot eight times on stage 5), craft the eyes, top up food and health, then throw and walk to the stronghold. The search ends at the first stronghold brick it sees; the portal step walks or tunnels from there to the portal room (the frames are in the loaded chunks, up to 160 blocks off) before filling them.",
+    "steps": [
+      { "skill": "shelter", "args": { "until": "morning" }, "bestEffort": true, "onlyIf": { "night": true } },
+      { "skill": "obtain", "args": { "item": "ender_eye", "count": 12 } },
+      { "skill": "obtain", "args": { "item": "food", "count": 8 }, "bestEffort": true, "onlyIf": { "mealsBelow": 6 } },
+      { "skill": "rest", "args": { "health": 18, "maxSec": 150 }, "bestEffort": true },
+      { "skill": "locate_stronghold", "args": {}, "bestEffort": true },
+      { "skill": "explore_for", "args": { "target": "stronghold" } },
+      { "skill": "portal", "args": { "action": "activate_end" } },
+      { "skill": "portal", "args": { "action": "enter_end" } }
+    ]
+  },
+  "expect": {
+    "stats": { "crafted:ender_eye": ">=1" },
+    "advancements": ["story/enter_the_end"],
+    "maxDeaths": 0,
+    "dimension": "minecraft:the_end"
+  }
+}
