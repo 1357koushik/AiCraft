@@ -157,6 +157,38 @@ async function reachPortalRoom(ctx: SkillContext, p: Vec3, evidence: string[]): 
   }
 }
 
+/**
+ * Lights a Nether portal frame near `at` again: tries flint and steel (or a fire charge) on the top of each obsidian
+ * block near `at` with two open cells above it, nearest first, until portal blocks appear. Returns a line of evidence.
+ */
+async function relightFrame(ctx: SkillContext, at: { x: number; y: number; z: number }): Promise<string> {
+  const bot = ctx.bot;
+  const bag = bagCounts(bot);
+  const igniter = (bag.flint_and_steel ?? 0) > 0 ? 'flint_and_steel' : (bag.fire_charge ?? 0) > 0 ? 'fire_charge' : null;
+  if (!igniter) return 'the portal is gone and there is nothing to light its frame with';
+  const obsId = (bot.registry as any).blocksByName?.obsidian?.id;
+  if (obsId === undefined) return 'the portal is gone';
+  const centre = new Vec3(at.x, at.y, at.z);
+  const open = (p: Vec3) => /^(air|cave_air|fire)$/.test(bot.blockAt(p)?.name ?? '');
+  const floors = ((bot.findBlocks({ matching: obsId, maxDistance: 8, count: 40, point: centre } as any) as Vec3[]) ?? [])
+    .filter((p) => open(p.offset(0, 1, 0)) && open(p.offset(0, 2, 0)))
+    .sort((a, b) => a.distanceTo(centre) - b.distanceTo(centre))
+    .slice(0, 6);
+  if (!floors.length) return 'the portal is gone and no obsidian frame is left near where the bot came out';
+  for (const f of floors) {
+    if (ctx.signal.aborted) break;
+    if (bot.entity.position.distanceTo(f.offset(0.5, 1, 0.5)) > 4) await travel(ctx, f.x, f.y + 1, f.z, 3, 15000);
+    if (await equipItem(bot, igniter, 'hand')) break;
+    const b = bot.blockAt(f);
+    if (!b) continue;
+    await bot.lookAt(f.offset(0.5, 1, 0.5), true);
+    await bot.activateBlock(b).catch(() => undefined);
+    await sleep(400);
+    if (findBlockNamed(bot, 'nether_portal', 8)) return `the portal was gone: lit its frame again on the obsidian at ${f.x} ${f.y} ${f.z}`;
+  }
+  return `the portal was gone and lighting the obsidian near ${at.x} ${at.y} ${at.z} did not bring it back (${floors.length} spot(s) tried)`;
+}
+
 function findBlockNamed(bot: Bot, name: string, maxDistance = 32): any | null {
   const id = (bot.registry as any).blocksByName?.[name]?.id;
   if (id === undefined) return null;
@@ -321,6 +353,11 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, 120);
         evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
       }
+    }
+    // Back where it came out and the portal is gone: a creeper blew up beside seed 20261109's portal while it hunted
+    // cows, and an explosion breaks the portal blocks but not the obsidian. Light the frame again.
+    if (blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 48) && !ctx.signal.aborted) {
+      evidence.push(await relightFrame(ctx, back));
     }
     // A bottom portal block, which the bot can stand in: walking to the nearest one, an upper block, left seed 7 beside
     // its portal and not in it, and the dimension never changed.
