@@ -311,7 +311,8 @@ const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindi
 export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number): void {
   const d = target.position.distanceTo(bot.entity.position);
   const since = Date.now() - lastSwing;
-  setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 150 && since < swingMs - 200);
+  // Drop only for the ~120 ms swing window so hard hitters (wither skeletons) hit the shield instead of catching a 350 ms gap (seed 20261109).
+  setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 50 && since < swingMs - 70);
 }
 
 /**
@@ -487,7 +488,11 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
   const me = bot.entity?.position;
   if (!me || isCornered()) return 0;
   const brute = (n?: string) => HARD_HITTERS.test(n ?? '');
-  if (brute(target.name)) return 12;
+  const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
+  // Turning to run at 12 HP in a fortress corridor drops the shield and gets stabbed in the back for 8 dmg (seed 20261109 x2).
+  // Stand and fight behind the shield against wither skeletons; only flee early when unshielded.
+  const witherNoShield = (n?: string) => n === 'wither_skeleton' && !hasShield;
+  if (brute(target.name) && (target.name !== 'wither_skeleton' || witherNoShield(target.name))) return 12;
   // A blaze sets the bot alight, which nothing puts out in the Nether: break off at the hunt's own floor (14) so it can
   // fall back and heal. A 15 s fight with one at seed 20261109's spawner ran it down to 6, then 0, six rods in hand.
   if (target.name === 'blaze') return 14;
@@ -495,7 +500,7 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e?.position || (e as any).isValid === false || !HOSTILE.has(e.name ?? '')) continue;
     const d = e.position.distanceTo(me);
-    if (brute(e.name) && d <= 6) return 12;
+    if (brute(e.name) && (e.name !== 'wither_skeleton' || witherNoShield(e.name)) && d <= 6) return 12;
     if (d <= 4) close++;
   }
   return close >= 2 ? 10 : 0;
@@ -604,6 +609,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
         }
         await meleeStrike(bot, strikeTarget, { crit: false, sprintReset: true });
         lastSwing = Date.now();
+        shieldBetweenSwings(bot, target, lastSwing - 60, 650);
       }
     }
     await sleep(100);

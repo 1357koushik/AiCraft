@@ -30,9 +30,15 @@ describe('fightBreakHealth (when a fight lets the flee and pillar rules act)', (
 });
 
 describe('fightBreakHealth with wither skeletons', () => {
-  it('breaks at 12 against a wither skeleton', () => {
+  it('breaks at 12 against an unshielded wither skeleton, and fights on behind a shield', () => {
     const w = mob(1, 'wither_skeleton', 2);
     expect(fightBreakHealth(botWith([w]), w as any)).toBe(12);
+    const shielded = botWith([w]);
+    const slots: any[] = [];
+    slots[45] = { name: 'shield', count: 1 };
+    shielded.inventory = { slots, items: () => slots.filter(Boolean) };
+    expect(fightBreakHealth(shielded, w as any)).toBe(0);
+    expect(fleeHealthThreshold(shielded, w as any)).toBe(6);
   });
 });
 
