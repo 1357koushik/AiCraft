@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { fightBreakHealth, setCornered } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, setCornered } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -50,5 +50,28 @@ describe('fightBreakHealth with blazes', () => {
   it('breaks at 14 against a blaze', () => {
     const b = mob(1, 'blaze', 3);
     expect(fightBreakHealth(botWith([b]), b as any)).toBe(14);
+  });
+});
+
+describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
+  it('flees at 10 with two magma cubes close so fight and flee share the same break line', () => {
+    const m1 = mob(1, 'magma_cube', 2);
+    const m2 = mob(2, 'magma_cube', 3);
+    const bot = botWith([m1, m2]);
+    expect(effectiveFightBreakHealth(bot, m1 as any)).toBe(10);
+    expect(fleeHealthThreshold(bot, m1 as any)).toBe(10);
+  });
+
+  it('never flees from a blaze even when fight breaks off at 14', () => {
+    const b = mob(1, 'blaze', 3);
+    const bot = botWith([b]);
+    expect(effectiveFightBreakHealth(bot, b as any)).toBe(14);
+    expect(fleeHealthThreshold(bot, b as any)).toBe(0);
+  });
+
+  it('raises the fight break line to 8 when carrying a golden apple', () => {
+    const z = mob(1, 'zombie', 2);
+    const bot = { ...botWith([z]), inventory: { items: () => [{ name: 'golden_apple', count: 1 }] } } as any;
+    expect(effectiveFightBreakHealth(bot, z as any)).toBe(8);
   });
 });

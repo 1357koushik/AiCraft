@@ -465,6 +465,27 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
   return close >= 2 ? 10 : 0;
 }
 
+/**
+ * Health below which the fight reflex breaks off (6 normally, 8 with a golden apple, or higher from fightBreakHealth).
+ * Seed 20261109 dropped to 9.4 health against two magma cubes (fightBreakHealth 10), broke off on entry, logged
+ * 'out of reach', had line 924 clear outOfReach at < 3.5 blocks, and thrashed every 250 ms until it died.
+ */
+export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
+  const apple = bot.inventory?.items?.().some((i) => i.name === 'golden_apple' || i.name === 'enchanted_golden_apple') ? APPLE_HEALTH : 6;
+  return Math.max(apple, fightBreakHealth(bot, target));
+}
+
+/**
+ * Health at which the flee reflex retreats from `from` (0 for blazes/ghasts, else at least 6 and matching
+ * fightBreakHealth so there is no gap where fight breaks off at 10/12 while flee waits for 6).
+ * Not from a blaze or ghast: they fly faster than the bot runs and shoot from range, and on a fortress bridge
+ * running only finds an edge (seed 20261109).
+ */
+export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
+  if (!from || /^(blaze|ghast)$/.test(from.name ?? '')) return 0;
+  return Math.max(6, fightBreakHealth(bot, from));
+}
+
 async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
@@ -473,6 +494,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   let hurt = false;
   let targetDead = false;
   let handedOver = false;
+  const breakAt = () => effectiveFightBreakHealth(bot, target);
   const onHurt = (e: Entity) => {
     if (e === target) hurt = true;
   };
@@ -485,7 +507,6 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   // A lit fuse or a creeper at arm's length ends the fight at once, so the next tick can flee (explosions come first).
   // With a golden apple in the bag, break off sooner so the eat path gets its turn: a fight with endermen ran a bot from
   // 20 health to dead over 30 s with three apples, the fight holding the body all the way down.
-  const breakAt = () => Math.max(bot.inventory.items().some((i) => i.name === 'golden_apple' || i.name === 'enchanted_golden_apple') ? APPLE_HEALTH : 6, fightBreakHealth(bot, target));
   while (Date.now() < until && !targetDead && target.isValid !== false && bot.health > breakAt() && !explosiveEmergency(bot)) {
     // While guarding, a creeper walking up is guard's job; staying on this mob would let it reach the owner.
     if (target.name !== 'creeper' && creeperForGuard(bot, body.activeSkill)) {
@@ -548,7 +569,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
   }
   setShield(bot, false);
   bot.clearControlStates();
-  const emergency = bot.health <= 6 || Boolean(explosiveEmergency(bot));
+  const emergency = bot.health <= breakAt() || Boolean(explosiveEmergency(bot));
   const dead = targetDead || target.isValid === false;
   log({ reflex: 'fight', detail: `${target.name} ${dead ? 'killed or gone' : handedOver ? 'left to guard: a creeper is coming' : hurt || emergency ? 'left or bot hurt' : 'out of reach: left alone for 30 s'}` });
   if (dead) return 'killed';
@@ -890,14 +911,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         return;
       }
     }
-    // Not from a blaze or ghast: they fly faster than the bot runs and shoot from range, and on a fortress bridge the run
-    // only finds an edge (seed 20261109 killed three blazes, fled the fourth and went off the bridge into the lava sea).
-    // The blaze hunt stops below 10 health and shelters to heal instead.
-    const ranged = (e: any) => e && /^(blaze|ghast)$/.test(e.name ?? '');
     const from = threat ?? recentAttacker;
-    // Hoglins, brutes and wither skeletons hit too hard to trade blows with near the end: get away at 12 (a hoglin took seed 42 from 17 to
-    // 3 in ten seconds).
-    const brute = (e: any) => e && HARD_HITTERS.test(e.name ?? '');
     // A hoglin runs as fast as the bot: fleeing one, seed 42 went from 12.9 health to dead in fourteen seconds. Hoglins
     // do not climb: pillar up three blocks out of its reach instead, when there are blocks to stand on.
     const pillarBlocks = bot.inventory.items().filter((i) => /^(cobblestone|cobbled_deepslate|netherrack|dirt|blackstone)$/.test(i.name)).reduce((n, i) => n + i.count, 0);
@@ -909,7 +923,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       });
       return;
     }
-    if (bot.health <= (brute(from) && !isCornered() ? 12 : 6) && from && !ranged(from)) {
+    const fleeAt = fleeHealthThreshold(bot, from);
+    if (from && fleeAt > 0 && bot.health <= fleeAt) {
       void act('flee', async () => {
         if (await moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16)) return;
         setCornered(15000);
@@ -943,7 +958,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       void act('flee', async () => void (await moveAwayFrom(bot, fightTarget.position, 3000, () => fightTarget.isValid === false || fightTarget.position.distanceTo(bot.entity.position) > 10)));
       return;
     }
-    if (fightTarget && !body.holdFight) {
+    if (fightTarget && !body.holdFight && bot.health > effectiveFightBreakHealth(bot, fightTarget)) {
       void act('fight', async () => {
         // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.
         const outcome = await fight(bot, fightTarget, onEvent);
