@@ -303,16 +303,19 @@ describe('hunt with nothing spared', () => {
     expect(shouldStopUnreachableDrops(3, false)).toBe(false);
   });
 
-  it('gaze-pulls an isolated unreachable enderman in line of sight once, nudged off pitch 0', async () => {
-    const { shouldGazePullEnderman, endermanEyePoint } = await import('../../src/skills/hunt.js');
+  it('gaze-pulls an isolated unreachable enderman in line of sight up to 48 blocks and keeps focus on pulled targets', async () => {
+    const { shouldGazePullEnderman, endermanEyePoint, pickTargets } = await import('../../src/skills/hunt.js');
     const { Vec3 } = await import('vec3');
     const me = new Vec3(0, 60, 0);
-    const far = { id: 1, name: 'enderman', position: new Vec3(12, 56, 0), height: 2.9, isValid: true };
+    const far = { id: 1, name: 'enderman', position: new Vec3(36, 56, 0), height: 2.9, isValid: true };
     const close = { id: 2, name: 'enderman', position: new Vec3(2.5, 60, 0), height: 2.9, isValid: true };
     expect(shouldGazePullEnderman(far, me, true, false)).toBe(true);
     expect(shouldGazePullEnderman(far, me, false, false)).toBe(false);
     expect(shouldGazePullEnderman(far, me, true, true)).toBe(false);
     expect(shouldGazePullEnderman(close, me, true, false)).toBe(false);
+    // Pulled target ranks ahead of a closer unpulled enderman.
+    const unpulled = { id: 3, name: 'enderman', position: new Vec3(10, 60, 0), height: 2.9, isValid: true };
+    expect(pickTargets([unpulled, far], ['enderman'], me, me, 0, new Map(), 0, new Set(), undefined, 48, new Set([1])).targets[0].id).toBe(1);
     // Dead-level enderman eye (me.y + 1.62 === enderman.y + 2.552 when dy ~ -0.932) is nudged off pitch 0.
     const level = { position: new Vec3(10, 60 + 1.62 - 2.9 * 0.88, 0), height: 2.9 };
     expect(Math.abs(endermanEyePoint(level, me).y - (me.y + 1.62))).toBeGreaterThanOrEqual(0.02);

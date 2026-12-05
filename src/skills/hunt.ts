@@ -102,7 +102,7 @@ export function shouldStopUnreachableDrops(unreachableStreak: number, hasItem: b
 export function shouldGazePullEnderman(mob: { name?: string; position: Vec3; isValid?: boolean }, me: Vec3, hasEyeLos: boolean, alreadyPulled: boolean): boolean {
   if (mob.name !== 'enderman' || mob.isValid === false || !hasEyeLos || alreadyPulled) return false;
   const d = mob.position.distanceTo(me);
-  return d > SWING_REACH && d <= 28;
+  return d > SWING_REACH && d <= SEARCH_RADIUS;
 }
 
 /** Eye target for an enderman, nudged off dead-level pitch so installEndermanGaze lets the look through. */
@@ -169,7 +169,7 @@ interface Candidates {
   spared: number;
 }
 
-export function pickTargets(entities: Iterable<any>, species: readonly string[], me: Vec3, spot: Vec3, spare: number, ignored: Map<number, number>, now: number, dead: Set<number>, bot?: Bot, radius = SEARCH_RADIUS): Candidates {
+export function pickTargets(entities: Iterable<any>, species: readonly string[], me: Vec3, spot: Vec3, spare: number, ignored: Map<number, number>, now: number, dead: Set<number>, bot?: Bot, radius = SEARCH_RADIUS, pulled?: Set<number>): Candidates {
   const alive: Record<string, number> = {};
   const all: any[] = [];
   for (const e of entities) {
@@ -180,9 +180,11 @@ export function pickTargets(entities: Iterable<any>, species: readonly string[],
   // With nothing to spare every one in range is a target: the spared ones are counted within SPARE_RADIUS only, so an
   // animal 32 to 48 blocks off counted none alive and was never taken, even at spare 0 ("only 3 sheep ... 0 spared").
   // Endermen one at a time: one hit draws in the others near it, and two at once took seed 42 from 12 health to 1 in
-  // five seconds. An enderman with others within 8 blocks counts 24 blocks further off for each.
+  // five seconds. An enderman with others within 8 blocks counts 24 blocks further off for each; already gaze-pulled
+  // targets keep focus first so hunt finishes them before exiting (seed 42 pulled 7416 then abandoned hunt 3 s later).
   const crowd = (e: any) => (e.name === 'enderman' ? all.filter((o) => o !== e && o.name === 'enderman' && o.position.distanceTo(e.position) <= 8).length * 24 : 0);
-  const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => a.position.distanceTo(me) + crowd(a) - (b.position.distanceTo(me) + crowd(b)));
+  const score = (e: any) => e.position.distanceTo(me) + crowd(e) - (pulled?.has(e.id) ? 32 : 0);
+  const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => score(a) - score(b));
   return { targets, alive, spared: all.length - targets.length };
 }
 
@@ -381,7 +383,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         const now = Date.now();
         const me: Vec3 = bot.entity.position;
         for (const m of Object.values(bot.entities) as any[]) if (m?.name === 'creeper' && creeperFusing(m)) fusingSeenAt.set(m.id, now);
-        const c = pickTargets(Object.values(bot.entities), species, me, spot, args.spare, ignored, now, counted, ctx.bot, args.radius ?? SEARCH_RADIUS);
+        const c = pickTargets(Object.values(bot.entities), species, me, spot, args.spare, ignored, now, counted, ctx.bot, args.radius ?? SEARCH_RADIUS, gazePulled);
         sparedSeen = Math.max(sparedSeen, c.spared);
         if (!c.targets.length) {
           // Give the entity list a moment: animals can be briefly out of the loaded set while chasing.
