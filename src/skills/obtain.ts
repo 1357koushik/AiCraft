@@ -802,6 +802,27 @@ export function pickFortressHop(bot: Bot, brickId: number, seen: Vec3[]): Vec3 |
   return pickFrom(64) ?? pickFrom(128);
 }
 
+/** Picks a level fortress corridor floor 14-28 blocks from the spawner so healing retreat stays near spawner height instead of jumping off cliffs. */
+export function pickSpawnerRetreat(bot: Bot, sp: Vec3, fortressPath: Vec3[]): { pos: Vec3; standingY: number } | null {
+  const pathHit = fortressPath
+    .filter((q) => q.distanceTo(sp) >= 14 && q.distanceTo(sp) <= 40 && Math.abs(q.y - sp.y) <= 6)
+    .sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
+  if (pathHit) return { pos: pathHit, standingY: pathHit.y };
+  const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
+  if (brickId === undefined) return null;
+  const levelBrick = ((bot.findBlocks({ matching: brickId, maxDistance: 32, count: 2000 }) as Vec3[]) ?? [])
+    .filter(
+      (b) =>
+        b.distanceTo(sp) >= 14 &&
+        b.distanceTo(sp) <= 28 &&
+        Math.abs(b.y - sp.y) <= 4 &&
+        AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') &&
+        AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? ''),
+    )
+    .sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
+  return levelBrick ? { pos: levelBrick, standingY: levelBrick.y + 1 } : null;
+}
+
 /**
  * True when the post-shelter rest step must still run: either the shelter failed or health has not reached 18.
  * Seed 20261109 left its spawner shelter at 14.46 health (food 17, regen stalled), skipped rest (< 14), and died
@@ -1202,13 +1223,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         // Back along the floors it came by when healthy enough (> 11 HP) so we don't bleed out during an exposed walk;
         // at <= 11 HP (e.g. burning from blaze fire), seal straight into shelter immediately (stage4_20261109_15).
         if ((bot.health ?? 20) > 11) {
-          const back = fortressPath.filter((q) => q.distanceTo(sp) >= 16 && q.distanceTo(sp) <= 40).sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
+          const back = pickSpawnerRetreat(bot, sp, fortressPath);
           if (back) {
-            const g = await goTo(job.ctx, new goals.GoalNear(back.x, back.y, back.z, 1), () => bot.entity.position.distanceTo(back), 7000, true);
-            note(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+            const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
+            note(`fell back along the fortress to ${back.pos.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
           } else {
-            const g = await goTo(job.ctx, new goals.GoalInvert(new goals.GoalNear(sp.x, sp.y, sp.z, 16)), () => Math.max(0, 16 - bot.entity.position.distanceTo(sp)), 7000, true);
-            note(`fell back 16 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+            note(`no level fortress retreat within 32 blocks; sealing in near the spawner to heal`);
           }
         } else {
           note(`critically hurt (health ${Math.round(bot.health ?? 0)}); sealing in immediately to heal`);

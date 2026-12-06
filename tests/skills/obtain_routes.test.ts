@@ -203,4 +203,20 @@ describe('obtain routes', () => {
     };
     expect(pickFortressHop(bot, 112, [bot.entity.position.clone()])).toEqual(far);
   });
+
+  it('picks a level corridor brick for spawner healing retreat instead of below-platform drops', async () => {
+    const { pickSpawnerRetreat } = await import('../../src/skills/obtain.js');
+    const sp = new Vec3(-25, 77, 11);
+    const low = new Vec3(-23, 61, 11);
+    const level = new Vec3(-25, 76, -7);
+    const bot: any = {
+      entity: { position: new Vec3(-25, 77, 13) },
+      registry: { blocksByName: { nether_bricks: { id: 112 } } },
+      findBlocks: () => [low, level],
+      blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
+    };
+    const retreat = pickSpawnerRetreat(bot, sp, []);
+    expect(retreat?.pos).toEqual(level);
+    expect(retreat?.standingY).toBe(77);
+  });
 });
