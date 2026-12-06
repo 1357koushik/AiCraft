@@ -411,7 +411,8 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       // A walk that cannot climb to it (seed 42's stage 5 ended its food trip 15 blocks straight under the portal):
       // tunnel up to it.
       if (!r.ok && !inWater() && bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)) > 4 && !ctx.signal.aborted) {
-        const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, 120);
+        const distLeft = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+        const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, Math.max(120, Math.ceil(distLeft * 3)));
         evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off${t.detail ? ` (${t.detail})` : ''}`);
       }
     }
@@ -441,6 +442,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     }
     const stepIntoPortal = async () => {
       await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
+        await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, true);
+      }
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
+        await tunnelToward(ctx, { x: portal.position.x, y: portal.position.y, z: portal.position.z }, 1, 24);
+      }
       // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
       // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
       if (!inPortal() && !body.reflexActive) {
