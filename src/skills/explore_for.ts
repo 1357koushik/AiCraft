@@ -188,6 +188,10 @@ export function legMadeProgress(movedHoriz: number, endPos: { x: number; z: numb
   return !recent.some((p) => Math.hypot(endPos.x - p.x, endPos.z - p.z) < minMove);
 }
 
+export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number): boolean {
+  return inNether && legs >= 4 && plateauLegs >= 4 && reach < 180;
+}
+
 /**
  * Skip a Nether leg straight across a chasm unless `maxSkips` legs in a row were already skipped (meaning the bot sits on
  * a cliff peninsula where every straight ray crosses the lava sea, so pathfinding around the shore must run, seed 7).
@@ -617,6 +621,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const cap = maxDist * WALK_BUDGET_FACTOR;
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
     let chasmSkipsInRow = 0;
+    let plateauLegs = 0;
     const recentEnds: Array<{ x: number; z: number }> = [];
     for (const w of waypoints) {
       if (ctx.signal.aborted) return interrupted();
@@ -641,8 +646,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       let end = await walkXZ(ctx, walk, wx, wz, 6, peek);
       if (end === 'aborted') return interrupted();
       // Water, a cliff or a thicket in the way: step aside at an angle (never digging), then try the point again.
-      // In the Nether skip backward +/-120 turns so the search does not walk back onto a previous cliff ridge.
-      const sidesteps = inNether ? [60, -60] : [60, -60, 120, -120];
+      // In the Nether skip backward +/-120 turns and skip sidesteps entirely when already facing a chasm leg.
+      const sidesteps = inNether ? (legCrossesChasm ? [] : [60, -60]) : [60, -60, 120, -120];
       for (const turn of end === 'stuck' || end === 'no_path' || end === 'error' ? sidesteps : []) {
         const me = bot.entity.position;
         const heading = Math.atan2(wz - me.z, wx - me.x) + (turn * Math.PI) / 180;
@@ -694,7 +699,30 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       }
       recentEnds.push(nowEnd);
       if (recentEnds.length > 8) recentEnds.shift();
+      const prevReach = reach;
       reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
+      plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
+      if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach) && !ctx.signal.aborted) {
+        const meNow = bot.entity.position;
+        const rayX = meNow.x - start.x || w.dx;
+        const rayZ = meNow.z - start.z || w.dz;
+        const rayLen = Math.hypot(rayX, rayZ) || 1;
+        const ux = rayX / rayLen;
+        const uz = rayZ / rayLen;
+        ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
+        for (let seg = 0; seg < 4 && !ctx.signal.aborted; seg++) {
+          const mp = bot.entity.position;
+          const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
+          evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
+          reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
+          if (peek()) {
+            end = 'stopped';
+            break;
+          }
+          if (tr.steps === 0) break;
+        }
+        plateauLegs = 0;
+      }
       try {
         await scanPlacesNow(bot, places);
       } catch {

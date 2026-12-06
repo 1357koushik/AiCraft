@@ -418,11 +418,15 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
    */
   const deflected = new Set<number>();
   const deflect = async (ball: any): Promise<boolean> => {
-    if (deflected.has(ball.id) || ball.position.distanceTo(bot.entity.position.offset(0, 1.6, 0)) > 4.5) return false;
+    const eye = bot.entity.position.offset(0, 1.6, 0);
+    if (deflected.has(ball.id) || ball.position.distanceTo(eye) > 5.8) return false;
     deflected.add(ball.id);
     if (deflected.size > 50) deflected.clear();
     try {
-      await bot.lookAt(ball.position, true);
+      const dx = ball.position.x - eye.x;
+      const dy = ball.position.y - eye.y;
+      const dz = ball.position.z - eye.z;
+      void bot.look(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), true);
       try { bot.deactivateItem(); } catch { /* not raised */ }
       bot.attack(ball);
       if ((bot.inventory.slots as any[])[45]?.name === 'shield') bot.activateItem(true);
@@ -490,7 +494,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
           if (!quietSince) quietSince = Date.now();
           if (Date.now() - quietSince > 400) break;
         } else quietSince = 0;
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 25));
       }
     } finally {
       try {
@@ -522,7 +526,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
         if (await deflect(ball)) continue;
         await bot.lookAt(ball.position, true).catch(() => undefined);
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 25));
       }
       await new Promise((r) => setTimeout(r, 250));
     } finally {

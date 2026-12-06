@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, shouldSkipBlockedBomb, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -159,5 +159,13 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     const bl = { ...mob(2, 'blaze', 7), type: 'hostile' };
     expect(pickHurtBlame(botWith([zp, bl]), () => true, false)?.name).toBe('blaze');
     expect(pickHurtBlame(botWith([zp, bl]), () => true, true)?.name).toBe('piglin');
+  });
+
+  it('skips non-fusing unreachable or distant blocked creepers during cooldown', () => {
+    expect(shouldSkipBlockedBomb(false, 5, true, 1000, 9000)).toBe(true);
+    expect(shouldSkipBlockedBomb(false, 2.5, false, 1000, 9000)).toBe(true);
+    expect(shouldSkipBlockedBomb(true, 5, true, 1000, 9000)).toBe(false);
+    expect(shouldSkipBlockedBomb(false, 2.5, true, 1000, 9000)).toBe(false);
+    expect(shouldSkipBlockedBomb(false, 5, true, 9500, 9000)).toBe(false);
   });
 });

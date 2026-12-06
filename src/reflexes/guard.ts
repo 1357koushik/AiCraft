@@ -769,6 +769,11 @@ const PACK_NEUTRAL = /^(zombified_piglin|piglin)$/;
  * and only then non-pack neutral attackers at arm's length — never blaming an innocent zombified_piglin for a blaze
  * hit or fall nearby (stage4_20261109_09 attacked one after a blaze fight and died to the angered pack).
  */
+export function shouldSkipBlockedBomb(fusing: boolean, dist: number, los: boolean, now: number, blockedUntil: number): boolean {
+  if (fusing || now >= blockedUntil) return false;
+  return dist > 3.5 || !los;
+}
+
 export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean, repeatHurt = false): Entity | null {
   const pos = bot.entity.position;
   const ents = Object.values(bot.entities);
@@ -845,6 +850,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastHurtBy: Entity | null = null;
   let lastHurtAt = 0;
   let recentHurtTimes: number[] = [];
+  const bombBlockedUntil = new Map<number, number>();
 
   const onHurt = (entity: Entity) => {
     if (entity !== bot.entity) return;
@@ -1024,34 +1030,40 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // A creeper is an emergency when its fuse is lit or it is within 3 blocks; further off it is only a target (see the
     // guard skill), so a walking creeper is not run from. Warden, ravager and elder guardian are still fled at 7.
     const bomb = explosiveEmergency(bot);
-    if (bomb) {
+    if (bomb && !shouldSkipBlockedBomb(creeperFusing(bomb), bomb.position.distanceTo(pos), hasLineOfSight(bot, bomb), Date.now(), bombBlockedUntil.get(bomb.id) ?? 0)) {
       // Run until clear of the range that called the emergency, with a margin: hurt, that range is 8, and a run that
       // stopped at 6.5 started again at once, a few blocks at a time, until the creeper caught seed 42 on 5.6 health.
       const clearAt = (bot.health ?? 20) <= 8 ? 10 : 6.5;
       const stall = fleeStallThreshold(creeperFusing(bomb));
       void act('flee', async () => {
         const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12, stall);
-        // Cornered with the creeper at arm's length: hit it, which knocks it back out of its fuse range. Seed 42 ran 45
-        // blocks into a corner, stood there 15 s with the run starting over and over, and was blown up.
-        if (!away && bomb.isValid !== false && bomb.position.distanceTo(bot.entity.position) <= 4) {
-          await bestWeaponInHand(bot);
-          await bot.lookAt(meleeAimPoint(bomb), true);
-          await meleeStrike(bot, bomb, { crit: false, sprintReset: true });
-          onEvent({ reflex: 'flee', detail: `cornered by a creeper at ${Math.round(bot.health)} health: hit it back` });
-          const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-          bot.setControlState('back', true);
-          if (hasShield && creeperFusing(bomb)) {
-            setShield(bot, true);
-            const blockUntil = Date.now() + 1200;
-            while (Date.now() < blockUntil && (bomb as any).isValid !== false && creeperFusing(bomb)) {
-              await bot.lookAt(meleeAimPoint(bomb), true).catch(() => undefined);
-              await sleep(100);
-            }
-            setShield(bot, false);
-          } else {
-            await sleep(400);
+        if (!away) {
+          const dBomb = bomb.position.distanceTo(bot.entity.position);
+          const canHit = bomb.isValid !== false && dBomb <= 4 && hasLineOfSight(bot, bomb);
+          if (!canHit && !creeperFusing(bomb)) {
+            bombBlockedUntil.set(bomb.id, Date.now() + 8000);
+            return;
           }
-          bot.setControlState('back', false);
+          if (canHit) {
+            await bestWeaponInHand(bot);
+            await bot.lookAt(meleeAimPoint(bomb), true);
+            await meleeStrike(bot, bomb, { crit: false, sprintReset: true });
+            onEvent({ reflex: 'flee', detail: `cornered by a creeper at ${Math.round(bot.health)} health: hit it back` });
+            const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
+            bot.setControlState('back', true);
+            if (hasShield && creeperFusing(bomb)) {
+              setShield(bot, true);
+              const blockUntil = Date.now() + 1200;
+              while (Date.now() < blockUntil && (bomb as any).isValid !== false && creeperFusing(bomb)) {
+                await bot.lookAt(meleeAimPoint(bomb), true).catch(() => undefined);
+                await sleep(100);
+              }
+              setShield(bot, false);
+            } else {
+              await sleep(400);
+            }
+            bot.setControlState('back', false);
+          }
         }
       });
       return;

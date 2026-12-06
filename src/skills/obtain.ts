@@ -961,6 +961,23 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   let spawnerAt: Vec3 | null = null;
   /** Fortress floors the bot has stood on, on its way to the spawner: where it can fall back to heal. */
   const fortressPath: Vec3[] = [];
+  const goToWhileHealthy = async (dest: Vec3, allowPillar: boolean) => {
+    const walkAc = new AbortController();
+    const onParentAbort = () => walkAc.abort();
+    job.ctx.signal.addEventListener('abort', onParentAbort, { once: true });
+    const hpWatch = setInterval(() => {
+      if ((bot.health ?? 20) < 14) walkAc.abort();
+    }, 250);
+    const walkCtx: SkillContext = { ...job.ctx, signal: walkAc.signal };
+    setAllowPillar(allowPillar);
+    try {
+      return await goTo(walkCtx, new goals.GoalNear(dest.x, dest.y, dest.z, 2), () => bot.entity.position.distanceTo(dest), 30000, true, 20000);
+    } finally {
+      setAllowPillar(false);
+      clearInterval(hpWatch);
+      job.ctx.signal.removeEventListener('abort', onParentAbort);
+    }
+  };
   if (item === 'blaze_rod') {
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
@@ -1000,30 +1017,30 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       note(`looked for a spawner: ${found.status}`);
       spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     }
+    const shelterAndRest = async (label: string, minHealth = 16) => {
+      const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
+      note(`${label}: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
+      if ((bot.health ?? 20) < minHealth && !job.ctx.signal.aborted) {
+        const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+        note(`rested ${label}: ${rest.message}`);
+      }
+    };
     if (spawner) {
       const p = spawner.position;
       // Heal first, away from it: seed 20261109 came along the fortress fighting wither skeletons, reached its spawner on
       // 8 health and died to the blazes while building a shelter beside it.
       if ((bot.health ?? 20) < 16 && !job.ctx.signal.aborted) {
-        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
-        note(`healed before going to the spawner: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
-        if ((bot.health ?? 20) < 16) {
-          const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-          note(`rested before going to the spawner: ${rest.message}`);
-        }
+        await shelterAndRest('before going to the spawner');
       }
       // Up to three tries with time to plan and dig: seed 42's spawner stood 39 blocks above the bot, one 15 s walk gave
       // up 43 blocks off, and no blaze came within reach in 72 s of waiting there.
       // From the second try, pillaring up is allowed: with digging alone all three tries stuck 47 blocks off.
       for (let tries = 0; tries < 3 && !atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted; tries++) {
-        setAllowPillar(tries > 0);
-        let r;
-        try {
-          r = await goTo(job.ctx, new goals.GoalNear(p.x, p.y, p.z, 2), () => bot.entity.position.distanceTo(p), 30000, true, 20000);
-        } finally {
-          setAllowPillar(false);
-        }
+        const r = await goToWhileHealthy(p, tries > 0);
         note(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+        if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
+          await shelterAndRest('hurt while walking to the spawner', 14);
+        }
       }
       // Standing directly above the spawner on a roof/balcony: drop through onto the spawner floor instead of circling 200 tunnel steps.
       if (!atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
@@ -1151,22 +1168,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       if (!atSpawnerFloor(bot.entity.position, sp)) {
         // Abort the return walk if health drops below 14 on the way so the next iteration falls back to heal instead of
         // walking straight into the spawner hurt (seed 20261109 died in 4 s walking back at 14.46 -> 11.96 -> 0).
-        const walkAc = new AbortController();
-        const onParentAbort = () => walkAc.abort();
-        job.ctx.signal.addEventListener('abort', onParentAbort, { once: true });
-        const hpWatch = setInterval(() => {
-          if ((bot.health ?? 20) < 14) walkAc.abort();
-        }, 250);
-        const walkCtx: SkillContext = { ...job.ctx, signal: walkAc.signal };
-        setAllowPillar(true);
-        try {
-          const g = await goTo(walkCtx, new goals.GoalNear(sp.x, sp.y, sp.z, 2), () => bot.entity.position.distanceTo(sp), 30000, true, 20000);
-          note(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
-        } finally {
-          setAllowPillar(false);
-          clearInterval(hpWatch);
-          job.ctx.signal.removeEventListener('abort', onParentAbort);
-        }
+        const g = await goToWhileHealthy(sp, true);
+        note(`back toward the spawner: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
           note(`hurt on the way back to the spawner (health ${Math.round(bot.health ?? 0)}); healing first`);
           continue;
