@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { escapeHeading, fireExit, hazardAt, safeFireballSidestep, shouldStepOffRimNow } from '../../src/reflexes/breath_guard.js';
+import { escapeHeading, fireExit, hazardAt, pickSaferRimCell, safeFireballSidestep, shouldStepOffRimNow } from '../../src/reflexes/breath_guard.js';
 
 const solid = { name: 'end_stone', boundingBox: 'block' };
 const air = { name: 'air', boundingBox: 'empty' };
@@ -95,5 +95,22 @@ describe('fireball sidestep cliff & lava guard', () => {
     expect(shouldStepOffRimNow(true, 1000, true, null, 20, 'obtain')).toBe(false);
     expect(shouldStepOffRimNow(true, 3000, true, null, 10, 'obtain')).toBe(false);
     expect(shouldStepOffRimNow(true, 3000, true, null, 20, 'shelter')).toBe(false);
+  });
+
+  it('rejects diagonal rim escapes whose corner shoulders drop into a crater or void', () => {
+    const feet = { x: 0, y: 73, z: 0 };
+    const world = (x: number, y: number, z: number) => {
+      if (y === 72 && x >= 0 && x <= 3 && z >= -2 && z <= 0) return solid;
+      if (y === 72 && x === -1 && z === 1) return solid;
+      return air;
+    };
+    expect(pickSaferRimCell(world as any, feet)).toEqual({ x: 1, y: 73, z: -1 });
+    // Isolated diagonal corner with open air on both shoulders must be rejected completely.
+    const isolatedDiagonal = (x: number, y: number, z: number) => {
+      if (y === 72 && x === 0 && z === 0) return solid;
+      if (y === 72 && Math.abs(x + 1) <= 1 && Math.abs(z - 1) <= 1 && !(x === 0 && z === 0) && !(x === -1 && z === 0) && !(x === 0 && z === 1)) return solid;
+      return air;
+    };
+    expect(pickSaferRimCell(isolatedDiagonal as any, feet)).toBeNull();
   });
 });

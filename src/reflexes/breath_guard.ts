@@ -58,7 +58,7 @@ export function pickSaferRimCell(blockAt: BlockAt, feet: { x: number; y: number;
   if (curDrops === 0) return null;
   const solid = (bx: number, by: number, bz: number) => (blockAt(bx, by, bz) as any)?.boundingBox === 'block';
   const open = (bx: number, by: number, bz: number) => !solid(bx, by, bz) && !solid(bx, by + 1, bz) && !/lava|fire/.test((blockAt(bx, by, bz) as any)?.name ?? '');
-  let best: { x: number; y: number; z: number; drops: number; dy: number } | null = null;
+  let best: { x: number; y: number; z: number; drops: number; dy: number; diag: number } | null = null;
   for (const dy of [0, 1]) {
     if (dy === 1 && solid(feet.x, feet.y + 2, feet.z)) continue;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
@@ -66,10 +66,15 @@ export function pickSaferRimCell(blockAt: BlockAt, feet: { x: number; y: number;
       const cy = feet.y + dy;
       const cz = feet.z + dz;
       if (!solid(cx, cy - 1, cz) || !open(cx, cy, cz)) continue;
+      if (dx !== 0 && dz !== 0) {
+        if (!solid(feet.x + dx, cy - 1, feet.z) || !open(feet.x + dx, cy, feet.z)) continue;
+        if (!solid(feet.x, cy - 1, feet.z + dz) || !open(feet.x, cy, feet.z + dz)) continue;
+      }
       const drops = rimDropCount(blockAt, cx, cy, cz);
       if (drops >= curDrops) continue;
-      if (!best || drops < best.drops || (drops === best.drops && dy < best.dy)) {
-        best = { x: cx, y: cy, z: cz, drops, dy };
+      const diag = dx !== 0 && dz !== 0 ? 1 : 0;
+      if (!best || drops < best.drops || (drops === best.drops && (diag < best.diag || (diag === best.diag && dy < best.dy)))) {
+        best = { x: cx, y: cy, z: cz, drops, dy, diag };
       }
     }
   }

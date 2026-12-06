@@ -1032,6 +1032,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // seed 42). Find the spawner (searching the fortress when none is in sight) and wait a few blocks from it.
   const before = bot.entity.position.clone();
   let spawnerAt: Vec3 | null = null;
+  let spawnerSlot: SpawnerSlotPlan | null = null;
   /** Fortress floors the bot has stood on, on its way to the spawner: where it can fall back to heal. */
   const fortressPath: Vec3[] = [];
   const goToWhileHealthy = async (dest: Vec3, allowPillar: boolean) => {
@@ -1144,8 +1145,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
       if (atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
-        const slot = await buildSpawnerSlot(job, p);
-        if (slot) note(`built safe spawner cell at ${slot.cell.x} ${slot.cell.y} ${slot.cell.z} (${slot.blocks.length} block(s))`);
+        spawnerSlot = await buildSpawnerSlot(job, p);
+        if (spawnerSlot) note(`built safe spawner cell at ${spawnerSlot.cell.x} ${spawnerSlot.cell.y} ${spawnerSlot.cell.z} (${spawnerSlot.blocks.length} block(s))`);
       }
       spawnerAt = p;
     }
@@ -1209,6 +1210,53 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     note(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
+  const sealAndHealAtSpawner = async (): Promise<boolean> => {
+    if (!spawnerSlot) return false;
+    const cellCenter = new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5);
+    if (bot.entity.position.distanceTo(cellCenter) > 8) return false;
+    await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
+    const doorLow = { x: spawnerSlot.cell.x + spawnerSlot.openDir.dx, y: spawnerSlot.cell.y, z: spawnerSlot.cell.z + spawnerSlot.openDir.dz };
+    const doorHigh = { x: doorLow.x, y: doorLow.y + 1, z: doorLow.z };
+    const doorBlocks = [doorLow, doorHigh];
+    for (const b of [...spawnerSlot.blocks, ...doorBlocks]) {
+      if (job.ctx.signal.aborted) break;
+      const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
+      if (cur && (cur as any).boundingBox === 'block') continue;
+      const itemName = pickBridgeBlock(bagCounts(bot));
+      if (!itemName) break;
+      await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
+    }
+    const sealed = doorBlocks.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
+    if (!sealed) return false;
+    note(`sealed spawner cell doorway at ${doorLow.x} ${doorLow.y} ${doorLow.z} to heal`);
+    const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+    note(`rested inside spawner cell: ${rest.message}`);
+    for (const b of [doorHigh, doorLow]) {
+      if (job.ctx.signal.aborted) break;
+      const blk = bot.blockAt(new Vec3(b.x, b.y, b.z));
+      if (blk && (blk as any).boundingBox === 'block') {
+        try {
+          await bot.dig(blk);
+        } catch {
+          // keep hunting if already broken
+        }
+      }
+    }
+    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+      throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
+    }
+    return true;
+  };
+  if (item === 'blaze_rod' && spawnerAt && (bot.health ?? 20) < 15 && !job.ctx.signal.aborted) {
+    note(`hurt before starting blaze hunt (health ${Math.round(bot.health ?? 0)}); sealing to heal first`);
+    if (!(await sealAndHealAtSpawner())) {
+      const sh = await runShelterSolid();
+      note(`pre-hunt spawner shelter: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
+      if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
+        await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+      }
+    }
+  }
   if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');
   let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need, ...(spawnerAt ? { radius: 16 } : {}) });
   // At the spawner, two blazes at a time, backing off to heal between: seed 42 killed two, then went from 19 health to
@@ -1243,13 +1291,15 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             note(`no netherrack for shelter walls: ${err.message}`);
           }
         }
-        const sh = await runShelterSolid();
-        note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
-        if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
-          const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-          note(`rested by the spawner: ${rest.message}`);
-          if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
-            throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
+        if (!(await sealAndHealAtSpawner())) {
+          const sh = await runShelterSolid();
+          note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
+          if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
+            const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+            note(`rested by the spawner: ${rest.message}`);
+            if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+              throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
+            }
           }
         }
       }
