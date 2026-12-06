@@ -349,9 +349,9 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         evidence.push(`dug stairs up before walking back to the portal: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
       }
     }
-    // Up to three walks: seed 42's shield trip ended out of sight of the portal and one walk did not bring it back.
-    for (let tries = 0; tries < 3 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
-      let r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
+    // Up to six swims/walks back: seed 42's shield trip and seed 7's lakeside portal needed water traversal to get back in view.
+    for (let tries = 0; tries < 6 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
+      let r = await travel(ctx, back.x, back.y, back.z, 3, 30000, true);
       evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
       // Too far to plan in one go (seed 42's gold trip ended 100 blocks off at y 34, and every walk back timed out while
       // planning): legs of 24 blocks, each short enough to plan, rising or falling toward the portal's height.
@@ -361,11 +361,11 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         if (dist <= 24) break;
         const f = 24 / dist;
         const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: Math.floor(me.y + (back.y - me.y) * f), z: Math.floor(me.z + (back.z - me.z) * f) };
-        const l = await travel(ctx, to.x, to.y, to.z, 4, 20000);
+        const l = await travel(ctx, to.x, to.y, to.z, 4, 25000, true);
         const left = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
         if (leg === 0 || !l.ok) evidence.push(`walked a leg toward the portal to ${to.x} ${to.y} ${to.z}: ${l.ok ? 'arrived' : l.message}; ${left.toFixed(0)} blocks off`);
         if (!l.ok && left > dist - 4) break;
-        if (left <= 24) r = await travel(ctx, back.x, back.y, back.z, 3, 30000);
+        if (left <= 24) r = await travel(ctx, back.x, back.y, back.z, 3, 30000, true);
       }
       // A walk that cannot climb to it (seed 42's stage 5 ended its food trip 15 blocks straight under the portal):
       // tunnel up to it.

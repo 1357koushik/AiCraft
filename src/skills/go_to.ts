@@ -85,7 +85,7 @@ async function runGoal(ctx: SkillContext, goal: any, watchdog: ProgressWatchdog,
 /**
  * Walks to within `range` blocks of (x, y, z). Never throws.
  */
-export async function travel(ctx: SkillContext, x: number, y: number, z: number, range: number, stallMs = STALL_MS): Promise<TravelResult> {
+export async function travel(ctx: SkillContext, x: number, y: number, z: number, range: number, stallMs = STALL_MS, swim = false): Promise<TravelResult> {
   const bot: any = ctx.bot;
   const start = fmt(bot.entity.position);
   const result = (ok: boolean, message: string, cause?: FailureCause): TravelResult => ({
@@ -97,7 +97,13 @@ export async function travel(ctx: SkillContext, x: number, y: number, z: number,
     left: Number(distanceLeft(ctx.bot, x, y, z).toFixed(2)),
   });
   if (!bot.pathfinder) return result(false, 'The pathfinder is not loaded.', 'unknown');
-  updatePathfinderMovements(ctx.bot);
+  const movements = updatePathfinderMovements(ctx.bot);
+  if (movements && swim) {
+    for (const n of ['water', 'flowing_water']) {
+      const id = (ctx.bot.registry as any).blocksByName?.[n]?.id;
+      if (id !== undefined) movements.blocksToAvoid?.delete(id);
+    }
+  }
 
   const watchdog = new ProgressWatchdog(stallMs, distanceLeft(ctx.bot, x, y, z));
   const measure = () => distanceLeft(ctx.bot, x, y, z);
