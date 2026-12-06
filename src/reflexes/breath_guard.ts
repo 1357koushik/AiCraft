@@ -184,20 +184,26 @@ export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRan
 
 /**
  * True when stepping sideways along unit vector (px, pz) keeps at least 4 blocks of solid, unobstructed floor ahead
- * so sidestepping a ghast or dragon fireball cannot run into a cliff or wall (seed 7 ghast blast off y=70 ridge).
+ * without any >= 3-block cliff drop or lava/fire hazard, so sidestepping a ghast or dragon fireball cannot run off a
+ * Nether cliff or over lava (seed 7 fell from y=76 into y=28 lava when depth=64 saw the lakebed below).
  */
 export function safeFireballSidestep(blockAt: BlockAt, me: { x: number; y: number; z: number }, px: number, pz: number): boolean {
-  for (const k of [1, 2, 3, 4]) {
+  const fy = Math.floor(me.y);
+  for (const k of [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]) {
     const x = me.x + px * k;
     const z = me.z + pz * k;
-    if (noFloorColumn(blockAt, x, me.y, z)) return false;
+    if (noFloorColumn(blockAt, x, me.y, z, 3)) return false;
     const fx = Math.floor(x);
-    const fy = Math.floor(me.y);
     const fz = Math.floor(z);
+    for (let dy = 0; dy <= 3; dy++) {
+      const b: any = blockAt(fx, fy - dy, fz);
+      if (/lava|fire/.test(b?.name ?? '')) return false;
+      if (dy >= 1 && b?.boundingBox === 'block') break;
+    }
     const feet: any = blockAt(fx, fy, fz);
     const head: any = blockAt(fx, fy + 1, fz);
     const above: any = blockAt(fx, fy + 2, fz);
-    if (/lava|fire/.test(feet?.name ?? '') || /lava|fire/.test(head?.name ?? '')) return false;
+    if (/lava|fire/.test(head?.name ?? '')) return false;
     if (k <= 3 && (head?.boundingBox === 'block' || (feet?.boundingBox === 'block' && above?.boundingBox === 'block'))) return false;
   }
   return true;
@@ -395,10 +401,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       bot.setControlState('sprint', true);
       const until = Date.now() + 900;
       while (Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 50));
         bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
         const p = bot.entity.position;
-        if (noFloorColumn(blockAt, p.x + dir.x, p.y, p.z + dir.z)) break;
+        if ([0.6, 1.2].some((s) => noFloorColumn(blockAt, p.x + dir.x * s, p.y, p.z + dir.z * s, 3))) break;
       }
     } finally {
       bot.clearControlStates();

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { escapeHeading, fireExit, hazardAt } from '../../src/reflexes/breath_guard.js';
+import { escapeHeading, fireExit, hazardAt, safeFireballSidestep } from '../../src/reflexes/breath_guard.js';
 
 const solid = { name: 'end_stone', boundingBox: 'block' };
 const air = { name: 'air', boundingBox: 'empty' };
@@ -64,5 +64,29 @@ describe('low-flying dragon', () => {
     expect(swoopingDragon(bot([0, 65, 0]))).toBeNull(); // perched at the centre
     expect(swoopingDragon(bot([-14, 90, -17]))).toBeNull(); // high overhead
     expect(swoopingDragon(bot([30, 63, 30]))).toBeNull(); // far
+  });
+});
+
+describe('fireball sidestep cliff & lava guard', () => {
+  it('rejects a sidestep off a high Nether cliff even when solid lakebed sits within 64 blocks below', () => {
+    // Standing at y=76; z<=2 is flat netherrack floor at y=75, z>=3 drops straight to lava (y=31) over netherrack (y=28).
+    const netherCliff = (_x: number, y: number, z: number) => {
+      if (z <= 2) return y <= 75 ? solid : air;
+      if (y <= 28) return solid;
+      if (y <= 31) return { name: 'lava', boundingBox: 'empty' };
+      return air;
+    };
+    expect(safeFireballSidestep(netherCliff as any, { x: 0.5, y: 76, z: 0.5 }, 0, 1)).toBe(false);
+    expect(safeFireballSidestep(netherCliff as any, { x: 0.5, y: 76, z: 0.5 }, 0, -1)).toBe(true);
+  });
+
+  it('rejects a shallow 2-block step into lava', () => {
+    const shallowLava = (_x: number, y: number, z: number) => {
+      if (z <= 2) return y <= 33 ? solid : air;
+      if (y <= 30) return solid;
+      if (y <= 32) return { name: 'lava', boundingBox: 'empty' };
+      return air;
+    };
+    expect(safeFireballSidestep(shallowLava as any, { x: 0.5, y: 34, z: 0.5 }, 0, 1)).toBe(false);
   });
 });
