@@ -184,6 +184,8 @@ describe('creepers while guarding', () => {
   it('leaves an unlit creeper at 2 to 3 blocks to guard, but a lit one is always an emergency', async () => {
     const { creeperIsEmergency } = await import('../../src/reflexes/guard.js');
     expect(creeperIsEmergency({ fusing: false, d: 2.6, guarding: false })).toBe(true);
+    expect(creeperIsEmergency({ fusing: false, d: 4.2, guarding: false, los: true })).toBe(true);
+    expect(creeperIsEmergency({ fusing: false, d: 4.2, guarding: false, los: false })).toBe(false);
     expect(creeperIsEmergency({ fusing: false, d: 2.6, guarding: true })).toBe(false);
     expect(creeperIsEmergency({ fusing: false, d: 1.5, guarding: true })).toBe(true);
     expect(creeperIsEmergency({ fusing: true, d: 9, guarding: true })).toBe(true);

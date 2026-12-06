@@ -59,17 +59,6 @@
       {
         "skill": "obtain",
         "args": {
-          "item": "food",
-          "count": 12
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld"
-        }
-      },
-      {
-        "skill": "obtain",
-        "args": {
           "item": "shield",
           "count": 1
         },
@@ -77,6 +66,17 @@
         "onlyIf": {
           "dimension": "overworld",
           "lacks": "shield"
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 12
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld"
         }
       },
       {

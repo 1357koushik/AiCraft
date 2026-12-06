@@ -56,6 +56,8 @@ const CREEPER_SWELL_DIR = 16;
 const CREEPER_IGNITED = 18;
 /** A creeper this close is an emergency even before its fuse is lit (its fuse starts inside about 3 blocks). */
 const CREEPER_DANGER_RANGE = 3;
+/** A visible creeper this close is fled before it steps inside its 3-block fuse trigger. */
+const CREEPER_LOS_DANGER_RANGE = 4.5;
 
 export function creeperFusing(e: Entity): boolean {
   const m: any[] = ((e as any).metadata ?? []) as any[];
@@ -72,12 +74,13 @@ const GUARD_CREEPER_TOO_CLOSE = 2;
  * blocks. While the guard skill runs, an unlit creeper at 2 to 3 blocks is guard's: it hits at the edge of reach and
  * steps back, which a flee would cut short every time.
  */
-export function creeperIsEmergency(o: { fusing: boolean; d: number; guarding: boolean; health?: number }): boolean {
+export function creeperIsEmergency(o: { fusing: boolean; d: number; guarding: boolean; health?: number; los?: boolean }): boolean {
   if (o.fusing) return o.d < 12;
   // Hurt, any creeper close by is one blast from death: keep 8 blocks off. Seed 7 came out of its portal on 5 health
   // and was blown up three mornings running beside it.
   if ((o.health ?? 20) <= 8) return o.d < 8;
-  return o.d < (o.guarding ? GUARD_CREEPER_TOO_CLOSE : CREEPER_DANGER_RANGE);
+  const dangerRange = o.guarding ? GUARD_CREEPER_TOO_CLOSE : o.los === false ? CREEPER_DANGER_RANGE : CREEPER_LOS_DANGER_RANGE;
+  return o.d < dangerRange;
 }
 
 function explosiveEmergency(bot: Bot): Entity | null {
@@ -87,7 +90,7 @@ function explosiveEmergency(bot: Bot): Entity | null {
   for (const e of Object.values(bot.entities)) {
     if (e === bot.entity || !e.position || e.name !== 'creeper' || (e as any).isValid === false) continue;
     const d = e.position.distanceTo(bot.entity.position);
-    if (creeperIsEmergency({ fusing: creeperFusing(e), d, guarding, health: bot.health })) {
+    if (creeperIsEmergency({ fusing: creeperFusing(e), d, guarding, health: bot.health, los: hasLineOfSight(bot, e) })) {
       if (d < bestD) {
         bestD = d;
         best = e;
@@ -1036,6 +1039,20 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       const clearAt = (bot.health ?? 20) <= 8 ? 10 : 6.5;
       const stall = fleeStallThreshold(creeperFusing(bomb));
       void act('flee', async () => {
+        const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
+        // Point-blank fusing creeper with a shield: turning our back to climb stairs takes full blast damage; face it with shield raised instead.
+        if (hasShield && creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) <= 3.5) {
+          setShield(bot, true);
+          bot.setControlState('back', true);
+          const blockUntil = Date.now() + 1400;
+          while (Date.now() < blockUntil && (bomb as any).isValid !== false && creeperFusing(bomb)) {
+            await bot.lookAt(meleeAimPoint(bomb), true).catch(() => undefined);
+            await sleep(80);
+          }
+          bot.setControlState('back', false);
+          setShield(bot, false);
+          return;
+        }
         const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12, stall);
         if (!away) {
           const dBomb = bomb.position.distanceTo(bot.entity.position);
