@@ -36,6 +36,11 @@ export function needsPortalReentry(inPortalNow: boolean, waitingOnReflex: boolea
   return !inPortalNow && !waitingOnReflex;
 }
 
+/** Counts down portal wait time only while reflexes are not holding the body away (seed 42 fought creepers/zombies for 30 s). */
+export function advancePortalBudget(activeBudgetMs: number, dtMs: number, reflexActive: boolean): number {
+  return reflexActive ? activeBudgetMs : Math.max(0, activeBudgetMs - dtMs);
+}
+
 /** Minimum 10-obsidian 4x5 Nether portal frame (2x3 interior air) along X at base `(x, y, z)`. */
 export function netherPortalFrame(base: { x: number; y: number; z: number }): Array<{ x: number; y: number; z: number; block: string }> {
   const { x, y, z } = base;
@@ -451,10 +456,20 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     try {
       await stepIntoPortal();
       evidence.push(`walked into the portal (${inPortal() ? 'in it' : 'still outside'})`);
-      const deadline = Date.now() + 25000;
-      while (Date.now() < deadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
-        if (needsPortalReentry(inPortal(), body.reflexActive)) {
-          await stepIntoPortal();
+      let activeBudgetMs = 25000;
+      const hardDeadline = Date.now() + 90000;
+      let lastTick = Date.now();
+      while (activeBudgetMs > 0 && Date.now() < hardDeadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
+        const now = Date.now();
+        activeBudgetMs = advancePortalBudget(activeBudgetMs, now - lastTick, body.reflexActive);
+        lastTick = now;
+        if (!body.reflexActive) {
+          if (blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 48)) {
+            evidence.push(await relightFrame(ctx, back));
+          }
+          if (needsPortalReentry(inPortal(), body.reflexActive)) {
+            await stepIntoPortal();
+          }
         }
         await sleep(250);
       }

@@ -609,10 +609,21 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
     for (const input of short) {
       const options = input.options ?? [input.item];
       if (options.length > 1) {
-        // More of the kind held most, that kind alone.
-        const kind = chooseOption(bot, options);
-        const want = input.count * times - held(bot, [kind]);
-        if (want > 0) await acquire(job, kind, want);
+        // More of the kind held most, that kind alone; if that variant's source ran out nearby, fall back to another variant.
+        let remaining = [...options];
+        while (remaining.length) {
+          const kind = chooseOption(bot, remaining);
+          const want = input.count * times - held(bot, [kind]);
+          if (want <= 0) break;
+          try {
+            await acquire(job, kind, want);
+            break;
+          } catch (err) {
+            if (!(err instanceof ObtainStop) || err.cause !== 'not_found_nearby') throw err;
+            remaining = remaining.filter((o) => o !== kind);
+            if (!remaining.length) throw err;
+          }
+        }
       } else {
         const want = input.count * times - held(bot, options);
         if (want > 0) await acquire(job, input.item, want);

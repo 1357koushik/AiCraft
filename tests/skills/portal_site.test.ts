@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findPortalSite, portalSiteDig, needsPortalReentry } from '../../src/skills/portal.js';
+import { findPortalSite, portalSiteDig, needsPortalReentry, advancePortalBudget } from '../../src/skills/portal.js';
 
 type B = { name: string; boundingBox?: string } | null;
 const stone = { name: 'stone', boundingBox: 'block' };
@@ -51,5 +51,8 @@ describe('portal site', () => {
     expect(needsPortalReentry(false, false)).toBe(true);
     expect(needsPortalReentry(true, false)).toBe(false);
     expect(needsPortalReentry(false, true)).toBe(false);
+    expect(advancePortalBudget(25000, 1000, true)).toBe(25000);
+    expect(advancePortalBudget(25000, 1000, false)).toBe(24000);
+    expect(advancePortalBudget(500, 1000, false)).toBe(0);
   });
 });
