@@ -403,11 +403,15 @@ export function fleeStallThreshold(fusingExplosion: boolean): { stallMs: number;
 /**
  * Runs away from `from`. False when it could not get away within `stall`.
  */
-async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean, stall = fleeStallThreshold(false)): Promise<boolean> {
+async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => boolean, stall = fleeStallThreshold(false), stopOnCloseFuse = false): Promise<boolean> {
   const until = Date.now() + ms;
   let mark = bot.entity.position.clone();
   let markAt = Date.now();
   while (Date.now() < until && !shouldStop()) {
+    if (stopOnCloseFuse && fuseLitNear(bot, 3.5)) {
+      bot.clearControlStates();
+      return false;
+    }
     if (Date.now() - markAt > stall.stallMs) {
       if (bot.entity.position.distanceTo(mark) < stall.minBlocks) {
         setShield(bot, false);
@@ -1047,8 +1051,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       const stall = fleeStallThreshold(creeperFusing(bomb));
       void act('flee', async () => {
         const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-        // Point-blank fusing creeper with a shield: turning our back to climb stairs takes full blast damage; face it with shield raised instead.
-        if (hasShield && creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) <= 3.5) {
+        const shieldCreeper = async () => {
           setShield(bot, true);
           bot.setControlState('back', true);
           const blockUntil = Date.now() + 1400;
@@ -1058,11 +1061,19 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           }
           bot.setControlState('back', false);
           setShield(bot, false);
+        };
+        // Point-blank fusing creeper with a shield: turning our back to climb stairs takes full blast damage; face it with shield raised instead.
+        if (hasShield && creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) <= 3.5) {
+          await shieldCreeper();
           return;
         }
-        const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12, stall);
+        const away = await moveAwayFrom(bot, bomb.position, 4000, () => bomb.isValid === false || (!creeperFusing(bomb) && bomb.position.distanceTo(bot.entity.position) > clearAt) || bomb.position.distanceTo(bot.entity.position) > 12, stall, hasShield);
         if (!away) {
           const dBomb = bomb.position.distanceTo(bot.entity.position);
+          if (hasShield && creeperFusing(bomb) && dBomb <= 3.5) {
+            await shieldCreeper();
+            return;
+          }
           const canHit = bomb.isValid !== false && dBomb <= 4 && hasLineOfSight(bot, bomb);
           if (!canHit && !creeperFusing(bomb)) {
             bombBlockedUntil.set(bomb.id, Date.now() + 8000);
