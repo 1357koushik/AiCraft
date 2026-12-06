@@ -637,7 +637,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       headings.add(compass(w.dx, w.dz));
       const inNether = /nether/.test(String((bot.game as any)?.dimension ?? ''));
       const legCrossesChasm = inNether && crossesChasm(bot, wx, wz);
-      if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow)) {
+      if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow, 2)) {
         chasmSkipsInRow++;
         evidence.push(`left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         ctx.log(`[explore_for] left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
@@ -709,8 +709,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
       if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
         const beforeBreak = bot.entity.position.clone();
-        const meNow = bot.entity.position;
-        const baseAngle = breakoutIdx === 0 ? Math.atan2(meNow.z - start.z || w.dz, meNow.x - start.x || w.dx) : (breakoutIdx * Math.PI) / 2;
+        const dirs = [0, Math.PI, -Math.PI / 2, Math.PI / 2];
+        const baseAngle = dirs[breakoutIdx % dirs.length];
+        breakoutIdx = (breakoutIdx + 1) % dirs.length;
         const ux = Math.cos(baseAngle);
         const uz = Math.sin(baseAngle);
         ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
@@ -729,8 +730,6 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         if (breakMoved >= 8) {
           okLegs++;
           failedInRow = 0;
-        } else {
-          breakoutIdx = (breakoutIdx + 1) % 4;
         }
         plateauLegs = 0;
       }

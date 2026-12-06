@@ -352,10 +352,30 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
 
     const collectKills = async () => {
       while (pending.length && !ctx.signal.aborted) {
+        if (args.item && (bot.health ?? 20) < HUNT_MIN_HEALTH) {
+          pending.length = 0;
+          break;
+        }
         const at = pending.shift()!;
         await sleep(DROP_WAIT_MS); // the drops appear when the death animation ends
-        let r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000 });
-        if (r.stoppedBy === 'inventory_full' && !ctx.signal.aborted) {
+        if (args.item && (bot.health ?? 20) < HUNT_MIN_HEALTH) {
+          pending.length = 0;
+          break;
+        }
+        const dropAc = new AbortController();
+        const onParentAbort = () => dropAc.abort();
+        ctx.signal.addEventListener('abort', onParentAbort, { once: true });
+        const hpWatch = args.item ? setInterval(() => {
+          if ((bot.health ?? 20) < HUNT_MIN_HEALTH) dropAc.abort();
+        }, 200) : null;
+        let r;
+        try {
+          r = await pickUpDrops({ ...ctx, signal: dropAc.signal }, { radius: 6, around: at, windowMs: 5000 });
+        } finally {
+          if (hpWatch) clearInterval(hpWatch);
+          ctx.signal.removeEventListener('abort', onParentAbort);
+        }
+        if (r.stoppedBy === 'inventory_full' && !ctx.signal.aborted && (!args.item || (bot.health ?? 20) >= HUNT_MIN_HEALTH)) {
           const keep = [args.item, args.animal].filter((x): x is string => Boolean(x));
           const dropped = await dropJunk(ctx.bot, 4, keep);
           if (Object.keys(dropped).length) {

@@ -978,6 +978,23 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       job.ctx.signal.removeEventListener('abort', onParentAbort);
     }
   };
+  const runShelterSolid = async () => {
+    let sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
+    if (sh.status === 'failed' && /not standing on solid ground/i.test(sh.message ?? '') && !job.ctx.signal.aborted) {
+      const me = bot.entity.position.floored();
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        const fl = bot.blockAt(new Vec3(me.x + dx, me.y - 1, me.z + dz));
+        const ft = bot.blockAt(new Vec3(me.x + dx, me.y, me.z + dz));
+        const hd = bot.blockAt(new Vec3(me.x + dx, me.y + 1, me.z + dz));
+        if (fl?.boundingBox === 'block' && ft?.boundingBox !== 'block' && hd?.boundingBox !== 'block') {
+          await goTo(job.ctx, new goals.GoalBlock(me.x + dx, me.y, me.z + dz), () => bot.entity.position.distanceTo(new Vec3(me.x + dx + 0.5, me.y, me.z + dz + 0.5)), 4000, false);
+          sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
+          break;
+        }
+      }
+    }
+    return sh;
+  };
   if (item === 'blaze_rod') {
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
@@ -1018,7 +1035,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
     }
     const shelterAndRest = async (label: string, minHealth = 16) => {
-      const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
+      const sh = await runShelterSolid();
       note(`${label}: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
       if ((bot.health ?? 20) < minHealth && !job.ctx.signal.aborted) {
         const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
@@ -1155,7 +1172,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             note(`no netherrack for shelter walls: ${err.message}`);
           }
         }
-        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
+        const sh = await runShelterSolid();
         note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
         if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
