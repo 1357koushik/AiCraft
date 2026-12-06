@@ -34,7 +34,7 @@ export const restSkill: SkillDefinition<RestArgs> = {
       if ((bot.food ?? 20) < 20) {
         const e = await runSkill(eatSkill, ctx, {});
         if (e.status === 'done') ate++;
-        else if ((bot.food ?? 20) < 18) {
+        else if ((bot.food ?? 20) < 18 && e.cause === 'missing_item') {
           evidence.push(`could not eat: ${e.message}`);
           break;
         }
