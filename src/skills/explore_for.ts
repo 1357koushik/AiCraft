@@ -397,18 +397,23 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       // each within 11 s of starting.
       if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly && !dim.includes('nether')) {
         const before = bot.entity.position.clone();
-        ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
-        r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);
-        // Not even one block moved: the pathfinder will not plan from this spot (the stronghold search stood 20 minutes
-        // beside a ruined portal's lava and water). Step off it by hand, toward the waypoint, then to each side.
-        if (!r.ok && bot.entity.position.distanceTo(before) < 1 && !ctx.signal.aborted && !dim.includes('nether')) {
+        if ((bot.entity as any).isInWater) {
           await stepOffByHand(bot, wx, wz);
-          ctx.log(`[explore_for] stepped off by hand to ${bot.entity.position.floored()}`);
-          // Still where it was: dig a short tunnel toward the waypoint without the pathfinder (seed 42's stronghold
-          // search stood in a notch on a hillside for its whole run, every path "stuck").
-          if (bot.entity.position.distanceTo(before) < 1.5 && !ctx.signal.aborted) {
-            const t = await tunnelToward(ctx, { x: Math.floor(wx), y: Math.floor(bot.entity.position.y), z: Math.floor(wz) }, 2, 12);
-            ctx.log(`[explore_for] dug ${t.steps} blocks toward ${Math.floor(wx)} ${Math.floor(wz)} by hand: ${t.stop}${t.detail ? ` (${t.detail})` : ''}`);
+          ctx.log(`[explore_for] swam/stepped off by hand in water to ${bot.entity.position.floored()}`);
+        } else {
+          ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
+          r = await goTo({ ...ctx, signal: child.signal }, new goals.GoalNearXZ(Math.floor(wx), Math.floor(wz), wr), remaining, 20000, true, 8000, true);
+          // Not even one block moved: the pathfinder will not plan from this spot (the stronghold search stood 20 minutes
+          // beside a ruined portal's lava and water). Step off it by hand, toward the waypoint, then to each side.
+          if (!r.ok && bot.entity.position.distanceTo(before) < 1 && !ctx.signal.aborted && !dim.includes('nether')) {
+            await stepOffByHand(bot, wx, wz);
+            ctx.log(`[explore_for] stepped off by hand to ${bot.entity.position.floored()}`);
+            // Still where it was: dig a short tunnel toward the waypoint without the pathfinder (seed 42's stronghold
+            // search stood in a notch on a hillside for its whole run, every path "stuck").
+            if (bot.entity.position.distanceTo(before) < 1.5 && !ctx.signal.aborted) {
+              const t = await tunnelToward(ctx, { x: Math.floor(wx), y: Math.floor(bot.entity.position.y), z: Math.floor(wz) }, 2, 12);
+              ctx.log(`[explore_for] dug ${t.steps} blocks toward ${Math.floor(wx)} ${Math.floor(wz)} by hand: ${t.stop}${t.detail ? ` (${t.detail})` : ''}`);
+            }
           }
         }
       }

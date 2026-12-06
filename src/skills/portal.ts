@@ -4,7 +4,7 @@ import { Vec3 } from 'vec3';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { body } from '../reflexes/body.js';
 import { equipItem } from './equip.js';
-import { BlockAtFn, digStairsUp, equipFastest, skyAbove, tunnelToward } from './dig_stairs.js';
+import { BlockAtFn, digStairsUp, equipFastest, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
@@ -349,10 +349,44 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         evidence.push(`dug stairs up before walking back to the portal: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
       }
     }
+    const inWater = () => Boolean((bot.entity as any).isInWater) || /water/.test(bot.blockAt(bot.entity.position)?.name ?? '');
+    const swimToward = async (dest: { x: number; y: number; z: number }, ms = 10000): Promise<boolean> => {
+      const origin = bot.entity.position.clone();
+      const until = Date.now() + ms;
+      for (const turn of [0, Math.PI / 4, -Math.PI / 4]) {
+        if (Date.now() >= until || ctx.signal.aborted || !inWater()) break;
+        const p0 = bot.entity.position;
+        const base = Math.atan2(-(dest.x - p0.x), -(dest.z - p0.z));
+        await bot.look(base + turn, 0, true);
+        bot.setControlState('forward', true);
+        bot.setControlState('sprint', true);
+        bot.setControlState('jump', true);
+        const segUntil = Math.min(until, Date.now() + 3000);
+        while (Date.now() < segUntil && !ctx.signal.aborted) {
+          await sleep(200);
+          if (bot.entity.position.distanceTo(new Vec3(dest.x, dest.y, dest.z)) <= 24) break;
+          if (!inWater() && bot.entity.position.distanceTo(origin) >= 3) break;
+        }
+        bot.clearControlStates();
+        if (bot.entity.position.distanceTo(origin) >= 3) return true;
+      }
+      bot.clearControlStates();
+      return bot.entity.position.distanceTo(origin) >= 2;
+    };
     // Up to six swims/walks back: seed 42's shield trip and seed 7's lakeside portal needed water traversal to get back in view.
     for (let tries = 0; tries < 6 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
-      let r = await travel(ctx, back.x, back.y, back.z, 3, 30000, true);
-      evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
+      if (inWater()) {
+        await leaveWater(ctx, 20);
+        if (inWater()) await swimToward(back, 9000);
+      }
+      const beforeTry = bot.entity.position.clone();
+      let r = await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
+      const afterDist = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+      ctx.log(`[portal] return try ${tries + 1}: ${r.ok ? 'arrived' : r.message}; ${afterDist.toFixed(0)}m off`);
+      evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${afterDist.toFixed(0)} blocks off`);
+      if (!r.ok && inWater() && bot.entity.position.distanceTo(beforeTry) < 2 && !ctx.signal.aborted) {
+        await swimToward(back, 10000);
+      }
       // Too far to plan in one go (seed 42's gold trip ended 100 blocks off at y 34, and every walk back timed out while
       // planning): legs of 24 blocks, each short enough to plan, rising or falling toward the portal's height.
       for (let leg = 0; !r.ok && leg < 12 && !ctx.signal.aborted; leg++) {
@@ -361,15 +395,17 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         if (dist <= 24) break;
         const f = 24 / dist;
         const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: Math.floor(me.y + (back.y - me.y) * f), z: Math.floor(me.z + (back.z - me.z) * f) };
-        const l = await travel(ctx, to.x, to.y, to.z, 4, 25000, true);
+        const l = await travel(ctx, to.x, to.y, to.z, 4, 20000, true);
         const left = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
         if (leg === 0 || !l.ok) evidence.push(`walked a leg toward the portal to ${to.x} ${to.y} ${to.z}: ${l.ok ? 'arrived' : l.message}; ${left.toFixed(0)} blocks off`);
-        if (!l.ok && left > dist - 4) break;
-        if (left <= 24) r = await travel(ctx, back.x, back.y, back.z, 3, 30000, true);
+        if (!l.ok && inWater()) await swimToward(back, 8000);
+        const leftNow = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+        if (!l.ok && leftNow > dist - 4) break;
+        if (leftNow <= 24) r = await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
       }
       // A walk that cannot climb to it (seed 42's stage 5 ended its food trip 15 blocks straight under the portal):
       // tunnel up to it.
-      if (!r.ok && bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)) > 4 && !ctx.signal.aborted) {
+      if (!r.ok && !inWater() && bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)) > 4 && !ctx.signal.aborted) {
         const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, 120);
         evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off${t.detail ? ` (${t.detail})` : ''}`);
       }
