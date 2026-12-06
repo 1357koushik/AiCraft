@@ -92,6 +92,30 @@
         }
       },
       {
+        "skill": "shelter",
+        "args": {
+          "until": "morning"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "night": true,
+          "mealsBelow": 6
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 8
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "mealsBelow": 6
+        }
+      },
+      {
         "skill": "rest",
         "args": {
           "health": 18,
