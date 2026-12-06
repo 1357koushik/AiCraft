@@ -581,6 +581,11 @@ export function minedDeep(item: string): boolean {
   return waysToGet(item).some((w) => w.kind === 'mine' && w.blocks.some((b: string) => deepTargetY(b) !== null));
 }
 
+/** Craft-only bark/stripped variants (`*_wood`, `*_hyphae`, `stripped_*`) do not generate in natural trees. */
+export function isCraftOnlyWood(name: string): boolean {
+  return /^stripped_|_(?:wood|hyphae)$/.test(name);
+}
+
 async function viaCrafting(job: Job, item: string, need: number, way: { station: string; makes: number; inputs: { item: string; count: number; options?: string[] }[] }): Promise<void> {
   const bot = job.ctx.bot;
   const times = Math.ceil(need / way.makes);
@@ -609,8 +614,9 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
     for (const input of short) {
       const options = input.options ?? [input.item];
       if (options.length > 1) {
-        // More of the kind held most, that kind alone; if that variant's source ran out nearby, fall back to another variant.
-        let remaining = [...options];
+        // More of the kind held most, that kind alone; skip bark/stripped variants unless held, and fall back if a source runs out nearby.
+        const gatherable = options.filter((o) => !isCraftOnlyWood(o) || held(bot, [o]) > 0);
+        let remaining = gatherable.length ? [...gatherable] : [...options];
         while (remaining.length) {
           const kind = chooseOption(bot, remaining);
           const want = input.count * times - held(bot, [kind]);

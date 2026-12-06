@@ -182,4 +182,14 @@ describe('obtain routes', () => {
     expect(shouldSearchOverworldMushrooms(false, false, true, 10, true)).toBe(true);
     expect(shouldSearchOverworldMushrooms(false, false, false, 2, true)).toBe(true);
   });
+
+  it('treats bark and stripped wood variants as craft-only, not natural trees', async () => {
+    const { isCraftOnlyWood } = await import('../../src/skills/obtain.js');
+    expect(isCraftOnlyWood('oak_wood')).toBe(true);
+    expect(isCraftOnlyWood('stripped_oak_log')).toBe(true);
+    expect(isCraftOnlyWood('stripped_oak_wood')).toBe(true);
+    expect(isCraftOnlyWood('warped_hyphae')).toBe(true);
+    expect(isCraftOnlyWood('oak_log')).toBe(false);
+    expect(isCraftOnlyWood('birch_log')).toBe(false);
+  });
 });
