@@ -614,6 +614,24 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
     for (const input of short) {
       const options = input.options ?? [input.item];
       if (options.length > 1) {
+        // When any plank kind works and none has enough held logs yet, chop the nearest tree of any species once before committing to one plank variant.
+        if (options.some((o) => o.endsWith('_planks'))) {
+          const needCount = input.count * times;
+          const anySatisfied = options.some((o) => {
+            const log = waysToGet(o).find((w) => w.kind === 'craft')?.inputs[0]?.item;
+            return held(bot, [o]) + (log ? held(bot, [log]) * 4 : 0) >= needCount;
+          });
+          if (!anySatisfied) {
+            const logsNeed = Math.max(1, Math.ceil(needCount / 4));
+            const chopped = await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });
+            if (chopped.status !== 'done' && !job.ctx.signal.aborted) {
+              const found = await step(job, 'find trees', exploreForSkill, { target: 'logs' });
+              if (found.status === 'done' && !job.ctx.signal.aborted) {
+                await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });
+              }
+            }
+          }
+        }
         // More of the kind held most, that kind alone; skip bark/stripped variants unless held, and fall back if a source runs out nearby.
         const gatherable = options.filter((o) => !isCraftOnlyWood(o) || held(bot, [o]) > 0);
         let remaining = gatherable.length ? [...gatherable] : [...options];

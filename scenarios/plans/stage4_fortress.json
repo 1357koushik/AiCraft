@@ -57,6 +57,25 @@
         }
       },
       {
+        "skill": "shelter",
+        "args": {
+          "until": "morning"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "night": true,
+          "anyOf": [
+            {
+              "lacks": "shield"
+            },
+            {
+              "mealsBelow": 6
+            }
+          ]
+        }
+      },
+      {
         "skill": "obtain",
         "args": {
           "item": "shield",
