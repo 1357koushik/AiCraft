@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
-import { coverCells, hasCoverSupport } from '../../src/reflexes/cover.js';
+import { ARCHERS, coverCells, hasCoverSupport } from '../../src/reflexes/cover.js';
 
 describe('cover from archers', () => {
+  it('includes blazes alongside bow/crossbow mobs so hurt bots shield or build cover instead of burning', () => {
+    expect(ARCHERS.has('blaze')).toBe(true);
+    expect(ARCHERS.has('skeleton')).toBe(true);
+  });
   it('puts the two blocks on the side the arrows come from', () => {
     const feet = { x: 10, y: 20, z: 5 };
     expect(coverCells(feet, { x: 30, z: 8 })).toEqual([{ x: 11, y: 20, z: 5 }, { x: 11, y: 21, z: 5 }]);

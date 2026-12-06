@@ -722,7 +722,7 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
       if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
     }
   }
-  const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
+  const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: below, open_after: true });
   let note = `shelter ${sh.status}`;
   if ((bot.health ?? 20) < below) {
     const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
@@ -995,7 +995,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // Heal first, away from it: seed 20261109 came along the fortress fighting wither skeletons, reached its spawner on
       // 8 health and died to the blazes while building a shelter beside it.
       if ((bot.health ?? 20) < 16 && !job.ctx.signal.aborted) {
-        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
+        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
         note(`healed before going to the spawner: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
         if ((bot.health ?? 20) < 16) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
@@ -1126,7 +1126,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             note(`no netherrack for shelter walls: ${err.message}`);
           }
         }
-        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 1.5, open_after: true });
+        const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
         note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
         if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
           const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });

@@ -34,6 +34,7 @@ import { goals } from 'mineflayer-pathfinder';
 const Args = z.object({
   minutes: z.number().positive().max(240).optional(),
   until: z.literal('morning').optional(),
+  untilHealth: z.number().min(1).max(20).optional(),
   open_after: z.boolean().default(true),
 });
 type ShelterArgs = z.infer<typeof Args>;
@@ -975,12 +976,17 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
       ended = 'cancelled';
       break;
     }
+    if (args.untilHealth !== undefined && (bot.health ?? 20) >= args.untilHealth) {
+      ended = `healed to ${Math.round(bot.health ?? 20)}`;
+      break;
+    }
     const tod = timeOfDay(bot);
     if (untilMorning && startTod !== undefined && tod !== undefined && tod < NIGHT_FROM) {
       ended = `morning (time of day ${tod})`;
       break;
     }
-    if (canEat && !body.reflexActive && (bot.health ?? 20) < 20 && (bot.food ?? 20) < 18 && Date.now() - lastMeal > 10000) {
+    const feedTarget = args.untilHealth !== undefined ? 20 : 18;
+    if (canEat && !body.reflexActive && (bot.health ?? 20) < 20 && (bot.food ?? 20) < feedTarget && Date.now() - lastMeal > 10000) {
       lastMeal = Date.now();
       const e = await runSkill(eatSkill, ctx, {});
       if (e.status === 'done') evidence.push(`ate in the shelter (health ${Math.round(bot.health ?? 0)}, food ${bot.food})`);

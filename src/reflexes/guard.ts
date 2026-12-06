@@ -814,8 +814,8 @@ export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean): Entit
 }
 
 export function shouldPillarHoglin(fromName: string | undefined, health: number, pillarBlocks: number, elapsedSinceLastPillarMs: number, onGround: boolean | undefined, vy: number | undefined): boolean {
-  if (!fromName || !/^(hoglin|zoglin)$/.test(fromName) || health > 12 || pillarBlocks < 3 || elapsedSinceLastPillarMs <= 20000) return false;
-  // A hoglin's tusk toss lifts the bot off the ground right as health drops <= 12; wait to land instead of falling through to flee.
+  if (!fromName || !/^(hoglin|zoglin)$/.test(fromName) || health > 14 || pillarBlocks < 3 || elapsedSinceLastPillarMs <= 20000) return false;
+  // A hoglin's tusk toss lifts the bot off the ground right as health drops <= 14; wait to land instead of falling through to flee.
   return onGround !== false || Math.abs(vy ?? 0) < 0.8;
 }
 
@@ -1068,10 +1068,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const pillarBlocks = bot.inventory.items().filter((i) => /^(cobblestone|cobbled_deepslate|netherrack|dirt|blackstone)$/.test(i.name)).reduce((n, i) => n + i.count, 0);
     if (shouldPillarHoglin(from?.name, bot.health, pillarBlocks, Date.now() - lastPillarAt, bot.entity.onGround, bot.entity.velocity?.y)) {
       lastPillarAt = Date.now();
+      const pillarHeight = pillarBlocks >= 4 ? 4 : 3;
       void act('pillar', async () => {
         const settleUntil = Date.now() + 600;
         while (!bot.entity.onGround && Date.now() < settleUntil) await sleep(50);
-        const r = await techniquePillarUp(bot, 3);
+        const r = await techniquePillarUp(bot, pillarHeight);
+        // Only apply full 20s cooldown when pillaring succeeded; a bumped/failed attempt retries after 2s instead of stalling in flee.
+        lastPillarAt = r.status === 'success' ? Date.now() : Date.now() - 18000;
         onEvent({ reflex: 'pillar', detail: `${from!.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
       });
       return;

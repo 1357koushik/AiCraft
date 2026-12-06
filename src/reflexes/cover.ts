@@ -9,7 +9,7 @@ import { pickBridgeBlock } from '../skills/void_bridge.js';
  * the way down to the diamonds.
  */
 
-export const ARCHERS = new Set(['skeleton', 'stray', 'bogged', 'pillager']);
+export const ARCHERS = new Set(['skeleton', 'stray', 'bogged', 'pillager', 'blaze']);
 
 type Cell = { x: number; y: number; z: number };
 

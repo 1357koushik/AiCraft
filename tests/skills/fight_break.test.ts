@@ -149,6 +149,7 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(pickHurtBlame(botWith([zp]), () => false)?.name).toBe('zombified_piglin');
     expect(shouldShieldApproaching('zombified_piglin', 4, false)).toBe(true);
     expect(shouldPillarHoglin('hoglin', 10.3, 12, 25000, false, 0.46)).toBe(true);
+    expect(shouldPillarHoglin('hoglin', 13.6, 12, 25000, true, 0)).toBe(true);
     expect(shouldPillarHoglin('hoglin', 10.3, 2, 25000, true, 0)).toBe(false);
     expect(shouldPillarHoglin('zombie', 10.3, 12, 25000, true, 0)).toBe(false);
   });

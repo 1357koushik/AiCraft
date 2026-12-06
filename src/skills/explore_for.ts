@@ -636,40 +636,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       legs++;
       const legOrigin = { x: bot.entity.position.x, z: bot.entity.position.z };
       peekSaw = false;
-      let end: WalkEnd | null = null;
-      // In the Nether, tunnel each leg first, through the rock between y 42 and 52: walking the open cliff tops, seed 7
-      // was thrown off the same rim into the lava sea five times, by ghast blasts and small drops. A tunnel is out of a
-      // ghast's sight and has no edge, the diamond pickaxe digs netherrack about as fast as the bot walks, and the blocks
-      // of a fortress are seen through the rock (the client holds every block of its loaded chunks).
-      if (inNether && !legCrossesChasm) {
-        for (let t = 0; t < 12 && !ctx.signal.aborted; t++) {
-          const me2 = bot.entity.position;
-          const flat = Math.hypot(wx - me2.x, wz - me2.z);
-          if (flat < 12) {
-            end = 'arrived';
-            break;
-          }
-          const step = Math.min(32, flat);
-          const y = netherTunnelY(me2.y + 0.01);
-          const before = me2.clone();
-          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y, z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 80);
-          walk.walked += bot.entity.position.distanceTo(before);
-          if (t === 0 || tr.stop !== 'arrived') {
-            evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps${tr.detail ? ` (${tr.detail})` : ''}`);
-            if (tr.stop !== 'arrived') ctx.log(`[explore_for] tunnel toward ${Math.floor(wx)} ${Math.floor(wz)} ${tr.stop} after ${tr.steps} steps${tr.detail ? `: ${tr.detail}` : ''}`);
-          }
-          if (peek()) {
-            end = 'stopped';
-            break;
-          }
-          if (tr.steps === 0) break;
-          // Steps taken but no nearer: seed 7's tunnel paced 70 steps along a ridge and back at a gap it had no block
-          // for, call after call, for minutes.
-          if (Math.hypot(wx - bot.entity.position.x, wz - bot.entity.position.z) > flat - 4) break;
-        }
-        if (ctx.signal.aborted) return interrupted();
-      }
-      if (end === null) end = await walkXZ(ctx, walk, wx, wz, 6, peek);
+      // Walk open terrain first (4.3 m/s vs ~0.5 m/s crouching tunnel); breath_guard, ledge, and cover protect rims,
+      // and the post-walk fallback below tunnels through when a ridge or cave blocks walking (seed 7).
+      let end = await walkXZ(ctx, walk, wx, wz, 6, peek);
       if (end === 'aborted') return interrupted();
       // Water, a cliff or a thicket in the way: step aside at an angle (never digging), then try the point again.
       // In the Nether skip backward +/-120 turns so the search does not walk back onto a previous cliff ridge.
