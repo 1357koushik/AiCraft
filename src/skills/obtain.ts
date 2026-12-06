@@ -1216,13 +1216,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   if (item === 'blaze_rod' && spawnerAt) {
     const sp = spawnerAt;
     const start = held(bot, [item]);
-    for (let round = 0; round < 10 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
+    for (let round = 0; round < 16 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 15) {
-        // Back along the floors it came by when healthy enough (> 11 HP) so we don't bleed out during an exposed walk;
-        // at <= 11 HP (e.g. burning from blaze fire), seal straight into shelter immediately (stage4_20261109_15).
-        if ((bot.health ?? 20) > 11) {
+        // Back along the fortress floor only when healthy enough (> 13 HP) so blaze fire ticks + one hit do not kill us during the retreat;
+        // at <= 13 HP (e.g. burning after a fireball volley), seal straight in immediately (stage4_20261109_20).
+        if ((bot.health ?? 20) > 13) {
           const back = pickSpawnerRetreat(bot, sp, fortressPath);
           if (back) {
             const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
