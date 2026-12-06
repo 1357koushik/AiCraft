@@ -459,7 +459,6 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         const f = bot.entity.position.floored();
         const coolUntil = Date.now() + 10000;
         recentRimCells.set(`${f.x},${f.y},${f.z}`, coolUntil);
-        recentRimCells.set(`${c.x},${c.y},${c.z}`, coolUntil);
         if (recentRimCells.size > 32) {
           for (const [k, exp] of recentRimCells) if (exp <= Date.now()) recentRimCells.delete(k);
         }
@@ -585,13 +584,8 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     // A dragon's or a ghast's fireball flies straight at where the bot was when it left: step across its line early. A
     // fight standing still to shoot took a dragon's square on and lost 20 health in 3 s in the cloud it left.
     if (/the_end|the_nether/.test(dimension)) {
-      // A ghast about to fire (its charging flag comes about a second before the fireball): shield up facing it now. Up
-      // only once the fireball was seen coming, the shield rose 0.17 s before the hit (it needs 0.25 s), and seed 7 was
-      // thrown off a cliff at y 97 into the lava sea anyway.
-      const charging = dimension.includes('nether') && (bot.inventory.slots as any[])[45]?.name === 'shield' ? chargingGhast(bot) : null;
-      if (charging) return blockGhast(charging);
-      // Any blaze or ghast about and the bot beside a drop: a block back from the edge. A blaze's hit knocked seed
-      // 20261109 off a fortress edge into the lava sea with four rods.
+      // Any blaze or ghast about and the bot beside a drop: step back from the edge BEFORE freezing to shield a ghast fireball
+      // so the explosion does not crater the netherrack rim underfoot (seed 7 doomed to fall by Ghast at y=76).
       if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason, bot.health ?? 20, body.activeSkill)) {
         lastRimStep = Date.now();
         if (offRimCell()) {
@@ -609,6 +603,11 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
           return;
         }
       }
+      // A ghast about to fire (its charging flag comes about a second before the fireball): shield up facing it now. Up
+      // only once the fireball was seen coming, the shield rose 0.17 s before the hit (it needs 0.25 s), and seed 7 was
+      // thrown off a cliff at y 97 into the lava sea anyway.
+      const charging = dimension.includes('nether') && (bot.inventory.slots as any[])[45]?.name === 'shield' ? chargingGhast(bot) : null;
+      if (charging) return blockGhast(charging);
       const incoming = incomingFireball(bot, fireballSeen);
       // Sidestep out of the fireball's path whenever 4 clear blocks of safe floor exist; only stand and block/deflect
       // behind the shield when cornered on a narrow ledge or bridge (seed 7 blast at y=70).

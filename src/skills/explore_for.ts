@@ -637,7 +637,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       headings.add(compass(w.dx, w.dz));
       const inNether = /nether/.test(String((bot.game as any)?.dimension ?? ''));
       const legCrossesChasm = inNether && crossesChasm(bot, wx, wz);
-      if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow, 2)) {
+      if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow, 1)) {
         chasmSkipsInRow++;
         evidence.push(`left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         ctx.log(`[explore_for] left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
