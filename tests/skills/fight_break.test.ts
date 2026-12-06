@@ -38,7 +38,8 @@ describe('fightBreakHealth with wither skeletons', () => {
     slots[45] = { name: 'shield', count: 1 };
     shielded.inventory = { slots, items: () => slots.filter(Boolean) };
     expect(fightBreakHealth(shielded, w as any)).toBe(0);
-    expect(fleeHealthThreshold(shielded, w as any)).toBe(6);
+    expect(effectiveFightBreakHealth(shielded, w as any)).toBe(0);
+    expect(fleeHealthThreshold(shielded, w as any)).toBe(0);
   });
 });
 

@@ -162,6 +162,11 @@ export function planEnclosure(view: ShelterView, feet: Cell, maxScaffolds = 2): 
   return { ok: false, reason: 'no_support', cell: c, message: `Nothing solid to place a block against next to ${key(c)}.` };
 }
 
+/** Whether shelter should wait out nearby mobs (`<= 8` blocks) before building: skip when injured (`<= 12`) so healing shelters wall in immediately instead of standing in the open. */
+export function shouldWaitOutNearbyMobs(health: number | undefined): boolean {
+  return (health ?? 20) > 12;
+}
+
 /** What to do about a hostile mob still next to the bot once the wait is over. */
 export function chooseAdjacentResponse(o: { armed: boolean; health: number }): 'fight' | 'pillar' {
   return o.armed && o.health > 10 ? 'fight' : 'pillar';
@@ -742,11 +747,12 @@ async function stepClear(ctx: Ctx, mobs: any[]): Promise<number> {
   return Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z);
 }
 
-/** Waits (bounded) until no hostile mob is within NEAR_MOBS blocks; the reflexes fight what comes close. True if it waited at all. */
+/** Waits (bounded) until no hostile mob is within NEAR_MOBS blocks; exits early if health drops to <= 12. */
 async function waitOutNearbyMobs(ctx: Ctx, evidence: string[]): Promise<boolean> {
+  if (!shouldWaitOutNearbyMobs(ctx.bot.health)) return false;
   const started = Date.now();
   let waited = false;
-  while (hostilesNear(ctx.bot, NEAR_MOBS).length && Date.now() - started < NEAR_MOBS_WAIT_MS && !ctx.signal.aborted) {
+  while (hostilesNear(ctx.bot, NEAR_MOBS).length && Date.now() - started < NEAR_MOBS_WAIT_MS && shouldWaitOutNearbyMobs(ctx.bot.health) && !ctx.signal.aborted) {
     waited = true;
     if (body.reflexActive) await body.waitForRelease(ctx.signal);
     await sleep(250);
@@ -886,6 +892,10 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
   const choice: { method: 'walls' | 'hole' | 'pillar' | 'none'; needed: number; why?: string; other?: { method: string; needed: number } } = pillarUp
     ? (() => {
         const p = planPillarShelter(view, home);
+        if (p.ok && totalHeld(heldBlocks(bot)) >= p.needed) return { method: 'pillar' as const, needed: p.needed };
+        // Under a fortress roof (no room to pillar up) or short of the 17 pillar blocks: fall back to ground walls.
+        const c = chooseMethod(walls, hole, totalHeld(heldBlocks(bot)));
+        if (c.method === 'walls') return c;
         return p.ok ? { method: 'pillar' as const, needed: p.needed } : { method: 'none' as const, needed: 0, why: p.message };
       })()
     : (() => {

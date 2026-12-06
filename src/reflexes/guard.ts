@@ -530,18 +530,26 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
  * 'out of reach', had line 924 clear outOfReach at < 3.5 blocks, and thrashed every 250 ms until it died.
  */
 export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
+  const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
+  if (hasShield && (target.name === 'wither_skeleton' || target.name === 'enderman') && !isCornered()) {
+    const closeHard = Object.values(bot.entities ?? {}).some(
+      (e) => e !== bot.entity && e?.position && (e as any).isValid !== false && HARD_HITTERS.test(e.name ?? '') && e.name !== 'wither_skeleton' && e.position.distanceTo(bot.entity.position) <= 6,
+    );
+    if (!closeHard) return 0;
+  }
   const apple = bot.inventory?.items?.().some((i) => i.name === 'golden_apple' || i.name === 'enchanted_golden_apple') ? APPLE_HEALTH : 6;
   return Math.max(apple, fightBreakHealth(bot, target));
 }
 
 /**
- * Health at which the flee reflex retreats from `from` (0 for blazes/ghasts, else at least 6 and matching
- * fightBreakHealth so there is no gap where fight breaks off at 10/12 while flee waits for 6).
- * Not from a blaze or ghast: they fly faster than the bot runs and shoot from range, and on a fortress bridge
- * running only finds an edge (seed 20261109).
+ * Health at which the flee reflex retreats from `from` (0 for blazes/ghasts/shielded wither_skeletons & endermen, else
+ * at least 6 and matching fightBreakHealth so there is no gap where fight breaks off at 10/12 while flee waits for 6).
+ * Turning unshielded to run from a wither skeleton in a fortress corridor gets the bot stabbed in the back (seed 20261109).
  */
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
+  const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
   if (!from || isCornered() || /^(blaze|ghast|enderman)$/.test(from.name ?? '')) return 0;
+  if (from.name === 'wither_skeleton' && hasShield) return 0;
   return Math.max(6, fightBreakHealth(bot, from));
 }
 

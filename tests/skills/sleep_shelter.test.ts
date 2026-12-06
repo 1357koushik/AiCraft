@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
 import { buildRegistry } from '../../src/skills/registry.js';
 import { classifyBedMessage, findBedSpot, isMorning, isNightTime, isRespawnSetMessage, sleepSkill, yawFor, Cell as BedCell } from '../../src/skills/sleep.js';
-import { chooseAdjacentResponse, chooseMethod, enclosureCells, openCells, pickShelterBlocks, planDigDown, planEnclosure, planPillarShelter, shelterRank, shelterSkill, DigView } from '../../src/skills/shelter.js';
+import { chooseAdjacentResponse, chooseMethod, enclosureCells, openCells, pickShelterBlocks, planDigDown, planEnclosure, planPillarShelter, shelterRank, shelterSkill, shouldWaitOutNearbyMobs, DigView } from '../../src/skills/shelter.js';
 
 describe('sleep: time and refusals', () => {
   it('knows night, thunder and morning', () => {
@@ -279,6 +279,8 @@ describe('shelter with a mob next to the bot', () => {
     expect(chooseAdjacentResponse({ armed: true, health: 18 })).toBe('fight');
     expect(chooseAdjacentResponse({ armed: true, health: 9 })).toBe('pillar');
     expect(chooseAdjacentResponse({ armed: false, health: 20 })).toBe('pillar');
+    expect(shouldWaitOutNearbyMobs(20)).toBe(true);
+    expect(shouldWaitOutNearbyMobs(10.8)).toBe(false);
   });
 
   it('an adjacent mob picks the pillar method with the right block count', () => {
