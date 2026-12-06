@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { Vec3 } from 'vec3';
 import { guardSkill, morningReached } from '../../src/skills/guard.js';
 import { huntSkill, isHuntTarget, pickTargets } from '../../src/skills/hunt.js';
-import { bestWeaponInHand, dropAhead } from '../../src/reflexes/guard.js';
+import { bestWeaponInHand, dropAhead, shouldStopAtNetherLedge } from '../../src/reflexes/guard.js';
 import { inventoryLockBusy, withInventoryLock } from '../../src/actions/reliable_craft.js';
 
 const mob = (id: number, name: string, x: number, z: number, extra: Record<string, unknown> = {}) => ({ id, name, type: 'hostile', position: new Vec3(x, 0, z), ...extra });
@@ -136,6 +136,21 @@ describe('ledge check before running', () => {
     expect(dropAhead(botAt(world((y) => (y <= -3 ? 'water' : 'air')), 2.5), 1, 0)).toBe(false);
     expect(dropAhead(botAt(world(() => 'air'), 2.5), 0, 0)).toBe(false);
     expect(dropAhead(botAt(world(() => 'air'), 2.5), -1, 0)).toBe(false);
+  });
+
+  it('catches slow Soul Sand creep and 1-block gap at 0.4m ahead in the Nether', () => {
+    const gapAt2 = (p: Vec3) => {
+      const name = Math.floor(p.x) === 2 ? 'air' : p.y < 1 ? 'netherrack' : 'air';
+      return { name, boundingBox: name === 'air' ? 'empty' : 'block' };
+    };
+    const mk = (x: number, vx: number, dimension = 'minecraft:the_nether') => ({
+      game: { dimension },
+      entity: { position: new Vec3(x, 1, 0.5), onGround: true, velocity: new Vec3(vx, 0, 0) },
+      blockAt: gapAt2,
+    }) as any;
+    expect(shouldStopAtNetherLedge(mk(3.75, -0.018))).toBe(true);
+    expect(shouldStopAtNetherLedge(mk(3.75, -0.002))).toBe(false);
+    expect(shouldStopAtNetherLedge(mk(3.75, -0.018, 'minecraft:overworld'))).toBe(false);
   });
 });
 

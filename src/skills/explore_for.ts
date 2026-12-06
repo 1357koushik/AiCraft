@@ -709,7 +709,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
       if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
         const beforeBreak = bot.entity.position.clone();
-        const dirs = [0, Math.PI, -Math.PI / 2, Math.PI / 2];
+        const prevReachBeforeBreak = reach;
+        const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
         const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
         const safeAngle = ordered.find((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
         const baseAngle = safeAngle ?? ordered[0];
@@ -730,7 +731,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           if (tr.steps === 0) break;
         }
         const breakMoved = Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z);
-        if (breakMoved >= 8) {
+        if (breakMoved >= 8 && reach > prevReachBeforeBreak + 4) {
           okLegs++;
           failedInRow = 0;
         }

@@ -1128,6 +1128,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       for (let tries = 0; tries < 3 && !atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted; tries++) {
         const r = await goToWhileHealthy(p, tries > 0);
         note(`walk to the spawner, try ${tries + 1}${tries > 0 ? ' (pillaring allowed)' : ''}: ${r.ok ? 'arrived' : r.reason}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
+        if (atSpawnerFloor(bot.entity.position, p)) break;
         if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
           await shelterAndRest('hurt while walking to the spawner', 14);
         }
@@ -1218,7 +1219,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const doorLow = { x: spawnerSlot.cell.x + spawnerSlot.openDir.dx, y: spawnerSlot.cell.y, z: spawnerSlot.cell.z + spawnerSlot.openDir.dz };
     const doorHigh = { x: doorLow.x, y: doorLow.y + 1, z: doorLow.z };
     const doorBlocks = [doorLow, doorHigh];
-    for (const b of [...spawnerSlot.blocks, ...doorBlocks]) {
+    // Seal the doorway toward the spawner first so incoming fireballs stop on the initial two placements.
+    for (const b of [...doorBlocks, ...spawnerSlot.blocks]) {
       if (job.ctx.signal.aborted) break;
       const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
       if (cur && (cur as any).boundingBox === 'block') continue;

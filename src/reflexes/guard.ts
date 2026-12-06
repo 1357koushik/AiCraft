@@ -291,6 +291,18 @@ export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [0
   return false;
 }
 
+/**
+ * True on Nether physics ticks when horizontal motion at any speed >= 0.008 b/tick (catching slow Soul Sand / sneaking
+ * creeps whose post-drag velocity stays below 0.03) is heading within [0.4, 0.8] blocks of a >3-block drop or lava.
+ */
+export function shouldStopAtNetherLedge(bot: Bot): boolean {
+  if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether')) return false;
+  if (bot.blockAt(bot.entity.position)?.name === 'lava') return false;
+  const v: any = (bot.entity as any).velocity;
+  if (!v || !(bot.entity.onGround || v.y > -0.2) || Math.hypot(v.x, v.z) < 0.008) return false;
+  return dropAhead(bot, v.x, v.z, [0.4, 0.8]);
+}
+
 /** The direction to run, nearest to straight away from the threat, that has no drop ahead; null when every way is a ledge. */
 const FLEE_OFFSETS = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4];
 
@@ -1261,15 +1273,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   // 250 ms, the pathfinder pressed forward again 50 ms later, and seed 7 jumped against a wall on a cliff, drifted along
   // it and fell from y 91 into the lava sea.
   const ledge = () => {
-    if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether') || Date.now() < ledgeStopOffUntil) return;
-    if (bot.blockAt(bot.entity.position)?.name === 'lava') return;
-    const v: any = (bot.entity as any).velocity;
-    // 0.8 blocks ahead, checked every tick: looking 1 and 2 blocks ahead stopped a walk along a rim every few steps
-    // (seed 42 crept along one at a block every four seconds).
-    if (!v || !(bot.entity.onGround || v.y > 0) || Math.hypot(v.x, v.z) < 0.03 || !dropAhead(bot, v.x, v.z, [0.8])) return;
-    bot.setControlState('forward', false);
-    bot.setControlState('sprint', false);
-    bot.setControlState('jump', false);
+    if (Date.now() < ledgeStopOffUntil || !shouldStopAtNetherLedge(bot)) return;
+    for (const c of ['forward', 'back', 'left', 'right', 'sprint', 'jump'] as const) {
+      bot.setControlState(c, false);
+    }
     const now = Date.now();
     if (now - lastLedgeLog > 3000) {
       lastLedgeLog = now;
