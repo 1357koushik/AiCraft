@@ -1018,8 +1018,19 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           await bot.lookAt(meleeAimPoint(bomb), true);
           await meleeStrike(bot, bomb, { crit: false, sprintReset: true });
           onEvent({ reflex: 'flee', detail: `cornered by a creeper at ${Math.round(bot.health)} health: hit it back` });
+          const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
           bot.setControlState('back', true);
-          await sleep(400);
+          if (hasShield && creeperFusing(bomb)) {
+            setShield(bot, true);
+            const blockUntil = Date.now() + 1200;
+            while (Date.now() < blockUntil && (bomb as any).isValid !== false && creeperFusing(bomb)) {
+              await bot.lookAt(meleeAimPoint(bomb), true).catch(() => undefined);
+              await sleep(100);
+            }
+            setShield(bot, false);
+          } else {
+            await sleep(400);
+          }
           bot.setControlState('back', false);
         }
       });
