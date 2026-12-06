@@ -40,6 +40,10 @@ describe('fightBreakHealth with wither skeletons', () => {
     expect(fightBreakHealth(shielded, w as any)).toBe(0);
     expect(effectiveFightBreakHealth(shielded, w as any)).toBe(0);
     expect(fleeHealthThreshold(shielded, w as any)).toBe(0);
+    // A second wither skeleton within 6 blocks makes even a shielded fight break to safety.
+    const two = botWith([w, mob(2, 'wither_skeleton', 3)]);
+    two.inventory = shielded.inventory;
+    expect(effectiveFightBreakHealth(two, w as any)).toBe(10);
   });
 });
 

@@ -194,6 +194,7 @@ function stopEverything(bot: Bot): void {
   } catch {
     // nothing in use
   }
+  shieldRaised = false;
   bot.clearControlStates();
 }
 
@@ -321,8 +322,8 @@ function safeAwayDir(bot: Bot, away: Vec3): Vec3 | null {
 // Shield: raised only while a skeleton is drawing its bow or a creeper's fuse is lit close and there is nowhere to run.
 let shieldRaised = false;
 function setShield(bot: Bot, up: boolean): void {
-  if (up === shieldRaised) return;
-  if (up && (bot.inventory.slots as any[])[45]?.name !== 'shield') return;
+  if (up === shieldRaised && (!up || (bot as any).usingHeldItem !== false)) return;
+  if (up && (bot.inventory?.slots as any[])?.[45]?.name !== 'shield') return;
   try {
     if (up) bot.activateItem(true);
     else bot.deactivateItem();
@@ -343,8 +344,9 @@ const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindi
 export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number): void {
   const d = target.position.distanceTo(bot.entity.position);
   const since = Date.now() - lastSwing;
-  // Drop only for the ~120 ms swing window so hard hitters (wither skeletons) hit the shield instead of catching a 350 ms gap (seed 20261109).
-  setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 50 && since < swingMs - 70);
+  // Wither skeletons hit hard and apply Wither II: keep the shield raised right up until the swing tick instead of dropping 170 ms early.
+  const dropBefore = target.name === 'wither_skeleton' ? 0 : 70;
+  setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 50 && since < swingMs - dropBefore);
 }
 
 /**
@@ -551,7 +553,7 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
   if (hasShield && (target.name === 'wither_skeleton' || target.name === 'enderman') && !isCornered()) {
     const closeHard = Object.values(bot.entities ?? {}).some(
-      (e) => e !== bot.entity && e?.position && (e as any).isValid !== false && HARD_HITTERS.test(e.name ?? '') && e.name !== 'wither_skeleton' && e.position.distanceTo(bot.entity.position) <= 6,
+      (e) => e !== bot.entity && e !== target && e?.position && (e as any).isValid !== false && HARD_HITTERS.test(e.name ?? '') && e.position.distanceTo(bot.entity.position) <= 6,
     );
     if (!closeHard) return 0;
   }
@@ -616,9 +618,12 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     await bot.lookAt(meleeAimPoint(target), true);
     // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing. At arm's
     // length from a hard hitter, up between swings.
+    const hasShieldNow = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
+    const swingMs = target.name === 'wither_skeleton' && hasShieldNow ? 950 : 650;
     if (d > 3) setShield(bot, shouldShieldApproaching(target.name, d, archerAiming(bot)));
-    else shieldBetweenSwings(bot, target, lastSwing, 650);
+    else shieldBetweenSwings(bot, target, lastSwing, swingMs);
     if (d > 3) {
+      bot.setControlState('back', false);
       const toward = target.position.minus(bot.entity.position);
       const creeperInPath = Object.values(bot.entities).some(
         (e) => e !== bot.entity && e.name === 'creeper' && (e as any).isValid !== false && e.position && e.position.distanceTo(target.position) < 4.5 && e.position.distanceTo(bot.entity.position) < 6
@@ -635,9 +640,10 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     } else {
       bot.setControlState('forward', false);
       bot.setControlState('sprint', false);
-      // ~0.65 s matches a sword's attack cooldown; tag a second close hostile so it cannot walk unhit past to the owner.
+      bot.setControlState('back', SHIELD_FROM.test(target.name ?? '') && hasShieldNow && d < 2.1 && !dropAhead(bot, -(target.position.x - bot.entity.position.x), -(target.position.z - bot.entity.position.z)));
+      // ~0.65 s matches a sword's attack cooldown (950 ms against shielded wither skeletons so blocking uptime stays high).
       const nowMs = Date.now();
-      if (nowMs - lastSwing > 650) {
+      if (nowMs - lastSwing > swingMs) {
         let strikeTarget: Entity = target;
         for (const e of Object.values(bot.entities)) {
           if (e === bot.entity || e === target || !e?.position || !e.name || (e as any).isValid === false) continue;
@@ -651,9 +657,10 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
           aggroSwungAt.set(strikeTarget.id, nowMs);
           await bot.lookAt(meleeAimPoint(strikeTarget), true);
         }
+        setShield(bot, false);
         await meleeStrike(bot, strikeTarget, { crit: false, sprintReset: true });
         lastSwing = Date.now();
-        shieldBetweenSwings(bot, target, lastSwing - 60, 650);
+        shieldBetweenSwings(bot, target, lastSwing - 60, swingMs);
       }
     }
     await sleep(100);
