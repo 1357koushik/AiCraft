@@ -420,7 +420,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   const deflected = new Set<number>();
   const deflect = async (ball: any): Promise<boolean> => {
     const eye = bot.entity.position.offset(0, 1.6, 0);
-    if (deflected.has(ball.id) || ball.position.distanceTo(eye) > 5.8) return false;
+    if (deflected.has(ball.id) || ball.position.distanceTo(eye) > 6.5) return false;
     deflected.add(ball.id);
     if (deflected.size > 50) deflected.clear();
     try {
@@ -499,7 +499,11 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       while (Date.now() < until) {
         const ball = (Object.values(bot.entities) as any[]).filter((e) => e?.name === 'fireball' && e.position && e.position.distanceTo(bot.entity.position) < 30).sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
         if (ball && (await deflect(ball))) continue;
-        await bot.lookAt(ball ? ball.position : ghast.position.offset(0, 2, 0), true).catch(() => undefined);
+        if (ball && ball.position.distanceTo(bot.entity.position) > 8) {
+          await bot.lookAt(ball.position, true).catch(() => undefined);
+        } else if (!ball) {
+          await bot.lookAt(ghast.position.offset(0, 2, 0), true).catch(() => undefined);
+        }
         // Down again once the ghast has stopped charging and no fireball is near, for a moment.
         if (!ball && !isCharging(ghast)) {
           if (!quietSince) quietSince = Date.now();
@@ -536,8 +540,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       const until = Date.now() + 2000;
       while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
         if (await deflect(ball)) continue;
-        await bot.lookAt(ball.position, true).catch(() => undefined);
-        await new Promise((r) => setTimeout(r, 25));
+        if (ball.position.distanceTo(bot.entity.position) > 8) {
+          await bot.lookAt(ball.position, true).catch(() => undefined);
+        }
+        await new Promise((r) => setTimeout(r, 20));
       }
       await new Promise((r) => setTimeout(r, 250));
     } finally {

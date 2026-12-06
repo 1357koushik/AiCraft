@@ -710,13 +710,16 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
         const beforeBreak = bot.entity.position.clone();
         const dirs = [0, Math.PI, -Math.PI / 2, Math.PI / 2];
-        const baseAngle = dirs[breakoutIdx % dirs.length];
-        breakoutIdx = (breakoutIdx + 1) % dirs.length;
+        const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
+        const safeAngle = ordered.find((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
+        const baseAngle = safeAngle ?? ordered[0];
+        breakoutIdx = (dirs.indexOf(baseAngle) + 1) % dirs.length;
         const ux = Math.cos(baseAngle);
         const uz = Math.sin(baseAngle);
         ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
         for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
           const mp = bot.entity.position;
+          if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
           const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
           evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
           reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
