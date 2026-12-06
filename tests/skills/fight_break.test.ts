@@ -153,4 +153,11 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldPillarHoglin('hoglin', 10.3, 2, 25000, true, 0)).toBe(false);
     expect(shouldPillarHoglin('zombie', 10.3, 12, 25000, true, 0)).toBe(false);
   });
+
+  it('ignores pack-neutral piglins on single stray hits near a blaze, but blames them on repeated point-blank hits', () => {
+    const zp = { ...mob(1, 'piglin', 1.5), type: 'hostile' };
+    const bl = { ...mob(2, 'blaze', 7), type: 'hostile' };
+    expect(pickHurtBlame(botWith([zp, bl]), () => true, false)?.name).toBe('blaze');
+    expect(pickHurtBlame(botWith([zp, bl]), () => true, true)?.name).toBe('piglin');
+  });
 });

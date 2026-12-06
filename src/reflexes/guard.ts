@@ -769,7 +769,7 @@ const PACK_NEUTRAL = /^(zombified_piglin|piglin)$/;
  * and only then non-pack neutral attackers at arm's length — never blaming an innocent zombified_piglin for a blaze
  * hit or fall nearby (stage4_20261109_09 attacked one after a blaze fight and died to the angered pack).
  */
-export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean): Entity | null {
+export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean, repeatHurt = false): Entity | null {
   const pos = bot.entity.position;
   const ents = Object.values(bot.entities);
   let best: Entity | null = null;
@@ -785,6 +785,22 @@ export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean): Entit
     }
   }
   if (best) return best;
+
+  // Repeated melee-range damage without any hostile within 5 blocks means a nearby neutral pack mob (piglin /
+  // zombified_piglin) is actively hitting the bot, even if a blaze or skeleton is watching from afar (seed 42).
+  if (repeatHurt) {
+    let packD = 3.2;
+    let packHit: Entity | null = null;
+    for (const e of ents) {
+      if (e === bot.entity || !e.position || (e as any).isValid === false || !PACK_NEUTRAL.test(e.name ?? '')) continue;
+      const d = e.position.distanceTo(pos);
+      if (d < packD) {
+        packD = d;
+        packHit = e;
+      }
+    }
+    if (packHit) return packHit;
+  }
 
   let archerD = 24;
   for (const e of ents) {
@@ -828,6 +844,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastCoverAt = 0;
   let lastHurtBy: Entity | null = null;
   let lastHurtAt = 0;
+  let recentHurtTimes: number[] = [];
 
   const onHurt = (entity: Entity) => {
     if (entity !== bot.entity) return;
@@ -835,10 +852,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const head = bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name;
     const feet = bot.blockAt(bot.entity.position)?.name;
     if (head === 'water' || feet === 'lava' || feet === 'fire' || head === 'lava' || (bot.entity as any).onFire) return;
-    const best = pickHurtBlame(bot, (e) => hasLineOfSight(bot, e));
+    const now = Date.now();
+    recentHurtTimes = recentHurtTimes.filter((t) => now - t < 4000);
+    recentHurtTimes.push(now);
+    const best = pickHurtBlame(bot, (e) => hasLineOfSight(bot, e), recentHurtTimes.length >= 2);
     if (best) {
       lastHurtBy = best;
-      lastHurtAt = Date.now();
+      lastHurtAt = now;
     }
   };
   bot.on('entityHurt', onHurt);
