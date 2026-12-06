@@ -1145,22 +1145,25 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         lastCoverAt = Date.now();
         const archer = recentAttacker;
         void act('cover', async () => {
-          if (canCover) {
-            const n = await takeCover(bot, archer);
-            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${n} block(s) of cover` });
+          const placed = canCover ? await takeCover(bot, archer) : 0;
+          if (placed > 0) {
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${placed} block(s) of cover` });
             await bestWeaponInHand(bot);
-          } else {
-            // Over a cliff edge where cover blocks have no floor: face the archer with the shield up so arrows cannot
-            // knock the bot off the rim (seed 7 shot off y=97 into lava while takeCover placed 0 blocks).
+          } else if (hasShield) {
+            // Over a cliff edge or when takeCover placed 0 blocks: raise shield so fireballs/arrows cannot burn or knock
+            // the bot down while exposed (stage4_20261109_15 placed 0 blocks twice and burned to death falling back).
             await bot.lookAt(archer.position.offset(0, 1.5, 0), true);
             setShield(bot, true);
-            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks over a drop: blocking with shield` });
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks${canCover ? ' (no cover placed)' : ' over a drop'}: blocking with shield` });
             const until = Date.now() + 1200;
             while (Date.now() < until && archer.isValid !== false && hasLineOfSight(bot, archer)) {
               await bot.lookAt(archer.position.offset(0, 1.5, 0), true).catch(() => undefined);
               await sleep(100);
             }
             setShield(bot, false);
+          } else {
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed 0 block(s) of cover` });
+            await bestWeaponInHand(bot);
           }
         });
         return;

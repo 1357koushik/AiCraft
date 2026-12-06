@@ -966,7 +966,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const onParentAbort = () => walkAc.abort();
     job.ctx.signal.addEventListener('abort', onParentAbort, { once: true });
     const hpWatch = setInterval(() => {
-      if ((bot.health ?? 20) < 14) walkAc.abort();
+      if ((bot.health ?? 20) < 15) walkAc.abort();
     }, 250);
     const walkCtx: SkillContext = { ...job.ctx, signal: walkAc.signal };
     setAllowPillar(allowPillar);
@@ -1130,18 +1130,20 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     for (let round = 0; round < 10 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
-      if ((bot.health ?? 20) < 14) {
-        // Back along the floors it came by, out of the blazes' way, to heal there: sheltering beside the spawner, seed
-        // 20261109 could not get walls up under the fireballs and died trying, rod in hand.
-        const back = fortressPath.filter((q) => q.distanceTo(sp) >= 16 && q.distanceTo(sp) <= 40).sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
-        if (back) {
-          const g = await goTo(job.ctx, new goals.GoalNear(back.x, back.y, back.z, 1), () => bot.entity.position.distanceTo(back), 15000, true);
-          note(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+      if ((bot.health ?? 20) < 15) {
+        // Back along the floors it came by when healthy enough (> 11 HP) so we don't bleed out during an exposed walk;
+        // at <= 11 HP (e.g. burning from blaze fire), seal straight into shelter immediately (stage4_20261109_15).
+        if ((bot.health ?? 20) > 11) {
+          const back = fortressPath.filter((q) => q.distanceTo(sp) >= 16 && q.distanceTo(sp) <= 40).sort((a, c) => a.distanceTo(bot.entity.position) - c.distanceTo(bot.entity.position))[0];
+          if (back) {
+            const g = await goTo(job.ctx, new goals.GoalNear(back.x, back.y, back.z, 1), () => bot.entity.position.distanceTo(back), 7000, true);
+            note(`fell back along the fortress to ${back.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+          } else {
+            const g = await goTo(job.ctx, new goals.GoalInvert(new goals.GoalNear(sp.x, sp.y, sp.z, 16)), () => Math.max(0, 16 - bot.entity.position.distanceTo(sp)), 7000, true);
+            note(`fell back 16 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+          }
         } else {
-          // No fortress floor on record (the spawner was found at once): anywhere 20 blocks off it that the pathfinder
-          // can reach. Seed 20261109 took three rods, then stayed by the spawner to heal and was fireballed dead.
-          const g = await goTo(job.ctx, new goals.GoalInvert(new goals.GoalNear(sp.x, sp.y, sp.z, 20)), () => Math.max(0, 20 - bot.entity.position.distanceTo(sp)), 15000, true);
-          note(`fell back 20 blocks from the spawner to heal: ${g.ok ? 'arrived' : g.reason}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
+          note(`critically hurt (health ${Math.round(bot.health ?? 0)}); sealing in immediately to heal`);
         }
         // Blocks for the walls first: three shelters used up seed 20261109's cobblestone, the fourth could not be built,
         // and it healed in the open and was knocked into the lava with four rods.
