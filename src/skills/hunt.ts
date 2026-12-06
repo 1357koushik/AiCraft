@@ -8,6 +8,7 @@ import { HOSTILE, bestWeaponInHand, creeperFusing, lowerShield, shieldBetweenSwi
 import { lootTableItems } from '../knowledge/harvest.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
+import { dropJunk } from './junk.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, goTo, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
 import { hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
@@ -353,7 +354,15 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       while (pending.length && !ctx.signal.aborted) {
         const at = pending.shift()!;
         await sleep(DROP_WAIT_MS); // the drops appear when the death animation ends
-        const r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000 });
+        let r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000 });
+        if (r.stoppedBy === 'inventory_full' && !ctx.signal.aborted) {
+          const keep = [args.item, args.animal].filter((x): x is string => Boolean(x));
+          const dropped = await dropJunk(ctx.bot, 4, keep);
+          if (Object.keys(dropped).length) {
+            ctx.log(`[hunt] bag full: dropped ${Object.entries(dropped).map(([k, n]) => `${n} ${k}`).join(', ')}`);
+            r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000 });
+          }
+        }
         collected += r.pickedUp;
         if (r.pickedUp > 0) unreachableDropStreak = 0;
         else if (r.stoppedBy === 'no_progress') unreachableDropStreak++;

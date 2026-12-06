@@ -39,6 +39,16 @@ export const JUNK_KEEP: Record<string, number> = {
   lily_pad: 0,
   bone_block: 0,
   nether_bricks: 0,
+  wildflowers: 0,
+  poppy: 0,
+  dandelion: 0,
+  pink_petals: 0,
+  azure_bluet: 0,
+  oxeye_daisy: 0,
+  cornflower: 0,
+  lily_of_the_valley: 0,
+  kelp: 0,
+  seagrass: 0,
 };
 
 const BETTER_PICKS = ['iron_pickaxe', 'diamond_pickaxe', 'netherite_pickaxe'];

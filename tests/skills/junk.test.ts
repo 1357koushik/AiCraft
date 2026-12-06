@@ -14,4 +14,12 @@ describe('junk', () => {
   it('keeps the only pickaxes and shields when nothing better is held', () => {
     expect(redundantGear({ wooden_pickaxe: 1, stone_pickaxe: 1, shield: 1 }, [], null)).toEqual({});
   });
+  it('drops surface clutter like wildflowers, kelp and seagrass while keeping gravel and food', () => {
+    expect(junkToDrop({ wildflowers: 4, poppy: 2, kelp: 5, seagrass: 3, gravel: 5, porkchop: 8 })).toEqual({
+      wildflowers: 4,
+      poppy: 2,
+      kelp: 5,
+      seagrass: 3,
+    });
+  });
 });
