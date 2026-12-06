@@ -67,8 +67,18 @@ class ObtainStop extends Error {
 }
 
 function held(bot: Bot, names: string[]): number {
+  const items = bot.inventory.items();
+  const seen = new Set(items);
   let n = 0;
-  for (const it of bot.inventory.items()) if (names.includes(it.name)) n += it.count;
+  for (const it of items) if (names.includes(it.name)) n += it.count;
+  // Armor reflex moves crafted shields/helmets into slots 5..8 or 45 (offhand), outside inventory.items().
+  const slots = (bot.inventory as any).slots as Array<any> | undefined;
+  if (slots) {
+    for (const s of [5, 6, 7, 8, 45]) {
+      const it = slots[s];
+      if (it && !seen.has(it) && names.includes(it.name)) n += it.count;
+    }
+  }
   return n;
 }
 
