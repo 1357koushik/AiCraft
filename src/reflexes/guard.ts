@@ -249,6 +249,21 @@ export function findOpenWaterSurface(blockAt: (p: Vec3) => any, fx: number, fy: 
   return openHits[0]?.step ?? null;
 }
 
+/**
+ * First solid, breakable block overlapping the top of the bot's 0.6-wide hitbox (`±0.35` cardinal and diagonal
+ * at `y + 2`). Seed 42 pinned at `[35.5, 61.2, -19.3]` against an edge/corner missed by `±0.3` cardinal checks.
+ */
+export function findCeilingBlock(blockAt: (p: Vec3) => any, p: Vec3): any | null {
+  for (const [ox, oy, oz] of [
+    [0, 2, 0], [0.35, 2, 0], [-0.35, 2, 0], [0, 2, 0.35], [0, 2, -0.35],
+    [0.35, 2, 0.35], [0.35, 2, -0.35], [-0.35, 2, 0.35], [-0.35, 2, -0.35],
+  ]) {
+    const b = blockAt(p.offset(ox, oy, oz));
+    if (b && b.boundingBox === 'block' && !/bedrock|obsidian/.test(b.name)) return b;
+  }
+  return null;
+}
+
 // Seed 20261109 stepped 0.6 blocks off an edge at z=42.0 during a flee when [1, 2] checked z=43,44 and skipped z=42.
 export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [0.4, 1, 2]): boolean {
   const len = Math.hypot(dx, dz);
@@ -922,7 +937,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
     if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 12) {
       void act('drowning', async () => {
-        const until = Date.now() + 8000;
+        const until = Date.now() + 15000;
         let lastY = bot.entity.position.y;
         let stillSince = Date.now();
         let lastSwimTryPos: Vec3 | null = null;
@@ -931,27 +946,25 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           bot.setControlState('jump', true);
           await sleep(100);
           // Not rising: swim out from under the overhang, or dig the ceiling block with a timeout (seed 20261109 drowned
-          // under an iron-ore ledge, and seed 42 hung inside `bot.dig` at y=61.2 and looped at y=59.2 under a corner).
+          // under an iron-ore ledge, and seed 42 pinned at y=61.2 under a riverbank corner against z=-19.3).
           if (bot.entity.position.y > lastY + 0.1) {
             lastY = bot.entity.position.y;
             stillSince = Date.now();
             lastSwimTryPos = null;
           } else if (Date.now() - stillSince > 700) {
             const p = bot.entity.position;
+            const over = findCeilingBlock((pt) => bot.blockAt(pt), p);
             const swimStalled = lastSwimTryPos !== null && p.distanceTo(lastSwimTryPos) < 0.4;
-            const open = swimStalled ? null : findOpenWaterSurface((pt) => bot.blockAt(pt), Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
+            const open = swimStalled && over ? null : findOpenWaterSurface((pt) => bot.blockAt(pt), Math.floor(p.x), Math.floor(p.y), Math.floor(p.z));
             if (open) {
               lastSwimTryPos = p.clone();
-              await bot.lookAt(new Vec3(open.x + 0.5, p.y + 1, open.z + 0.5), true);
+              await bot.lookAt(new Vec3(open.x + 0.5, p.y + (over ? 0.8 : 1), open.z + 0.5), true);
+              bot.setControlState('jump', !over);
               bot.setControlState('forward', true);
-              bot.setControlState('jump', true);
-              await sleep(500);
+              await sleep(900);
               bot.setControlState('forward', false);
             } else {
               lastSwimTryPos = null;
-              const over = [[0, 2, 0], [0.3, 2, 0], [-0.3, 2, 0], [0, 2, 0.3], [0, 2, -0.3]]
-                .map(([ox, oy, oz]) => bot.blockAt(p.offset(ox, oy, oz)))
-                .find((b: any) => b && b.boundingBox === 'block' && !/bedrock|obsidian/.test(b.name));
               if (over) {
                 try {
                   if (typeof (over as any).digTime === 'function') {

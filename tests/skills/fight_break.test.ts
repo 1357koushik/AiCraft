@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -115,6 +115,12 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
       return { name: 'water', boundingBox: 'empty' };
     };
     expect(findOpenWaterSurface(walled, 0, 61, 0, 3)).toBeNull();
+    // Catches an overhang block touching z=-19 from player pos z=-19.3001 (which ±0.3 misses).
+    const lip = (pt: Vec3) =>
+      Math.floor(pt.x) === 35 && Math.floor(pt.y) === 63 && Math.floor(pt.z) === -19
+        ? { name: 'oak_leaves', boundingBox: 'block' }
+        : { name: 'air', boundingBox: 'empty' };
+    expect(findCeilingBlock(lip, new Vec3(35.5, 61.2, -19.3001))?.name).toBe('oak_leaves');
   });
 
   it('never flees on foot from an enderman even when two are close behind a shield', () => {
