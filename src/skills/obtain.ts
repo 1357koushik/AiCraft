@@ -8,7 +8,7 @@ import { mineSkill } from './mine.js';
 import { chopTreeSkill } from './chop_tree.js';
 import { burnTicks, useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY } from './descend.js';
-import { exploreForSkill, nearestBiomeXZ, walkXZ } from './explore_for.js';
+import { compass, exploreForSkill, nearestBiomeXZ, walkXZ } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
 import { restSkill } from './rest.js';
 import { Vec3 } from 'vec3';
@@ -1086,7 +1086,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
   }
   if (item === 'ender_pearl' && inNether && !nyliumNear(24)) {
-    const found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
+    const dir = probe ? compass(probe.x - bot.entity.position.x, probe.z - bot.entity.position.z) : undefined;
+    let found = await step(job, 'find a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384, ...(dir ? { direction: dir } : {}) });
+    if (dir && found.status === 'failed' && !nyliumNear(24) && !job.ctx.signal.aborted) {
+      found = await step(job, 'search wider for a warped forest', exploreForSkill, { target: 'warped_nylium', maxDistance: 384 });
+    }
     note(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
   if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');

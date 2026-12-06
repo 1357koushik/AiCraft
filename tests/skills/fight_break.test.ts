@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -142,5 +142,8 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     // Point-blank hit with no other hostile around still defends against an actually provoked zombified_piglin.
     expect(pickHurtBlame(botWith([zp]), () => false)?.name).toBe('zombified_piglin');
     expect(shouldShieldApproaching('zombified_piglin', 4, false)).toBe(true);
+    expect(shouldPillarHoglin('hoglin', 10.3, 12, 25000, false, 0.46)).toBe(true);
+    expect(shouldPillarHoglin('hoglin', 10.3, 2, 25000, true, 0)).toBe(false);
+    expect(shouldPillarHoglin('zombie', 10.3, 12, 25000, true, 0)).toBe(false);
   });
 });

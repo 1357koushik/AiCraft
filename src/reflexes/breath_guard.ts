@@ -432,17 +432,28 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     return pickSaferRimCell(blockAt, f);
   };
   const stepOffRim = async () => {
-    for (let step = 0; step < 2; step++) {
-      const c = offRimCell();
-      if (!c) break;
-      const f = bot.entity.position.floored();
-      onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
-      await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
-      bot.setControlState('forward', true);
-      if (c.y > f.y) bot.setControlState('jump', true);
-      const until = Date.now() + 650;
-      while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
-      bot.clearControlStates();
+    const hasShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+    if (hasShield) {
+      try { bot.activateItem(true); } catch { /* ignore */ }
+    }
+    try {
+      for (let step = 0; step < 2; step++) {
+        const c = offRimCell();
+        if (!c) break;
+        const f = bot.entity.position.floored();
+        onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
+        await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
+        if (besideDrop(bot, f)) bot.setControlState('sneak', true);
+        bot.setControlState('forward', true);
+        if (c.y > f.y) bot.setControlState('jump', true);
+        const until = Date.now() + 650;
+        while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
+        bot.clearControlStates();
+      }
+    } finally {
+      if (hasShield) {
+        try { bot.deactivateItem(); } catch { /* ignore */ }
+      }
     }
   };
   const blockGhast = async (ghast: any) => {

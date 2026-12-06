@@ -798,6 +798,12 @@ export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean): Entit
   return best;
 }
 
+export function shouldPillarHoglin(fromName: string | undefined, health: number, pillarBlocks: number, elapsedSinceLastPillarMs: number, onGround: boolean | undefined, vy: number | undefined): boolean {
+  if (!fromName || !/^(hoglin|zoglin)$/.test(fromName) || health > 12 || pillarBlocks < 3 || elapsedSinceLastPillarMs <= 20000) return false;
+  // A hoglin's tusk toss lifts the bot off the ground right as health drops <= 12; wait to land instead of falling through to flee.
+  return onGround !== false || Math.abs(vy ?? 0) < 0.8;
+}
+
 /** Starts the reflex guard on this bot. Returns a function that stops it. */
 export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void = () => undefined): () => void {
   installPauseWrappers(bot);
@@ -1047,11 +1053,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // A hoglin runs as fast as the bot: fleeing one, seed 42 went from 12.9 health to dead in fourteen seconds. Hoglins
     // do not climb: pillar up three blocks out of its reach instead, when there are blocks to stand on.
     const pillarBlocks = bot.inventory.items().filter((i) => /^(cobblestone|cobbled_deepslate|netherrack|dirt|blackstone)$/.test(i.name)).reduce((n, i) => n + i.count, 0);
-    if (from && /^(hoglin|zoglin)$/.test(from.name ?? '') && bot.health <= 12 && pillarBlocks >= 3 && bot.entity.onGround && Date.now() - lastPillarAt > 20000) {
+    if (shouldPillarHoglin(from?.name, bot.health, pillarBlocks, Date.now() - lastPillarAt, bot.entity.onGround, bot.entity.velocity?.y)) {
       lastPillarAt = Date.now();
       void act('pillar', async () => {
+        const settleUntil = Date.now() + 600;
+        while (!bot.entity.onGround && Date.now() < settleUntil) await sleep(50);
         const r = await techniquePillarUp(bot, 3);
-        onEvent({ reflex: 'pillar', detail: `${from.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
+        onEvent({ reflex: 'pillar', detail: `${from!.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
       });
       return;
     }
