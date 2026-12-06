@@ -331,20 +331,24 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
       }
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
       suspendLedgeStop(nether ? 3500 : 1700);
-      // Crouched in the Nether: a crouching player does not walk off an edge (the client's physics clips the move).
-      if (nether) bot.setControlState('sneak', true);
-      bot.setControlState('forward', true);
-      if (up || attempt >= 3) bot.setControlState('jump', true);
-      const until = Date.now() + (nether ? 3000 : 1500);
-      while (Date.now() < until && !ctx.signal.aborted) {
-        const p = bot.entity.position;
-        if (Math.hypot(p.x - dest.x, p.z - dest.z) < 0.35 && Math.abs(Math.floor(p.y + 0.01) - dest.y) === 0) break;
-        // Never past the middle of the cell along the heading: the ledge stop stands aside for these steps, and seed 7's
-        // tunnel went a block past a cell at a rim's edge and into the lava sea.
-        if ((p.x - dest.x) * used.dx + (p.z - dest.z) * used.dz > 0.05) break;
-        await sleep(25);
+      try {
+        // Crouched in the Nether: a crouching player does not walk off an edge (the client's physics clips the move).
+        if (nether) bot.setControlState('sneak', true);
+        bot.setControlState('forward', true);
+        if (up || attempt >= 3) bot.setControlState('jump', true);
+        const until = Date.now() + (nether ? 3000 : 1500);
+        while (Date.now() < until && !ctx.signal.aborted) {
+          const p = bot.entity.position;
+          if (Math.hypot(p.x - dest.x, p.z - dest.z) < 0.35 && Math.abs(Math.floor(p.y + 0.01) - dest.y) === 0) break;
+          // Never past the middle of the cell along the heading: the ledge stop stands aside for these steps, and seed 7's
+          // tunnel went a block past a cell at a rim's edge and into the lava sea.
+          if ((p.x - dest.x) * used.dx + (p.z - dest.z) * used.dz > 0.05) break;
+          await sleep(25);
+        }
+      } finally {
+        bot.clearControlStates();
+        suspendLedgeStop(0);
       }
-      bot.clearControlStates();
       await sleep(100);
       const f = feet();
       if (f.x === plan.floor.x && f.z === plan.floor.z) break;

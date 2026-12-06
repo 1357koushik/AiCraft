@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { escapeHeading, fireExit, hazardAt, safeFireballSidestep } from '../../src/reflexes/breath_guard.js';
+import { escapeHeading, fireExit, hazardAt, safeFireballSidestep, shouldStepOffRimNow } from '../../src/reflexes/breath_guard.js';
 
 const solid = { name: 'end_stone', boundingBox: 'block' };
 const air = { name: 'air', boundingBox: 'empty' };
@@ -88,5 +88,12 @@ describe('fireball sidestep cliff & lava guard', () => {
       return air;
     };
     expect(safeFireballSidestep(shallowLava as any, { x: 0.5, y: 34, z: 0.5 }, 0, 1)).toBe(false);
+  });
+
+  it('throttles rim step-offs after cooldown and yields when hurt or sheltering', () => {
+    expect(shouldStepOffRimNow(true, 3000, true, null, 20, 'obtain')).toBe(true);
+    expect(shouldStepOffRimNow(true, 1000, true, null, 20, 'obtain')).toBe(false);
+    expect(shouldStepOffRimNow(true, 3000, true, null, 10, 'obtain')).toBe(false);
+    expect(shouldStepOffRimNow(true, 3000, true, null, 20, 'shelter')).toBe(false);
   });
 });

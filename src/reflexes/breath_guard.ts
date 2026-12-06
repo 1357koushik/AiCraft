@@ -177,8 +177,9 @@ function chargingGhast(bot: Bot): any | null {
  * True when the ambient rim step-back should step off a Nether ledge; yields while another guard/reflex holds
  * the body (`fight`/`flee`/`eat`/`lava`) so `stepOffRim` does not spin the bot away mid-swing (seed 20261109 magma cube).
  */
-export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRangedNear: boolean, activeReason: string | null): boolean {
+export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRangedNear: boolean, activeReason: string | null, health = 20, activeSkill: string | null = null): boolean {
   if (!inNether || elapsedMs <= 2000 || !hasRangedNear) return false;
+  if (health <= 12 || activeSkill === 'shelter') return false;
   return !activeReason || !/^(fight|flee|eat|lava|drowning|fall|void|cover)$/.test(activeReason);
 }
 
@@ -436,10 +437,15 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     return true;
   };
   let lastRimStep = 0;
+  const recentRimCells = new Map<string, number>();
   /** A cell next to the bot off the rim (solid floor, open, not itself beside a drop), or null. */
   const offRimCell = (): { x: number; y: number; z: number } | null => {
     const f = bot.entity.position.floored();
-    return pickSaferRimCell(blockAt, f);
+    const c = pickSaferRimCell(blockAt, f);
+    if (!c) return null;
+    const now = Date.now();
+    if ((recentRimCells.get(`${c.x},${c.y},${c.z}`) ?? 0) > now) return null;
+    return c;
   };
   const stepOffRim = async () => {
     const hasShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
@@ -451,6 +457,12 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         const c = offRimCell();
         if (!c) break;
         const f = bot.entity.position.floored();
+        const coolUntil = Date.now() + 10000;
+        recentRimCells.set(`${f.x},${f.y},${f.z}`, coolUntil);
+        recentRimCells.set(`${c.x},${c.y},${c.z}`, coolUntil);
+        if (recentRimCells.size > 32) {
+          for (const [k, exp] of recentRimCells) if (exp <= Date.now()) recentRimCells.delete(k);
+        }
         onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
         await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
         if (besideDrop(bot, f)) bot.setControlState('sneak', true);
@@ -580,7 +592,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       if (charging) return blockGhast(charging);
       // Any blaze or ghast about and the bot beside a drop: a block back from the edge. A blaze's hit knocked seed
       // 20261109 off a fortress edge into the lava sea with four rods.
-      if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason)) {
+      if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason, bot.health ?? 20, body.activeSkill)) {
         lastRimStep = Date.now();
         if (offRimCell()) {
           running = true;
@@ -590,6 +602,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
             await stepOffRim();
           } finally {
             bot.clearControlStates();
+            lastRimStep = Date.now();
             body.release('breath');
             running = false;
           }
