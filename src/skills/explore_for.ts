@@ -180,6 +180,15 @@ export function netherTunnelY(currentY: number): number {
 }
 
 /**
+ * True when an incomplete leg still carried the bot >= 12 horizontal blocks to ground not recently visited
+ * (`recent` keeps recent leg endpoints so ridge ping-ponging still counts as failed, seed 7).
+ */
+export function legMadeProgress(movedHoriz: number, endPos: { x: number; z: number }, recent: Array<{ x: number; z: number }>, minMove = 12): boolean {
+  if (movedHoriz < minMove) return false;
+  return !recent.some((p) => Math.hypot(endPos.x - p.x, endPos.z - p.z) < minMove);
+}
+
+/**
  * Skip a Nether leg straight across a chasm unless `maxSkips` legs in a row were already skipped (meaning the bot sits on
  * a cliff peninsula where every straight ray crosses the lava sea, so pathfinding around the shore must run, seed 7).
  */
@@ -608,6 +617,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const cap = maxDist * WALK_BUDGET_FACTOR;
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
     let chasmSkipsInRow = 0;
+    const recentEnds: Array<{ x: number; z: number }> = [];
     for (const w of waypoints) {
       if (ctx.signal.aborted) return interrupted();
       if (walk.walked > cap) break;
@@ -624,6 +634,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       }
       chasmSkipsInRow = 0;
       legs++;
+      const legOrigin = { x: bot.entity.position.x, z: bot.entity.position.z };
       peekSaw = false;
       let end: WalkEnd | null = null;
       // In the Nether, tunnel each leg first, through the rock between y 42 and 52: walking the open cliff tops, seed 7
@@ -702,7 +713,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           if (end === 'aborted') return interrupted();
         }
       }
-      if (end === 'arrived' || end === 'stopped') {
+      const nowEnd = { x: bot.entity.position.x, z: bot.entity.position.z };
+      const movedLeg = Math.hypot(nowEnd.x - legOrigin.x, nowEnd.z - legOrigin.z);
+      if (end === 'arrived' || end === 'stopped' || legMadeProgress(movedLeg, nowEnd, recentEnds)) {
         okLegs++;
         failedInRow = 0;
       } else {
@@ -710,6 +723,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         evidence.push(`leg to ${Math.floor(wx)} ${Math.floor(wz)} ended: ${end}`);
         if (failedInRow >= MAX_FAILED_LEGS) break;
       }
+      recentEnds.push(nowEnd);
+      if (recentEnds.length > 8) recentEnds.shift();
       reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
       try {
         await scanPlacesNow(bot, places);

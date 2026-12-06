@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { crossesChasm, netherTunnelY, shouldSkipChasmLeg } from '../../src/skills/explore_for.js';
+import { crossesChasm, legMadeProgress, netherTunnelY, shouldSkipChasmLeg } from '../../src/skills/explore_for.js';
 
 /** Flat netherrack floor at y 63 except where x is in [hole0, hole1). */
 function bot(hole0: number, hole1: number): any {
@@ -39,5 +39,11 @@ describe('crossesChasm', () => {
     expect(netherTunnelY(79)).toBe(79);
     expect(netherTunnelY(47)).toBe(47);
     expect(netherTunnelY(35)).toBe(42);
+  });
+
+  it('credits legs that advance >= 12 blocks to new ground without looping on recent endpoints', () => {
+    expect(legMadeProgress(40, { x: 61, z: 16 }, [{ x: 32, z: 76 }])).toBe(true);
+    expect(legMadeProgress(40, { x: 35, z: 78 }, [{ x: 32, z: 76 }])).toBe(false);
+    expect(legMadeProgress(5, { x: 61, z: 16 }, [])).toBe(false);
   });
 });
