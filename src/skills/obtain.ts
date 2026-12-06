@@ -785,6 +785,23 @@ export function reachedFortressHop(goOk: boolean, distToTarget: number, maxDist 
   return goOk && distToTarget <= maxDist;
 }
 
+/** Picks the nearest unvisited open nether-brick floor within 64 blocks, widening to 128 when explore_for stopped outside 64 (seed 7 stopped 62m horizontal + 24m above). */
+export function pickFortressHop(bot: Bot, brickId: number, seen: Vec3[]): Vec3 | null {
+  const isFloor = (b: Vec3) =>
+    AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') &&
+    AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') &&
+    b.y >= 36;
+  const pickFrom = (radius: number): Vec3 | null => {
+    const floors = ((bot.findBlocks({ matching: brickId, maxDistance: radius, count: 4000 }) as Vec3[]) ?? []).filter(isFloor);
+    const hit = floors
+      .map((b) => ({ b, d: Math.min(...seen.map((s) => s.distanceTo(b))) }))
+      .filter((x) => x.d > 12)
+      .sort((a, c) => a.b.distanceTo(bot.entity.position) - c.b.distanceTo(bot.entity.position))[0];
+    return hit?.b ?? null;
+  };
+  return pickFrom(64) ?? pickFrom(128);
+}
+
 /**
  * True when the post-shelter rest step must still run: either the shelter failed or health has not reached 18.
  * Seed 20261109 left its spawner shelter at 14.46 health (food 17, regen stalled), skipped rest (< 14), and died
@@ -1031,7 +1048,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     return sh;
   };
   if (item === 'blaze_rod') {
-    let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
+    let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
     // 600 were all within 12 blocks of the bot, and it never hopped once). The open search spiral
     // stuck at one spot by the lava sea on seed 20261109 run after run, the fortress 20 blocks off.
@@ -1040,34 +1057,33 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
       for (let hop = 0; hop < 12 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
         await healIfLow(job, 12, 'on the way along the fortress');
-        const floors = ((bot.findBlocks({ matching: brickId, maxDistance: 64, count: 4000 }) as Vec3[]) ?? []).filter((b) => AIR_LIKE.test(bot.blockAt(b.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.offset(0, 2, 0))?.name ?? '') && b.y >= 36);
-        const next = floors.map((b) => ({ b, d: Math.min(...seen.map((s) => s.distanceTo(b))) })).filter((x) => x.d > 12).sort((a, c) => a.b.distanceTo(bot.entity.position) - c.b.distanceTo(bot.entity.position))[0];
-        if (!next) break;
+        const nextPos = pickFortressHop(bot, brickId, seen) ?? (hop === 0 ? bot.findBlock({ matching: brickId, maxDistance: 128 })?.position ?? null : null);
+        if (!nextPos) break;
         // Pillaring allowed, and a tunnel when the walk sticks: seed 20261109's fortress floors stood 19 blocks above the
         // bot, and all three hops stuck at the bottom.
         setAllowPillar(true);
         let g;
         try {
-          g = await goTo(job.ctx, new goals.GoalNear(next.b.x, next.b.y + 1, next.b.z, 2), () => bot.entity.position.distanceTo(next.b), 20000, true, 10000);
+          g = await goTo(job.ctx, new goals.GoalNear(nextPos.x, nextPos.y + 1, nextPos.z, 2), () => bot.entity.position.distanceTo(nextPos), 20000, true, 10000);
         } finally {
           setAllowPillar(false);
         }
-        const distBeforeTunnel = bot.entity.position.distanceTo(next.b);
+        const distBeforeTunnel = bot.entity.position.distanceTo(nextPos);
         let how = g.ok ? (reachedFortressHop(g.ok, distBeforeTunnel) ? 'arrived' : 'arrived short') : g.reason;
         if (!reachedFortressHop(g.ok, distBeforeTunnel) && !job.ctx.signal.aborted) {
-          const t = await tunnelToward(job.ctx, { x: next.b.x, y: next.b.y + 1, z: next.b.z }, 2, 120);
+          const t = await tunnelToward(job.ctx, { x: nextPos.x, y: nextPos.y + 1, z: nextPos.z }, 2, Math.max(120, Math.ceil(distBeforeTunnel * 2.5)));
           how += `, then tunnelled: ${t.stop}`;
         }
-        seen.push(next.b.clone(), bot.entity.position.clone());
-        if (bot.entity.position.distanceTo(next.b) <= 5) fortressPath.push(bot.entity.position.clone());
-        note(`along the fortress to ${next.b}: ${how}; ${bot.entity.position.distanceTo(next.b).toFixed(0)} blocks off`);
-        spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
+        seen.push(nextPos.clone(), bot.entity.position.clone());
+        if (bot.entity.position.distanceTo(nextPos) <= 5) fortressPath.push(bot.entity.position.clone());
+        note(`along the fortress to ${nextPos}: ${how}; ${bot.entity.position.distanceTo(nextPos).toFixed(0)} blocks off`);
+        spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
       }
     }
     if (!spawner) {
       const found = await step(job, 'find the blaze spawner', exploreForSkill, { target: 'spawner', maxDistance: 256 });
       note(`looked for a spawner: ${found.status}`);
-      spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 64 });
+      spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
     }
     const shelterAndRest = async (label: string, minHealth = 16) => {
       const sh = await runShelterSolid();

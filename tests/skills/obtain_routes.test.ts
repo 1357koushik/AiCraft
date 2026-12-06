@@ -192,4 +192,15 @@ describe('obtain routes', () => {
     expect(isCraftOnlyWood('oak_log')).toBe(false);
     expect(isCraftOnlyWood('birch_log')).toBe(false);
   });
+
+  it('widens fortress brick hop search to 128 blocks when no brick is within 64', async () => {
+    const { pickFortressHop } = await import('../../src/skills/obtain.js');
+    const far = new Vec3(-62, 72, -69);
+    const bot: any = {
+      entity: { position: new Vec3(-15, 96, -5) },
+      findBlocks: ({ maxDistance }: any) => (maxDistance >= 128 ? [far] : []),
+      blockAt: (p: Vec3) => (p.y > 72 ? { name: 'air', boundingBox: 'empty' } : { name: 'nether_bricks', boundingBox: 'block' }),
+    };
+    expect(pickFortressHop(bot, 112, [bot.entity.position.clone()])).toEqual(far);
+  });
 });
