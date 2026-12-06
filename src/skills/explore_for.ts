@@ -188,8 +188,8 @@ export function legMadeProgress(movedHoriz: number, endPos: { x: number; z: numb
   return !recent.some((p) => Math.hypot(endPos.x - p.x, endPos.z - p.z) < minMove);
 }
 
-export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number): boolean {
-  return inNether && legs >= 4 && plateauLegs >= 4 && reach < 180;
+export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number, maxDist = 1024): boolean {
+  return inNether && legs >= 4 && plateauLegs >= 4 && reach < maxDist * 0.75;
 }
 
 /**
@@ -622,6 +622,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
     let chasmSkipsInRow = 0;
     let plateauLegs = 0;
+    let breakoutIdx = 0;
     const recentEnds: Array<{ x: number; z: number }> = [];
     for (const w of waypoints) {
       if (ctx.signal.aborted) return interrupted();
@@ -695,22 +696,20 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       } else {
         failedInRow++;
         evidence.push(`leg to ${Math.floor(wx)} ${Math.floor(wz)} ended: ${end}`);
-        if (failedInRow >= MAX_FAILED_LEGS) break;
       }
       recentEnds.push(nowEnd);
       if (recentEnds.length > 8) recentEnds.shift();
       const prevReach = reach;
       reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
       plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
-      if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach) && !ctx.signal.aborted) {
+      if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
+        const beforeBreak = bot.entity.position.clone();
         const meNow = bot.entity.position;
-        const rayX = meNow.x - start.x || w.dx;
-        const rayZ = meNow.z - start.z || w.dz;
-        const rayLen = Math.hypot(rayX, rayZ) || 1;
-        const ux = rayX / rayLen;
-        const uz = rayZ / rayLen;
+        const baseAngle = breakoutIdx === 0 ? Math.atan2(meNow.z - start.z || w.dz, meNow.x - start.x || w.dx) : (breakoutIdx * Math.PI) / 2;
+        const ux = Math.cos(baseAngle);
+        const uz = Math.sin(baseAngle);
         ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
-        for (let seg = 0; seg < 4 && !ctx.signal.aborted; seg++) {
+        for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
           const mp = bot.entity.position;
           const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
           evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
@@ -721,8 +720,17 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           }
           if (tr.steps === 0) break;
         }
+        const breakMoved = Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z);
+        if (breakMoved >= 8) {
+          okLegs++;
+          failedInRow = 0;
+        } else {
+          breakoutIdx = (breakoutIdx + 1) % 4;
+        }
         plateauLegs = 0;
       }
+      const maxFailed = inNether ? 24 : MAX_FAILED_LEGS;
+      if (failedInRow >= maxFailed) break;
       try {
         await scanPlacesNow(bot, places);
       } catch {

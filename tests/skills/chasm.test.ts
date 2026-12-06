@@ -47,10 +47,11 @@ describe('crossesChasm', () => {
     expect(legMadeProgress(5, { x: 61, z: 16 }, [])).toBe(false);
   });
 
-  it('triggers Nether plateau breakout once 4+ legs stall under 180m reach', () => {
-    expect(shouldBreakNetherPlateau(true, 4, 4, 95)).toBe(true);
-    expect(shouldBreakNetherPlateau(true, 3, 4, 95)).toBe(false);
-    expect(shouldBreakNetherPlateau(true, 6, 4, 210)).toBe(false);
-    expect(shouldBreakNetherPlateau(false, 6, 4, 95)).toBe(false);
+  it('triggers Nether plateau breakout once 4+ legs stall within 75% of maxDist', () => {
+    expect(shouldBreakNetherPlateau(true, 4, 4, 95, 1024)).toBe(true);
+    expect(shouldBreakNetherPlateau(true, 6, 4, 210, 1024)).toBe(true);
+    expect(shouldBreakNetherPlateau(true, 3, 4, 95, 1024)).toBe(false);
+    expect(shouldBreakNetherPlateau(true, 6, 4, 800, 1024)).toBe(false);
+    expect(shouldBreakNetherPlateau(false, 6, 4, 95, 1024)).toBe(false);
   });
 });
