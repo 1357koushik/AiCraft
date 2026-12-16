@@ -482,7 +482,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           // Following and not getting closer: either standing still (seed 7 sheep) or pacing along a ledge for 25 s
           // (seed 42 warped forest endermen). Walk directly with dig/fallback, else gaze-pull or drop the target sooner.
           if (chaseFrom && Date.now() - chaseSince > CHASE_STALL_MS) {
-            if (bot.entity.position.distanceTo(chaseFrom) < 1 || d >= chaseBestDist - 1.5) {
+            if (bot.entity.position.distanceTo(chaseFrom) < 1 || (Date.now() - chaseSince > 14000 && d >= chaseBestDist - 1.5)) {
               stopPathfinder(ctx.bot);
               goalFor = null;
               const target = e.position.clone();

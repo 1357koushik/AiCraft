@@ -1056,7 +1056,7 @@ async function buildSpawnerSlot(job: Job, spawner: Vec3, planOnly = false): Prom
   try {
     await goTo(job.ctx, new goals.GoalBlock(slot.cell.x, slot.cell.y, slot.cell.z), () => bot.entity.position.distanceTo(new Vec3(slot.cell.x + 0.5, slot.cell.y, slot.cell.z + 0.5)), 8000, false);
     for (const b of slot.blocks) {
-      if (job.ctx.signal.aborted || (bot.health ?? 20) < 10) break;
+      if (job.ctx.signal.aborted || (bot.health ?? 20) < 14) break;
       await centerInCell(bot, slot.cell);
       const item = pickBridgeBlock(bagCounts(bot));
       if (!item) break;
@@ -1119,6 +1119,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     return sh;
   };
   if (item === 'blaze_rod') {
+    if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 16 && (bot.health ?? 20) >= 14 && !job.ctx.signal.aborted) {
+      try {
+        await acquire(job, 'netherrack', 16);
+      } catch (err) {
+        if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+        note(`no netherrack before fortress hunt: ${err.message}`);
+      }
+    }
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
     // 600 were all within 12 blocks of the bot, and it never hopped once). The open search spiral
@@ -1202,6 +1210,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
       if (atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
+        if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12 && (bot.health ?? 20) >= 14) {
+          try {
+            await acquire(job, 'netherrack', 16);
+          } catch (err) {
+            if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+            note(`no netherrack before building spawner cell: ${err.message}`);
+          }
+        }
         const hurtOnArrival = (bot.health ?? 20) < 17;
         spawnerSlot = await buildSpawnerSlot(job, p, hurtOnArrival);
         if (spawnerSlot && !hurtOnArrival) note(`built safe spawner cell at ${spawnerSlot.cell.x} ${spawnerSlot.cell.y} ${spawnerSlot.cell.z} (${spawnerSlot.blocks.length} block(s))`);
@@ -1423,6 +1439,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // Endermen wander: none in sight is a walk to new ground, not the end (up to six walks of 64 blocks).
   if (item === 'ender_pearl') {
     const start = held(bot, [item]);
+    let skipNear: Vec3 | null = (r.status === 'failed' && /killed none/i.test(r.message ?? '')) ? bot.entity.position.clone() : null;
     for (let walk = 0; walk < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
       // Heal before moving on: a partial hunt or hoglin pillar reflex can leave the bot low, and walking off a pillar at 4 HP is fatal.
       await healIfLow(job, 18, 'while looking for endermen');
@@ -1432,7 +1449,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       if (inForest) [dx, dz] = [inForest.x - bot.entity.position.x, inForest.z - bot.entity.position.z];
       const walkState = { walked: 0, last: null };
       const w = await walkXZ(job.ctx, walkState, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () =>
-        Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && e.position.distanceTo(bot.entity.position) < (walkState.walked >= 20 ? 36 : 14))
+        (!skipNear || walkState.walked >= 20) &&
+        Object.values(bot.entities).some((e: any) => e?.name === 'enderman' && e.position && (!skipNear || e.position.distanceTo(skipNear) >= 20) && e.position.distanceTo(bot.entity.position) < (walkState.walked >= 20 ? 36 : 14))
       );
       note(`walked ${dx} ${dz} looking for endermen: ${w}`);
       let tunnelSteps = 0;
@@ -1455,6 +1473,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // in three seconds.
       await healIfLow(job, 18, 'before the next round of endermen');
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
+      skipNear = (r.status === 'failed' && /killed none/i.test(r.message ?? '')) ? bot.entity.position.clone() : null;
     }
   }
   // Back to the portal the Nether hunt started by, so the next step can go through it.
