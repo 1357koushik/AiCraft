@@ -4,6 +4,8 @@ import { goals } from 'mineflayer-pathfinder';
 import { Vec3 } from 'vec3';
 import { runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { descendSkill } from './descend.js';
+import { restSkill } from './rest.js';
+import { shelterSkill } from './shelter.js';
 import { goTo, setWalkFloor, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
 import { digStairsUp, skyAbove, tunnelToward } from './dig_stairs.js';
@@ -654,6 +656,13 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       const wz = start.z + w.dz;
       headings.add(compass(w.dx, w.dz));
       const inNether = /nether/.test(String((bot.game as any)?.dimension ?? ''));
+      if (inNether && (bot.health ?? 20) < 12 && !ctx.signal.aborted) {
+        const sh = await runSkill(shelterSkill, ctx, { minutes: 1.5, untilHealth: 18, open_after: true });
+        if ((bot.health ?? 20) < 16 && !ctx.signal.aborted) {
+          await runSkill(restSkill, ctx, { health: 18, maxSec: 60 });
+        }
+        ctx.log(`[explore_for] healed mid-search in Nether (${sh.status}; health ${Math.round(bot.health ?? 0)})`);
+      }
       const legCrossesChasm = inNether && crossesChasm(bot, wx, wz);
       if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow, 1)) {
         chasmSkipsInRow++;
