@@ -152,6 +152,27 @@ describe('ledge check before running', () => {
     expect(shouldStopAtNetherLedge(mk(3.75, -0.002))).toBe(false);
     expect(shouldStopAtNetherLedge(mk(3.75, -0.018, 'minecraft:overworld'))).toBe(false);
   });
+
+  it('refuses nudgeFree when stepping toward cell center crosses a 1-block chasm lip', async () => {
+    const { nudgeFree } = await import('../../src/skills/world.js');
+    let jumped = false;
+    const lip = (p: Vec3) => {
+      const fx = Math.floor(p.x);
+      const fy = Math.floor(p.y);
+      const fz = Math.floor(p.z);
+      // Overhang supported at z=59 while stepping from (85.3, 73, 58.7) toward center (85.5, 58.5) crosses empty (85, *, 58).
+      const solid = fy <= 72 && !(fx === 85 && fz === 58);
+      return { name: solid ? 'netherrack' : 'air', boundingBox: solid ? 'block' : 'empty' };
+    };
+    const bot: any = {
+      entity: { position: new Vec3(85.3, 73, 58.7), yaw: 0 },
+      blockAt: lip,
+      lookAt: async () => undefined,
+      setControlState: (k: string, v: boolean) => { if (k === 'jump' && v) jumped = true; },
+    };
+    await nudgeFree(bot);
+    expect(jumped).toBe(false);
+  });
 });
 
 describe('weapon equip in the reflex', () => {
