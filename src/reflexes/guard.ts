@@ -278,7 +278,7 @@ export function shouldStopAtNetherLedge(bot: Bot): boolean {
   if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether')) return false;
   if (bot.blockAt(bot.entity.position)?.name === 'lava') return false;
   const v: any = (bot.entity as any).velocity;
-  if (!v || !(bot.entity.onGround || v.y > -0.2) || Math.hypot(v.x, v.z) < 0.008) return false;
+  if (!v || !(bot.entity.onGround || v.y > -0.45) || Math.hypot(v.x, v.z) < 0.008) return false;
   return dropAhead(bot, v.x, v.z, [0.4, 0.8, 1.2]);
 }
 
@@ -428,8 +428,11 @@ async function moveAwayFrom(bot: Bot, from: Vec3, ms: number, shouldStop: () => 
     await bot.lookAt(me.plus(dir.scaled(4)).offset(0, 1.6, 0), true);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
-    // Jump over one-block steps when blocked.
-    bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
+    // Jump over one-block steps when blocked, unless a drop lies right beyond it.
+    bot.setControlState(
+      'jump',
+      (bot.entity as any).isCollidedHorizontally === true && !dropAhead(bot, dir.x, dir.z, [0.4, 0.8, 1.4]),
+    );
     await sleep(150);
   }
   setShield(bot, false);
