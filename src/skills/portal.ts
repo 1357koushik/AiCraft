@@ -384,8 +384,17 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         await leaveWater(ctx, 20);
         if (inWater()) await swimToward(back, 9000);
       }
+      const dist0 = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+      const inOverworld = /overworld/.test(dimOf(bot));
+      if (inOverworld && !inWater() && dist0 > 48) {
+        const feet = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) };
+        const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+        if (!skyAbove(blockAt, feet)) {
+          await digStairsUp(ctx, back);
+        }
+      }
       const beforeTry = bot.entity.position.clone();
-      let r = await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
+      let r = dist0 > 120 ? ({ ok: false, message: 'far' } as any) : await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
       const afterDist = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
       ctx.log(`[portal] return try ${tries + 1}: ${r.ok ? 'arrived' : r.message}; ${afterDist.toFixed(0)}m off`);
       evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${afterDist.toFixed(0)} blocks off`);
@@ -393,13 +402,15 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         await swimToward(back, 10000);
       }
       // Too far to plan in one go (seed 42's gold trip ended 100 blocks off at y 34, and every walk back timed out while
-      // planning): legs of 24 blocks, each short enough to plan, rising or falling toward the portal's height.
-      for (let leg = 0; !r.ok && leg < 12 && !ctx.signal.aborted; leg++) {
+      // planning): legs of 24 blocks, staying at surface height while far in the overworld instead of aiming into caves.
+      const maxLegs = Math.max(12, Math.min(36, Math.ceil(afterDist / 20) + 2));
+      for (let leg = 0; !r.ok && leg < maxLegs && !ctx.signal.aborted; leg++) {
         const me = bot.entity.position;
         const dist = me.distanceTo(new Vec3(back.x, back.y, back.z));
         if (dist <= 24) break;
         const f = 24 / dist;
-        const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: Math.floor(me.y + (back.y - me.y) * f), z: Math.floor(me.z + (back.z - me.z) * f) };
+        const legY = inOverworld && dist > 48 ? Math.floor(me.y) : Math.floor(me.y + (back.y - me.y) * f);
+        const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: legY, z: Math.floor(me.z + (back.z - me.z) * f) };
         const l = await travel(ctx, to.x, to.y, to.z, 4, 20000, true);
         const left = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
         if (leg === 0 || !l.ok) evidence.push(`walked a leg toward the portal to ${to.x} ${to.y} ${to.z}: ${l.ok ? 'arrived' : l.message}; ${left.toFixed(0)} blocks off`);
