@@ -1251,7 +1251,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const sealAndHealAtSpawner = async (): Promise<boolean> => {
     if (!spawnerSlot) return false;
     const cellCenter = new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5);
-    if (bot.entity.position.distanceTo(cellCenter) > 8) return false;
+    if (bot.entity.position.distanceTo(cellCenter) > 12) return false;
     const doorLow = { x: spawnerSlot.cell.x + spawnerSlot.openDir.dx, y: spawnerSlot.cell.y, z: spawnerSlot.cell.z + spawnerSlot.openDir.dz };
     const doorHigh = { x: doorLow.x, y: doorLow.y + 1, z: doorLow.z };
     const doorBlocks = [doorLow, doorHigh];
@@ -1334,9 +1334,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 15) {
-        // Back along the fortress floor only when healthy enough (> 13 HP) so blaze fire ticks + one hit do not kill us during the retreat;
-        // at <= 13 HP (e.g. burning after a fireball volley), seal straight in immediately (stage4_20261109_20).
-        if ((bot.health ?? 20) > 13) {
+        const nearBuiltCell = spawnerSlot && bot.entity.position.distanceTo(new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5)) <= 12;
+        if (nearBuiltCell) {
+          note(`hurt (health ${Math.round(bot.health ?? 0)}); sealing inside built spawner cell to heal`);
+        } else if ((bot.health ?? 20) > 13) {
           const back = pickSpawnerRetreat(bot, sp, fortressPath);
           if (back) {
             const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);

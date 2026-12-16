@@ -278,7 +278,7 @@ export function chooseMethod(walls: EnclosurePlan, hole: DigPlan | null, held: n
 // The world, as the planner sees it
 // ---------------------------------------------------------------------------------------------
 
-const PLANTS = /^(air|cave_air|void_air|short_grass|tall_grass|fern|large_fern|dead_bush|snow|vine|glow_lichen|light|water|seagrass|tall_seagrass)$/;
+const PLANTS = /^(air|cave_air|void_air|fire|soul_fire|short_grass|tall_grass|fern|large_fern|dead_bush|snow|vine|glow_lichen|light|water|seagrass|tall_seagrass)$/;
 const UNDIGGABLE = /^(air|cave_air|void_air|water|lava|bedrock|obsidian|crying_obsidian|end_portal_frame|barrier|spawner|chest|trapped_chest|barrel|ender_chest|furnace|crafting_table|reinforced_deepslate)$/;
 
 /**
