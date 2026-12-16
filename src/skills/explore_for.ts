@@ -71,6 +71,7 @@ export function resolveTarget(blockNames: string[], rawTarget: string): Target |
   if (t === 'fortress' || t === 'nether_fortress') return { label: 'nether_fortress', names: ['nether_bricks', 'nether_brick_fence'].filter(has), structure: true };
   if (t === 'bastion' || t === 'bastion_remnant') return { label: 'bastion', names: ['polished_blackstone_bricks', 'gilded_blackstone'].filter(has), structure: true };
   if (t === 'stronghold') return { label: 'stronghold', names: ['end_portal_frame', 'mossy_stone_bricks', 'cracked_stone_bricks'].filter(has), structure: true };
+  if (t === 'far_spot') return { label: 'far_spot', names: [] };
   if (['log', 'logs', 'tree', 'trees', 'wood'].includes(t)) return { label: 'logs', names: blockNames.filter((n) => /_(log|stem)$/.test(n) && !n.startsWith('stripped_')) };
   let name = RAW_TO_ORE[t] ?? t;
   if (ORE_WORDS.includes(name)) name = `${name}_ore`;
@@ -498,6 +499,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const isRejected = (p: Vec3) => rejected.some((r) => r.distanceTo(p) < 24);
     const states = stateIdsFor(bot, target.names);
     const look = async (radius: number): Promise<Vec3[]> => {
+      if (target.label === 'far_spot' || !states.size) return [];
       const hits = (await findBlocksAsync(bot, states, radius, 16)).filter((p) => !isRejected(p));
       if (target.structure && target.label === 'village') {
         const me = bot.entity.position;
@@ -627,6 +629,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
     let chasmSkipsInRow = 0;
     let plateauLegs = 0;
+    let plateauStalls = 0;
     let breakoutIdx = 0;
     const recentEnds: Array<{ x: number; z: number }> = [];
     for (const w of waypoints) {
@@ -706,6 +709,15 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (recentEnds.length > 8) recentEnds.shift();
       const prevReach = reach;
       reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
+      if (target.label === 'far_spot' && reach >= maxDist - 32) {
+        const me = bot.entity.position;
+        evidence.push(`reached ${Math.round(reach)}m from start at ${fmtPos(me)} in ${legs} legs`);
+        return {
+          status: 'done',
+          message: `Walked ${Math.round(reach)} blocks (${compass(me.x - start.x, me.z - start.z)}) to ${fmtPos(me)}.`,
+          evidence,
+        };
+      }
       plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
       if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
         const beforeBreak = bot.entity.position.clone();
@@ -737,8 +749,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         }
         plateauLegs = 0;
       }
+      plateauStalls = reach > prevReach + 8 ? 0 : plateauStalls + 1;
       const maxFailed = inNether ? 24 : MAX_FAILED_LEGS;
-      if (failedInRow >= maxFailed) break;
+      if (failedInRow >= maxFailed || (inNether && plateauStalls >= 16)) break;
       try {
         await scanPlacesNow(bot, places);
       } catch {

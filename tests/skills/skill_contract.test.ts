@@ -918,4 +918,11 @@ describe('ProgressWatchdog', () => {
       vi.useRealTimers();
     }
   });
+
+  it('evaluates afterFailureOf against prior failed skills', async () => {
+    const { stepApplies } = await import('../../src/skills/contract.js');
+    const step: any = { skill: 'portal', args: {}, onlyIf: { afterFailureOf: 'explore_for' } };
+    expect(stepApplies(step, {} as any, new Set())).toBe(false);
+    expect(stepApplies(step, {} as any, new Set(['explore_for']))).toBe(true);
+  });
 });

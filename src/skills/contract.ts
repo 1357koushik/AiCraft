@@ -253,15 +253,22 @@ export const StepSchema = z.object({
       anyOf: z.array(z.object({ healthBelow: z.number().optional(), lacks: z.string().optional(), mealsBelow: z.number().optional() })).optional(),
       /** The bot carries fewer cooked meals (cooked meat, bread, stew) than this. */
       mealsBelow: z.number().optional(),
+      /** A prior step for this skill ran and did not finish 'done'. */
+      afterFailureOf: z.string().optional(),
     })
     .optional(),
 });
 export type Step = z.infer<typeof StepSchema>;
 
 /** Whether a step's onlyIf holds for the bot now (true without one). */
-export function stepApplies(step: Step, bot: { health?: number; game?: { dimension?: string }; inventory?: { items(): Array<{ name: string }>; slots?: Array<{ name: string } | null> } }): boolean {
+export function stepApplies(
+  step: Step,
+  bot: { health?: number; game?: { dimension?: string }; inventory?: { items(): Array<{ name: string }>; slots?: Array<{ name: string } | null> } },
+  failedSkills?: ReadonlySet<string>
+): boolean {
   const c = step.onlyIf;
   if (!c) return true;
+  if (c.afterFailureOf && !failedSkills?.has(c.afterFailureOf)) return false;
   // Worn and held count too: seed 7's shield sat in the off hand, and items() alone sent it off to make another.
   const lacks = (item: string) => !(bot.inventory?.items() ?? []).some((i) => i.name === item) && !(bot.inventory?.slots ?? []).some((s) => s?.name === item);
   // Seed 7's fortress search ate its three meals in eight minutes and starved on: a stage can fetch food when it is short.
@@ -328,18 +335,21 @@ export async function runPlan(raw: unknown, registry: SkillRegistry, ctx: SkillC
   const v = validatePlan(raw, registry);
   if (!v.ok) return { outcome: 'invalid', steps: [], message: `Plan rejected: ${v.errors.join('; ')}` };
   const records: StepRecord[] = [];
+  const failedSkills = new Set<string>();
   for (let i = 0; i < v.plan.steps.length; i++) {
     const step = v.plan.steps[i];
     if (ctx.signal.aborted) {
       return { outcome: 'stopped', steps: records, stoppedAt: i, message: `Plan cancelled before step ${i + 1} (${step.skill}).` };
     }
-    if (!stepApplies(step, ctx.bot as any)) {
+    if (!stepApplies(step, ctx.bot as any, failedSkills)) {
       ctx.log(`[plan] step ${i + 1}/${v.plan.steps.length}: ${step.skill} skipped (only if ${JSON.stringify(step.onlyIf)})`);
       continue;
     }
     ctx.log(`[plan] step ${i + 1}/${v.plan.steps.length}: ${step.skill} ${JSON.stringify(step.args)}`);
     const result = await runSkill(registry.get(step.skill)!, ctx, step.args);
     records.push({ index: i, step, result });
+    if (result.status === 'done' && step.onlyIf?.afterFailureOf !== step.skill) failedSkills.delete(step.skill);
+    else if (result.status !== 'done') failedSkills.add(step.skill);
     ctx.log(`[plan] step ${i + 1} -> ${result.status}${result.cause ? ` (${result.cause})` : ''}: ${result.message}`);
     if (result.status !== 'done') {
       if (step.bestEffort && result.status !== 'interrupted' && !ctx.signal.aborted) {

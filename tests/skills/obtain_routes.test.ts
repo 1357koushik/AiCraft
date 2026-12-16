@@ -172,6 +172,13 @@ describe('obtain routes', () => {
     expect(slot!.blocks.some((b) => b.x === -101 && b.y === 62 && b.z === 55)).toBe(true);
     // The opening facing the spawner is left unblocked.
     expect(slot!.blocks.some((b) => b.x === -101 && b.z === 56)).toBe(false);
+    // Rejects doorways whose floor directly beneath is open (stairwell drop).
+    const dropDoor = (x: number, y: number, z: number) => {
+      if (y === 59 && x === -101 && z === 56) return { name: 'air', boundingBox: 'empty' };
+      return platform(x, y, z);
+    };
+    const fallback = chooseSpawnerCell(dropDoor as any, feet, spawner);
+    expect(fallback?.cell).not.toEqual({ x: -101, y: 60, z: 55 });
   });
 
   it('skips overworld mushroom foraging when already well fed with no mushrooms nearby', async () => {

@@ -981,7 +981,10 @@ export function chooseSpawnerCell(
     const ax = spawner.x - c.x;
     const az = spawner.z - c.z;
     const openDir = Math.abs(ax) >= Math.abs(az) ? { dx: Math.sign(ax) || 1, dz: 0 } : { dx: 0, dz: Math.sign(az) || 1 };
-    if (!open(c.x + openDir.dx, c.y, c.z + openDir.dz) || !open(c.x + openDir.dx, c.y + 1, c.z + openDir.dz)) continue;
+    const doorX = c.x + openDir.dx;
+    const doorZ = c.z + openDir.dz;
+    if (!open(doorX, c.y, doorZ) || !open(doorX, c.y + 1, doorZ)) continue;
+    if (!solid(doorX, c.y - 1, doorZ) || hazard(doorX, c.y - 1, doorZ)) continue;
     const left = { dx: -openDir.dz, dz: openDir.dx };
     const right = { dx: openDir.dz, dz: -openDir.dx };
     const back = { dx: -openDir.dx, dz: -openDir.dz };
@@ -1299,15 +1302,26 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     return true;
   };
-  if (item === 'blaze_rod' && spawnerAt && (bot.health ?? 20) < 15 && !job.ctx.signal.aborted) {
-    note(`hurt before starting blaze hunt (health ${Math.round(bot.health ?? 0)}); sealing to heal first`);
-    if (!(await sealAndHealAtSpawner())) {
-      const sh = await runShelterSolid();
-      note(`pre-hunt spawner shelter: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
-      if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
-        await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+  const healNearSpawner = async (sp: Vec3, label: string): Promise<void> => {
+    if (await sealAndHealAtSpawner()) return;
+    const back = pickSpawnerRetreat(bot, sp, fortressPath);
+    if (back) {
+      const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
+      note(`stepped back from spawner (${label}) to ${back.pos.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+    }
+    const sh = await runShelterSolid();
+    note(`${label} shelter: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
+    if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
+      const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+      note(`rested by the spawner: ${rest.message}`);
+      if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+        throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
       }
     }
+  };
+  if (item === 'blaze_rod' && spawnerAt && (bot.health ?? 20) < 15 && !job.ctx.signal.aborted) {
+    note(`hurt before starting blaze hunt (health ${Math.round(bot.health ?? 0)}); sealing to heal first`);
+    await healNearSpawner(spawnerAt, 'pre-hunt spawner');
   }
   if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');
   let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need, ...(spawnerAt ? { radius: 16 } : {}) });
@@ -1343,17 +1357,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             note(`no netherrack for shelter walls: ${err.message}`);
           }
         }
-        if (!(await sealAndHealAtSpawner())) {
-          const sh = await runShelterSolid();
-          note(`sheltered by the spawner to heal: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
-          if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
-            const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-            note(`rested by the spawner: ${rest.message}`);
-            if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
-              throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
-            }
-          }
-        }
+        await healNearSpawner(sp, 'sheltered by the spawner');
       }
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
       // reach of every blaze.
