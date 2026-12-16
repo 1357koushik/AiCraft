@@ -18,6 +18,7 @@ import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 import { BlockAtFn, digStairsUp, equipFastest, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { suspendLedgeStop } from '../reflexes/guard.js';
+import { body } from '../reflexes/body.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { pickBridgeBlock } from './void_bridge.js';
@@ -1003,6 +1004,10 @@ export function chooseSpawnerCell(
   return null;
 }
 
+export function isInsideSpawnerCell(pos: { x: number; y: number; z: number }, cell: { x: number; y: number; z: number }): boolean {
+  return Math.abs(pos.x - (cell.x + 0.5)) <= 0.75 && Math.abs(pos.z - (cell.z + 0.5)) <= 0.75 && Math.abs(pos.y - cell.y) <= 1.2;
+}
+
 async function buildSpawnerSlot(job: Job, spawner: Vec3): Promise<SpawnerSlotPlan | null> {
   const bot: any = job.ctx.bot;
   if (typeof bot.blockAt !== 'function') return null;
@@ -1010,12 +1015,18 @@ async function buildSpawnerSlot(job: Job, spawner: Vec3): Promise<SpawnerSlotPla
   const feet = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) };
   const slot = chooseSpawnerCell(blockAt, feet, spawner);
   if (!slot) return null;
-  await goTo(job.ctx, new goals.GoalBlock(slot.cell.x, slot.cell.y, slot.cell.z), () => bot.entity.position.distanceTo(new Vec3(slot.cell.x + 0.5, slot.cell.y, slot.cell.z + 0.5)), 8000, false);
-  for (const b of slot.blocks) {
-    if (job.ctx.signal.aborted || (bot.health ?? 20) < 14) break;
-    const item = pickBridgeBlock(bagCounts(bot));
-    if (!item) break;
-    await runSkill(placeSkill, job.ctx, { item, x: b.x, y: b.y, z: b.z });
+  const prevHold = body.holdFight;
+  body.holdFight = true;
+  try {
+    await goTo(job.ctx, new goals.GoalBlock(slot.cell.x, slot.cell.y, slot.cell.z), () => bot.entity.position.distanceTo(new Vec3(slot.cell.x + 0.5, slot.cell.y, slot.cell.z + 0.5)), 8000, false);
+    for (const b of slot.blocks) {
+      if (job.ctx.signal.aborted || (bot.health ?? 20) < 14) break;
+      const item = pickBridgeBlock(bagCounts(bot));
+      if (!item) break;
+      await runSkill(placeSkill, job.ctx, { item, x: b.x, y: b.y, z: b.z });
+    }
+  } finally {
+    body.holdFight = prevHold;
   }
   return slot;
 }
@@ -1215,34 +1226,44 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     if (!spawnerSlot) return false;
     const cellCenter = new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5);
     if (bot.entity.position.distanceTo(cellCenter) > 8) return false;
-    await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
     const doorLow = { x: spawnerSlot.cell.x + spawnerSlot.openDir.dx, y: spawnerSlot.cell.y, z: spawnerSlot.cell.z + spawnerSlot.openDir.dz };
     const doorHigh = { x: doorLow.x, y: doorLow.y + 1, z: doorLow.z };
     const doorBlocks = [doorLow, doorHigh];
-    // Seal the doorway toward the spawner first so incoming fireballs stop on the initial two placements.
-    for (const b of [...doorBlocks, ...spawnerSlot.blocks]) {
-      if (job.ctx.signal.aborted) break;
-      const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
-      if (cur && (cur as any).boundingBox === 'block') continue;
-      const itemName = pickBridgeBlock(bagCounts(bot));
-      if (!itemName) break;
-      await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
-    }
-    const sealed = doorBlocks.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
-    if (!sealed) return false;
-    note(`sealed spawner cell doorway at ${doorLow.x} ${doorLow.y} ${doorLow.z} to heal`);
-    const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-    note(`rested inside spawner cell: ${rest.message}`);
-    for (const b of [doorHigh, doorLow]) {
-      if (job.ctx.signal.aborted) break;
-      const blk = bot.blockAt(new Vec3(b.x, b.y, b.z));
-      if (blk && (blk as any).boundingBox === 'block') {
-        try {
-          await bot.dig(blk);
-        } catch {
-          // keep hunting if already broken
+    const prevHold = body.holdFight;
+    body.holdFight = true;
+    try {
+      await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
+      if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
+        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
+      }
+      if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
+      // Seal the doorway toward the spawner first so incoming fireballs stop on the initial two placements.
+      for (const b of [...doorBlocks, ...spawnerSlot.blocks]) {
+        if (job.ctx.signal.aborted) break;
+        const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
+        if (cur && (cur as any).boundingBox === 'block') continue;
+        const itemName = pickBridgeBlock(bagCounts(bot));
+        if (!itemName) break;
+        await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
+      }
+      const sealed = doorBlocks.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
+      if (!sealed) return false;
+      note(`sealed spawner cell doorway at ${doorLow.x} ${doorLow.y} ${doorLow.z} to heal`);
+      const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+      note(`rested inside spawner cell: ${rest.message}`);
+      for (const b of [doorHigh, doorLow]) {
+        if (job.ctx.signal.aborted) break;
+        const blk = bot.blockAt(new Vec3(b.x, b.y, b.z));
+        if (blk && (blk as any).boundingBox === 'block') {
+          try {
+            await bot.dig(blk);
+          } catch {
+            // keep hunting if already broken
+          }
         }
       }
+    } finally {
+      body.holdFight = prevHold;
     }
     if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
       throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
