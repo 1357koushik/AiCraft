@@ -1083,24 +1083,33 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   let spawnerSlot: SpawnerSlotPlan | null = null;
   /** Fortress floors the bot has stood on, on its way to the spawner: where it can fall back to heal. */
   const fortressPath: Vec3[] = [];
-  const goToWhileHealthy = async (dest: Vec3, allowPillar: boolean) => {
-    if ((bot.health ?? 20) < 16) return { ok: false, reason: 'aborted' as const };
-    const walkAc = new AbortController();
-    const onParentAbort = () => walkAc.abort();
+  const withHealthAbort = async <T>(minHealth: number, abortedValue: T, fn: (ctx: SkillContext) => Promise<T>): Promise<T> => {
+    if ((bot.health ?? 20) < minHealth) return abortedValue;
+    const ac = new AbortController();
+    const onParentAbort = () => ac.abort();
     job.ctx.signal.addEventListener('abort', onParentAbort, { once: true });
     const hpWatch = setInterval(() => {
-      if ((bot.health ?? 20) < 16) walkAc.abort();
+      if ((bot.health ?? 20) < minHealth) ac.abort();
     }, 250);
-    const walkCtx: SkillContext = { ...job.ctx, signal: walkAc.signal };
-    setAllowPillar(allowPillar);
     try {
-      return await goTo(walkCtx, new goals.GoalNear(dest.x, dest.y, dest.z, 2), () => bot.entity.position.distanceTo(dest), 30000, true, 20000);
+      return await fn({ ...job.ctx, signal: ac.signal });
     } finally {
-      setAllowPillar(false);
       clearInterval(hpWatch);
       job.ctx.signal.removeEventListener('abort', onParentAbort);
     }
   };
+  const goToWhileHealthy = async (dest: Vec3, allowPillar: boolean) => {
+    setAllowPillar(allowPillar);
+    try {
+      return await withHealthAbort(16, { ok: false, reason: 'aborted' as const }, (walkCtx) =>
+        goTo(walkCtx, new goals.GoalNear(dest.x, dest.y, dest.z, 2), () => bot.entity.position.distanceTo(dest), 30000, true, 20000),
+      );
+    } finally {
+      setAllowPillar(false);
+    }
+  };
+  const tunnelWhileHealthy = (dest: { x: number; y: number; z: number }, clearHeight: number, maxSteps: number, minHealth = 14) =>
+    withHealthAbort(minHealth, { steps: 0, stop: 'aborted' as const }, (tunnelCtx) => tunnelToward(tunnelCtx, dest, clearHeight, maxSteps));
   const runShelterSolid = async () => {
     let sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
     if (sh.status === 'failed' && /not standing on solid ground|holds .* which a block cannot be placed over|cannot wall in/i.test(sh.message ?? '') && !job.ctx.signal.aborted) {
@@ -1150,7 +1159,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const distBeforeTunnel = bot.entity.position.distanceTo(nextPos);
         let how = g.ok ? (reachedFortressHop(g.ok, distBeforeTunnel) ? 'arrived' : 'arrived short') : g.reason;
         if (!reachedFortressHop(g.ok, distBeforeTunnel) && !job.ctx.signal.aborted) {
-          const t = await tunnelToward(job.ctx, { x: nextPos.x, y: nextPos.y + 1, z: nextPos.z }, 2, Math.max(120, Math.ceil(distBeforeTunnel * 2.5)));
+          const t = await tunnelWhileHealthy({ x: nextPos.x, y: nextPos.y + 1, z: nextPos.z }, 2, Math.max(120, Math.ceil(distBeforeTunnel * 2.5)));
           how += `, then tunnelled: ${t.stop}`;
         }
         seen.push(nextPos.clone(), bot.entity.position.clone());
@@ -1205,7 +1214,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       // Still far (seed 42 stood 39 blocks under its spawner, the walks and the pillar both stuck): dig a tunnel up to it.
       if (!atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
-        const t = await tunnelToward(job.ctx, { x: p.x, y: p.y - 1, z: p.z }, 2, 80);
+        const t = await tunnelWhileHealthy({ x: p.x, y: p.y - 1, z: p.z }, 2, 80);
         note(`tunnelled toward the spawner: ${t.stop} after ${t.steps} steps${t.detail ? ` (${t.detail})` : ''}; ${bot.entity.position.distanceTo(p).toFixed(0)} blocks off`);
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
@@ -1264,15 +1273,16 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const forest = probe;
     // Keep heading for it, tunnelling a stretch when the walk sticks: falling back to the open spiral, seed 42's stage 5
     // went the other way from the forest it had found and was knocked into the lava sea.
-    for (let tries = 0; tries < 5 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
-      await healIfLow(job, 12, 'on the way to the warped forest');
-      const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12) || (bot.health ?? 20) < 10);
+    for (let tries = 0; tries < 7 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
+      await healIfLow(job, 16, 'on the way to the warped forest');
+      const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12) || (bot.health ?? 20) < 15);
       note(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
       if (w === 'arrived' || nyliumNear(12)) break;
+      await healIfLow(job, 16, 'before tunnelling toward the warped forest');
       const me = bot.entity.position;
       const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
       const step = Math.min(24, len);
-      const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40);
+      const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40, 15);
       note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
     }
   }
@@ -1417,7 +1427,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           }
         }
         if (!atSpawnerFloor(bot.entity.position, sp) && !job.ctx.signal.aborted) {
-          const t = await tunnelToward(job.ctx, { x: sp.x, y: sp.y - 1, z: sp.z }, 2, 80);
+          const t = await tunnelWhileHealthy({ x: sp.x, y: sp.y - 1, z: sp.z }, 2, 80);
           note(`tunnelled back toward the spawner: ${t.stop}; ${bot.entity.position.distanceTo(sp).toFixed(0)} blocks off`);
         }
         if ((bot.health ?? 20) < 14 && !job.ctx.signal.aborted) {
@@ -1462,7 +1472,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         await healIfLow(job, 18, 'before tunnelling for endermen');
         const me = bot.entity.position;
         const targetY = Math.max(NETHER_SAFE_Y, floorY ?? Math.floor(me.y));
-        const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + dx * 0.4), y: targetY, z: Math.floor(me.z + dz * 0.4) }, 2, 40);
+        const t = await tunnelWhileHealthy({ x: Math.floor(me.x + dx * 0.4), y: targetY, z: Math.floor(me.z + dz * 0.4) }, 2, 40, 15);
         tunnelSteps = t.steps;
         note(`tunnelled looking for endermen: ${t.stop} after ${t.steps} steps`);
       }
