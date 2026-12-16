@@ -1520,6 +1520,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       if (currentPavilion) note(`built 2-high enderman pavilion at ${currentPavilion.x} ${currentPavilion.y} ${currentPavilion.z}`);
     }
   }
+  const beforeHunt = held(bot, [item]);
   let r = await step(job, `${need} ${item}`, huntSkill, {
     item,
     count: spawnerAt ? Math.min(need, 2) : need,
@@ -1530,8 +1531,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // dead in ten seconds under their fire.
   if (item === 'blaze_rod' && spawnerAt) {
     const sp = spawnerAt;
-    const start = held(bot, [item]);
-    for (let round = 0; round < 16 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
+    for (let round = 0; round < 16 && held(bot, [item]) - beforeHunt < need && !job.ctx.signal.aborted; round++) {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 16) {
@@ -1592,7 +1592,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           break;
         }
       }
-      const left = need - 2 - (held(bot, [item]) - start);
+      const left = need - (held(bot, [item]) - beforeHunt);
+      if (left <= 0) break;
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: Math.min(left, 2), radius: 16 });
       if (r.status === 'failed' && r.cause !== 'not_found_nearby' && r.cause !== 'too_dangerous') break;
     }
