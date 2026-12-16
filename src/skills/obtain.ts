@@ -1353,8 +1353,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   };
   const healNearSpawner = async (sp: Vec3, label: string, allowRetreat = true): Promise<void> => {
     if (await sealAndHealAtSpawner()) return;
-    // Never walk along exposed fortress bridges when critically hurt (health <= 13); seal in immediately instead.
-    if (allowRetreat && (bot.health ?? 20) > 13) {
+    // Never walk along exposed fortress bridges when critically hurt (health <= 12); seal in immediately instead.
+    if (allowRetreat && (bot.health ?? 20) > 12) {
       const back = pickSpawnerRetreat(bot, sp, fortressPath);
       if (back) {
         const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
@@ -1408,6 +1408,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 16) {
         const nearBuiltCell = spawnerSlot && bot.entity.position.distanceTo(new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5)) <= 12;
+        let didRetreat = false;
         if (nearBuiltCell) {
           note(`hurt (health ${Math.round(bot.health ?? 0)}); sealing inside built spawner cell to heal`);
         } else if ((bot.health ?? 20) > 13) {
@@ -1415,6 +1416,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           if (back) {
             const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
             note(`fell back along the fortress to ${back.pos.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
+            didRetreat = true;
           } else {
             note(`no level fortress retreat within 32 blocks; sealing in near the spawner to heal`);
           }
@@ -1431,7 +1433,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             note(`no netherrack for shelter walls: ${err.message}`);
           }
         }
-        await healNearSpawner(sp, 'sheltered by the spawner', false);
+        await healNearSpawner(sp, 'sheltered by the spawner', !didRetreat);
       }
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
       // reach of every blaze.

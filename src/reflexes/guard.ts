@@ -279,7 +279,7 @@ export function shouldStopAtNetherLedge(bot: Bot): boolean {
   if (bot.blockAt(bot.entity.position)?.name === 'lava') return false;
   const v: any = (bot.entity as any).velocity;
   if (!v || !(bot.entity.onGround || v.y > -0.2) || Math.hypot(v.x, v.z) < 0.008) return false;
-  return dropAhead(bot, v.x, v.z, [0.4, 0.8]);
+  return dropAhead(bot, v.x, v.z, [0.4, 0.8, 1.2]);
 }
 
 /** The direction to run, nearest to straight away from the threat, that has no drop ahead; null when every way is a ledge. */
@@ -1255,6 +1255,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (Date.now() < ledgeStopOffUntil || !shouldStopAtNetherLedge(bot)) return;
     for (const c of ['forward', 'back', 'left', 'right', 'sprint', 'jump'] as const) {
       bot.setControlState(c, false);
+    }
+    if (bot.entity?.onGround && (bot.entity as any).velocity) {
+      (bot.entity as any).velocity.x = 0;
+      (bot.entity as any).velocity.z = 0;
     }
     const now = Date.now();
     if (now - lastLedgeLog > 3000) {
