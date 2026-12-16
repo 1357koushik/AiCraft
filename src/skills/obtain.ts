@@ -1044,6 +1044,145 @@ async function centerInCell(bot: any, cell: { x: number; y: number; z: number })
   bot.setControlState('forward', false);
 }
 
+export interface EndermanPavilionPlan {
+  cell: { x: number; y: number; z: number };
+  /** Anchor corner, 3x3 roof at y+2 (neighbor-ordered), and remaining corner knee-blocks. */
+  blocks: Array<{ x: number; y: number; z: number }>;
+  /** All 9 roof coordinates at cell.y + 2. */
+  roof: Array<{ x: number; y: number; z: number }>;
+}
+
+const PAVILION_ROOF_BFS: Array<[number, number]> = [
+  [1, 1],
+  [0, 1],
+  [1, 0],
+  [-1, 1],
+  [0, 0],
+  [1, -1],
+  [-1, 0],
+  [0, -1],
+  [-1, -1],
+];
+
+/**
+ * Picks a flat-floored spot around `botFeet` for a 2-high, 3x3 overhead pavilion (DRAGON_PLAN 6.7): 2.9-tall endermen
+ * stop outside the 1-block overhang (>= 1.8m from center), while 1-block cardinal gaps keep 1.4-wide hoglins out.
+ */
+export function chooseEndermanPavilion(blockAt: BlockAtFn, botFeet: { x: number; y: number; z: number }): EndermanPavilionPlan | null {
+  const solid = (x: number, y: number, z: number) => blockAt(x, y, z)?.boundingBox === 'block';
+  const hazard = (x: number, y: number, z: number) => ROOF_HAZARD.test(blockAt(x, y, z)?.name ?? '');
+  const open = (x: number, y: number, z: number) => !solid(x, y, z) && !hazard(x, y, z);
+  const candidates: Array<{ x: number; y: number; z: number; score: number }> = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    const cy = botFeet.y + dy;
+    for (let dx = -4; dx <= 4; dx++) {
+      for (let dz = -4; dz <= 4; dz++) {
+        const cx = botFeet.x + dx;
+        const cz = botFeet.z + dz;
+        const coreFloor = [
+          [0, 0],
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+          [1, 1],
+        ];
+        if (!coreFloor.every(([ox, oz]) => solid(cx + ox, cy - 1, cz + oz) && !hazard(cx + ox, cy - 1, cz + oz))) continue;
+        const headClear = [
+          [0, 0],
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ];
+        if (!headClear.every(([ox, oz]) => open(cx + ox, cy, cz + oz) && open(cx + ox, cy + 1, cz + oz))) continue;
+        if (hazard(cx + 1, cy, cz + 1) || hazard(cx + 1, cy + 1, cz + 1)) continue;
+        if (PAVILION_ROOF_BFS.some(([ox, oz]) => hazard(cx + ox, cy + 2, cz + oz))) continue;
+        const missingCorners = [
+          [-1, 1],
+          [1, -1],
+          [-1, -1],
+        ].filter(([ox, oz]) => !solid(cx + ox, cy - 1, cz + oz) || hazard(cx + ox, cy - 1, cz + oz)).length;
+        candidates.push({ x: cx, y: cy, z: cz, score: missingCorners * 10 + Math.hypot(dx, dz) + Math.abs(dy) * 2 });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.score - b.score);
+  const c = candidates[0];
+  if (!c) return null;
+  const blocks: Array<{ x: number; y: number; z: number }> = [];
+  for (const y of [c.y, c.y + 1]) {
+    if (!solid(c.x + 1, y, c.z + 1)) blocks.push({ x: c.x + 1, y, z: c.z + 1 });
+  }
+  const roof: Array<{ x: number; y: number; z: number }> = [];
+  for (const [ox, oz] of PAVILION_ROOF_BFS) {
+    const p = { x: c.x + ox, y: c.y + 2, z: c.z + oz };
+    roof.push(p);
+    if (!solid(p.x, p.y, p.z)) blocks.push(p);
+  }
+  for (const [ox, oz] of [
+    [-1, 1],
+    [1, -1],
+    [-1, -1],
+  ]) {
+    if (solid(c.x + ox, c.y - 1, c.z + oz) && !solid(c.x + ox, c.y, c.z + oz) && !hazard(c.x + ox, c.y, c.z + oz)) {
+      blocks.push({ x: c.x + ox, y: c.y, z: c.z + oz });
+    }
+  }
+  return { cell: { x: c.x, y: c.y, z: c.z }, blocks, roof };
+}
+
+/** True when center overhead + all 4 cardinal eaves and >= 7 of 9 roof blocks are solid above the pavilion. */
+export function isEndermanPavilionReady(blockAt: BlockAtFn, plan: EndermanPavilionPlan): boolean {
+  const solid = (x: number, y: number, z: number) => blockAt(x, y, z)?.boundingBox === 'block';
+  const { x, y, z } = plan.cell;
+  const cardinalCross = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  if (!cardinalCross.every(([ox, oz]) => solid(x + ox, y + 2, z + oz))) return false;
+  return plan.roof.filter((r) => solid(r.x, r.y, r.z)).length >= 7;
+}
+
+async function buildEndermanPavilion(job: Job): Promise<{ x: number; y: number; z: number } | null> {
+  const bot: any = job.ctx.bot;
+  if (typeof bot.blockAt !== 'function') return null;
+  if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 20 && (bot.health ?? 20) >= 14 && !job.ctx.signal.aborted) {
+    try {
+      await acquire(job, 'netherrack', 24);
+    } catch (err) {
+      if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+    }
+  }
+  const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+  const feet = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) };
+  const plan = chooseEndermanPavilion(blockAt, feet);
+  if (!plan) return null;
+  const prevHold = body.holdFight;
+  body.holdFight = true;
+  try {
+    await goTo(job.ctx, new goals.GoalBlock(plan.cell.x, plan.cell.y, plan.cell.z), () => bot.entity.position.distanceTo(new Vec3(plan.cell.x + 0.5, plan.cell.y, plan.cell.z + 0.5)), 8000, false);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const b of plan.blocks) {
+        if (job.ctx.signal.aborted || (bot.health ?? 20) < 12) break;
+        const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
+        if (cur && (cur as any).boundingBox === 'block') continue;
+        await centerInCell(bot, plan.cell);
+        const item = pickBridgeBlock(bagCounts(bot));
+        if (!item) break;
+        await runSkill(placeSkill, job.ctx, { item, x: b.x, y: b.y, z: b.z });
+      }
+      if (isEndermanPavilionReady(blockAt, plan)) break;
+    }
+  } finally {
+    body.holdFight = prevHold;
+  }
+  return isEndermanPavilionReady(blockAt, plan) ? plan.cell : null;
+}
+
 async function buildSpawnerSlot(job: Job, spawner: Vec3, planOnly = false): Promise<SpawnerSlotPlan | null> {
   const bot: any = job.ctx.bot;
   if (typeof bot.blockAt !== 'function') return null;
@@ -1373,8 +1512,20 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     note(`hurt before starting blaze hunt (health ${Math.round(bot.health ?? 0)}); sealing to heal first`);
     await healNearSpawner(spawnerAt, 'pre-hunt spawner');
   }
-  if (item === 'ender_pearl') await healIfLow(job, 18, 'before the first round of endermen');
-  let r = await step(job, `${need} ${item}`, huntSkill, { item, count: spawnerAt ? Math.min(need, 2) : need, ...(spawnerAt ? { radius: 16 } : {}) });
+  let currentPavilion: { x: number; y: number; z: number } | null = null;
+  if (item === 'ender_pearl') {
+    await healIfLow(job, 18, 'before the first round of endermen');
+    if (inNether && !job.ctx.signal.aborted) {
+      currentPavilion = await buildEndermanPavilion(job);
+      if (currentPavilion) note(`built 2-high enderman pavilion at ${currentPavilion.x} ${currentPavilion.y} ${currentPavilion.z}`);
+    }
+  }
+  let r = await step(job, `${need} ${item}`, huntSkill, {
+    item,
+    count: spawnerAt ? Math.min(need, 2) : need,
+    ...(spawnerAt ? { radius: 16 } : {}),
+    ...(currentPavilion ? { perch: currentPavilion } : {}),
+  });
   // At the spawner, two blazes at a time, backing off to heal between: seed 42 killed two, then went from 19 health to
   // dead in ten seconds under their fire.
   if (item === 'blaze_rod' && spawnerAt) {
@@ -1453,6 +1604,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     for (let walk = 0; walk < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
       // Heal before moving on: a partial hunt or hoglin pillar reflex can leave the bot low, and walking off a pillar at 4 HP is fatal.
       await healIfLow(job, 18, 'while looking for endermen');
+      currentPavilion = null;
       let [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk];
       // In the Nether, stay in the warped forest: walk to its far side along a turning heading.
       const inForest = inNether ? pickForestWalkTarget(bot, walk) : null;
@@ -1482,7 +1634,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // eight times. Sealed in and rested to 18, not just fed: seed 42 went back at 14.9 and an enderman took it to 3.6
       // in three seconds.
       await healIfLow(job, 18, 'before the next round of endermen');
-      r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
+      if (inNether && !job.ctx.signal.aborted) {
+        currentPavilion = await buildEndermanPavilion(job);
+        if (currentPavilion) note(`built 2-high enderman pavilion at ${currentPavilion.x} ${currentPavilion.y} ${currentPavilion.z}`);
+      }
+      r = await step(job, `${left} ${item}`, huntSkill, { item, count: left, ...(currentPavilion ? { perch: currentPavilion } : {}) });
       skipNear = (r.status === 'failed' && /killed none/i.test(r.message ?? '')) ? bot.entity.position.clone() : null;
     }
   }
