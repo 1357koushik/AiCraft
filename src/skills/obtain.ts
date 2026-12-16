@@ -1046,7 +1046,8 @@ async function buildSpawnerSlot(job: Job, spawner: Vec3): Promise<SpawnerSlotPla
   try {
     await goTo(job.ctx, new goals.GoalBlock(slot.cell.x, slot.cell.y, slot.cell.z), () => bot.entity.position.distanceTo(new Vec3(slot.cell.x + 0.5, slot.cell.y, slot.cell.z + 0.5)), 8000, false);
     for (const b of slot.blocks) {
-      if (job.ctx.signal.aborted || (bot.health ?? 20) < 14) break;
+      if (job.ctx.signal.aborted || (bot.health ?? 20) < 10) break;
+      await centerInCell(bot, slot.cell);
       const item = pickBridgeBlock(bagCounts(bot));
       if (!item) break;
       await runSkill(placeSkill, job.ctx, { item, x: b.x, y: b.y, z: b.z });
@@ -1319,7 +1320,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
     }
   };
-  if (item === 'blaze_rod' && spawnerAt && (bot.health ?? 20) < 15 && !job.ctx.signal.aborted) {
+  if (item === 'blaze_rod' && spawnerAt && (bot.health ?? 20) < 17 && !job.ctx.signal.aborted) {
     note(`hurt before starting blaze hunt (health ${Math.round(bot.health ?? 0)}); sealing to heal first`);
     await healNearSpawner(spawnerAt, 'pre-hunt spawner');
   }
@@ -1333,7 +1334,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     for (let round = 0; round < 16 && held(bot, [item]) - start < need - 2 && !job.ctx.signal.aborted; round++) {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
-      if ((bot.health ?? 20) < 15) {
+      if ((bot.health ?? 20) < 16) {
         const nearBuiltCell = spawnerSlot && bot.entity.position.distanceTo(new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5)) <= 12;
         if (nearBuiltCell) {
           note(`hurt (health ${Math.round(bot.health ?? 0)}); sealing inside built spawner cell to heal`);
