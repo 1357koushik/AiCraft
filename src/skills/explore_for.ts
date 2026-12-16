@@ -764,7 +764,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         const uz = Math.sin(baseAngle);
         ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
         for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
-          const mp = bot.entity.position;
+          const mp = bot.entity.position.clone();
           if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
           const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
           evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
@@ -773,7 +773,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
             end = 'stopped';
             break;
           }
-          if (tr.steps === 0) break;
+          if (tr.steps === 0 || tr.stop === 'stuck' || bot.entity.position.distanceTo(mp) < 2) break;
         }
         const breakMoved = Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z);
         if (breakMoved >= 8 && reach > prevReachBeforeBreak + 4) {
