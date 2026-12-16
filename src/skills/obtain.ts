@@ -1290,6 +1290,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const blk = bot.blockAt(new Vec3(b.x, b.y, b.z));
         if (blk && (blk as any).boundingBox === 'block') {
           try {
+            await equipFastest(bot, blk);
             await bot.dig(blk);
           } catch {
             // keep hunting if already broken
