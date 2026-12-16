@@ -1,7 +1,6 @@
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { body } from '../reflexes/body.js';
-import { dropAhead } from '../reflexes/guard.js';
 import { ProgressWatchdog, SkillContext } from './contract.js';
 import { updatePathfinderMovements } from '../actions/techniques.js';
 
@@ -143,6 +142,29 @@ export interface GoResult {
 /** How long the bot may sit motionless while being driven before goTo nudges it, and how many times per walk. */
 const FROZEN_MS = 1500;
 const MAX_NUDGES = 3;
+
+// Seed 20261109 stepped 0.6 blocks off an edge at z=42.0 during a flee when [1, 2] checked z=43,44 and skipped z=42.
+export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [0.4, 1, 2]): boolean {
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return false;
+  const me = bot.entity.position;
+  const y0 = Math.floor(me.y);
+  for (const k of ahead) {
+    const x = Math.floor(me.x + (dx / len) * k);
+    const z = Math.floor(me.z + (dz / len) * k);
+    let landed = false;
+    for (let y = y0; y >= y0 - 4; y--) {
+      const b: any = bot.blockAt(new Vec3(x, y, z));
+      if (b?.name === 'lava') return true;
+      if (b && (b.boundingBox === 'block' || b.name === 'water')) {
+        landed = true;
+        break;
+      }
+    }
+    if (!landed) return true;
+  }
+  return false;
+}
 
 /**
  * Gets the bot off a block corner it has caught on: a short hop toward the centre of the cell it stands in. A bot whose

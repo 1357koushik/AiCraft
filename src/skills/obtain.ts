@@ -1491,7 +1491,7 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   }
   if (!near) {
     // Nothing within reach: go looking (the places memory first, then outward), or branch-mine if deep underground.
-    const found = await step(job, `find ${way.blocks[0]}`, exploreForSkill, { target: way.blocks[0] });
+    const found = await step(job, `find ${way.blocks[0]}`, exploreForSkill, { target: way.blocks[0], ...(/mushroom$/.test(way.blocks[0]) ? { maxDistance: 96 } : {}) });
     near = nearBlock();
     if (!near && deepTargetY(way.blocks[0]) !== null && Math.floor(bot.entity.position.y) <= 0) {
       job.ctx.log(`[obtain] branch-mining at depth for ${way.blocks[0]}`);

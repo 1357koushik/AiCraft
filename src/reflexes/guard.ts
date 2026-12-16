@@ -2,6 +2,8 @@ import type { Bot } from 'mineflayer';
 import type { Entity } from 'prismarine-entity';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
+import { dropAhead } from '../skills/world.js';
+export { dropAhead };
 import { inventoryLockBusy, settleInventory, withInventoryLock } from '../actions/reliable_craft.js';
 import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
@@ -266,29 +268,6 @@ export function findCeilingBlock(blockAt: (p: Vec3) => any, p: Vec3): any | null
     if (b && b.boundingBox === 'block' && !/bedrock|obsidian/.test(b.name)) return b;
   }
   return null;
-}
-
-// Seed 20261109 stepped 0.6 blocks off an edge at z=42.0 during a flee when [1, 2] checked z=43,44 and skipped z=42.
-export function dropAhead(bot: Bot, dx: number, dz: number, ahead: number[] = [0.4, 1, 2]): boolean {
-  const len = Math.hypot(dx, dz);
-  if (len < 1e-6) return false;
-  const me = bot.entity.position;
-  const y0 = Math.floor(me.y);
-  for (const k of ahead) {
-    const x = Math.floor(me.x + (dx / len) * k);
-    const z = Math.floor(me.z + (dz / len) * k);
-    let landed = false;
-    for (let y = y0; y >= y0 - 4; y--) {
-      const b: any = bot.blockAt(new Vec3(x, y, z));
-      if (b?.name === 'lava') return true;
-      if (b && (b.boundingBox === 'block' || b.name === 'water')) {
-        landed = true;
-        break;
-      }
-    }
-    if (!landed) return true;
-  }
-  return false;
 }
 
 /**
