@@ -44,6 +44,11 @@ describe('fightBreakHealth with wither skeletons', () => {
     const two = botWith([w, mob(2, 'wither_skeleton', 3)]);
     two.inventory = shielded.inventory;
     expect(effectiveFightBreakHealth(two, w as any)).toBe(10);
+    expect(fleeHealthThreshold(two, w as any)).toBe(10);
+    // Crowded by a wither skeleton plus another close hostile also triggers flee instead of freezing at 10 HP.
+    const mixed = botWith([w, mob(3, 'skeleton', 2)]);
+    mixed.inventory = shielded.inventory;
+    expect(fleeHealthThreshold(mixed, w as any)).toBe(10);
   });
 });
 

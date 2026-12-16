@@ -564,7 +564,7 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
   if (!from || isCornered() || /^(blaze|ghast|enderman)$/.test(from.name ?? '')) return 0;
-  if (from.name === 'wither_skeleton' && hasShield) return 0;
+  if (from.name === 'wither_skeleton' && hasShield && effectiveFightBreakHealth(bot, from) === 0 && fightBreakHealth(bot, from) === 0) return 0;
   return Math.max(6, fightBreakHealth(bot, from));
 }
 
