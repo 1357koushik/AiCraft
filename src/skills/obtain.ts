@@ -1034,13 +1034,13 @@ async function centerInCell(bot: any, cell: { x: number; y: number; z: number })
   bot.setControlState('forward', false);
 }
 
-async function buildSpawnerSlot(job: Job, spawner: Vec3): Promise<SpawnerSlotPlan | null> {
+async function buildSpawnerSlot(job: Job, spawner: Vec3, planOnly = false): Promise<SpawnerSlotPlan | null> {
   const bot: any = job.ctx.bot;
   if (typeof bot.blockAt !== 'function') return null;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) };
   const slot = chooseSpawnerCell(blockAt, feet, spawner);
-  if (!slot) return null;
+  if (!slot || planOnly) return slot;
   const prevHold = body.holdFight;
   body.holdFight = true;
   try {
@@ -1184,8 +1184,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
       if (atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
-        spawnerSlot = await buildSpawnerSlot(job, p);
-        if (spawnerSlot) note(`built safe spawner cell at ${spawnerSlot.cell.x} ${spawnerSlot.cell.y} ${spawnerSlot.cell.z} (${spawnerSlot.blocks.length} block(s))`);
+        const hurtOnArrival = (bot.health ?? 20) < 17;
+        spawnerSlot = await buildSpawnerSlot(job, p, hurtOnArrival);
+        if (spawnerSlot && !hurtOnArrival) note(`built safe spawner cell at ${spawnerSlot.cell.x} ${spawnerSlot.cell.y} ${spawnerSlot.cell.z} (${spawnerSlot.blocks.length} block(s))`);
       }
       spawnerAt = p;
     }

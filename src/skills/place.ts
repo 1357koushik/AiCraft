@@ -165,8 +165,10 @@ export const placeSkill: SkillDefinition<PlaceArgs> = {
       const ent = entityIn(bot, target, false);
       if (ent) return fail('blocked', `A ${ent.name ?? ent.type} moved into ${target}.`, 'wait for it to move');
 
-      const err = await equipItem(bot, args.item, 'hand');
-      if (err) return fail('server_rejected', `Could not hold ${args.item}: ${err}`);
+      if (bot.heldItem?.name !== args.item) {
+        const err = await equipItem(bot, args.item, 'hand');
+        if (err) return fail('server_rejected', `Could not hold ${args.item}: ${err}`);
+      }
 
       evidence.push(`attempt ${attempt + 1}: against ${choice.ref.name} at ${choice.ref.position} face ${choice.face}`);
       bot.setControlState('sneak', true); // so a chest or table used as support is not opened instead
@@ -177,11 +179,16 @@ export const placeSkill: SkillDefinition<PlaceArgs> = {
       } finally {
         bot.setControlState('sneak', false);
       }
-      await settleInventory(bot);
-      await bot.waitForTicks(4);
-      const b = bot.blockAt(target);
-      if (matches(args.item, b) || (isOccupied(b) && heldCount(bot, args.item) < countBefore)) placed = b;
-      else evidence.push(`block at target after attempt: ${describeBlock(b)}${lastError ? `; placeBlock said: ${lastError}` : ''}`);
+      let b = bot.blockAt(target);
+      if (matches(args.item, b) || (isOccupied(b) && heldCount(bot, args.item) < countBefore)) {
+        placed = b;
+      } else {
+        await settleInventory(bot);
+        await bot.waitForTicks(4);
+        b = bot.blockAt(target);
+        if (matches(args.item, b) || (isOccupied(b) && heldCount(bot, args.item) < countBefore)) placed = b;
+        else evidence.push(`block at target after attempt: ${describeBlock(b)}${lastError ? `; placeBlock said: ${lastError}` : ''}`);
+      }
     }
 
     const countAfter = heldCount(bot, args.item);
