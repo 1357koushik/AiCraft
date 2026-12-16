@@ -221,9 +221,11 @@ describe('obtain routes', () => {
   });
 
   it('requires standing inside the spawner cell before sealing its doorway', async () => {
-    const { isInsideSpawnerCell } = await import('../../src/skills/obtain.js');
+    const { isCenteredInSpawnerCell, isInsideSpawnerCell } = await import('../../src/skills/obtain.js');
     const cell = { x: -25, y: 77, z: 13 };
     expect(isInsideSpawnerCell({ x: -24.5, y: 77, z: 13.5 }, cell)).toBe(true);
     expect(isInsideSpawnerCell({ x: -23.0, y: 77.6, z: 10.5 }, cell)).toBe(false);
+    expect(isCenteredInSpawnerCell({ x: -24.5, y: 77, z: 13.5 }, cell)).toBe(true);
+    expect(isCenteredInSpawnerCell({ x: -24.1, y: 77, z: 13.5 }, cell)).toBe(false);
   });
 });

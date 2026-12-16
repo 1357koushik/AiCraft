@@ -1008,6 +1008,29 @@ export function isInsideSpawnerCell(pos: { x: number; y: number; z: number }, ce
   return Math.abs(pos.x - (cell.x + 0.5)) <= 0.75 && Math.abs(pos.z - (cell.z + 0.5)) <= 0.75 && Math.abs(pos.y - cell.y) <= 1.2;
 }
 
+/** True when standing tight enough inside `cell` (|dx|, |dz| <= 0.18) that a 0.6-wide hitbox clears all 4 walls. */
+export function isCenteredInSpawnerCell(pos: { x: number; y: number; z: number }, cell: { x: number; y: number; z: number }): boolean {
+  return Math.abs(pos.x - (cell.x + 0.5)) <= 0.18 && Math.abs(pos.z - (cell.z + 0.5)) <= 0.18 && Math.abs(pos.y - cell.y) <= 1.2;
+}
+
+/** Nudges the bot toward the center of `cell` so `placeSkill` does not step out through an open wall to clear its own hitbox. */
+async function centerInCell(bot: any, cell: { x: number; y: number; z: number }): Promise<void> {
+  const cx = cell.x + 0.5;
+  const cz = cell.z + 0.5;
+  for (let i = 0; i < 8; i++) {
+    const p = bot.entity?.position;
+    if (!p || isCenteredInSpawnerCell(p, cell)) break;
+    const dx = cx - p.x;
+    const dz = cz - p.z;
+    if (Math.hypot(dx, dz) > 2.5) break;
+    await bot.lookAt(new Vec3(cx, p.y + 1, cz), true).catch(() => undefined);
+    bot.setControlState('forward', true);
+    await sleep(60);
+    bot.setControlState('forward', false);
+  }
+  bot.setControlState('forward', false);
+}
+
 async function buildSpawnerSlot(job: Job, spawner: Vec3): Promise<SpawnerSlotPlan | null> {
   const bot: any = job.ctx.bot;
   if (typeof bot.blockAt !== 'function') return null;
@@ -1237,16 +1260,22 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
       }
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
-      // Seal the doorway toward the spawner first so incoming fireballs stop on the initial two placements.
-      for (const b of [...doorBlocks, ...spawnerSlot.blocks]) {
-        if (job.ctx.signal.aborted) break;
-        const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
-        if (cur && (cur as any).boundingBox === 'block') continue;
-        const itemName = pickBridgeBlock(bagCounts(bot));
-        if (!itemName) break;
-        await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
+      // Seal the doorway toward the spawner first so incoming fireballs stop on the initial two placements,
+      // and stay centered in the cell so knockback or edge overlap never makes placeSkill step out an open side.
+      const needed = [...doorBlocks, ...spawnerSlot.blocks];
+      for (let pass = 0; pass < 2; pass++) {
+        for (const b of needed) {
+          if (job.ctx.signal.aborted) break;
+          const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
+          if (cur && (cur as any).boundingBox === 'block') continue;
+          await centerInCell(bot, spawnerSlot.cell);
+          const itemName = pickBridgeBlock(bagCounts(bot));
+          if (!itemName) break;
+          await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
+        }
       }
-      const sealed = doorBlocks.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
+      const wallAndRoof = needed.filter((b) => !(b.y === spawnerSlot.cell.y + 2 && (b.x !== spawnerSlot.cell.x || b.z !== spawnerSlot.cell.z)));
+      const sealed = wallAndRoof.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
       if (!sealed) return false;
       note(`sealed spawner cell doorway at ${doorLow.x} ${doorLow.y} ${doorLow.z} to heal`);
       const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
