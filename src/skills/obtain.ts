@@ -783,8 +783,14 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
   const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: below, open_after: true });
   let note = `shelter ${sh.status}`;
   if ((bot.health ?? 20) < below) {
+    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+      throw new ObtainStop(`Out of food to heal ${where} (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting');
+    }
     const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
     note += `, ${rest.message}`;
+    if ((bot.health ?? 20) < below && outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+      throw new ObtainStop(`Out of food to heal ${where} (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting');
+    }
   }
   job.evidence.push(`healed ${where}: ${note}; health ${Math.round(bot.health ?? 0)}`);
 }

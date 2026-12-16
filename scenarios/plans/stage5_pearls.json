@@ -44,11 +44,35 @@
         "skill": "obtain",
         "args": {
           "item": "food",
-          "count": 8
+          "count": 12
         },
         "bestEffort": true,
         "onlyIf": {
           "dimension": "overworld"
+        }
+      },
+      {
+        "skill": "shelter",
+        "args": {
+          "until": "morning"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "night": true,
+          "mealsBelow": 8
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 8
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "mealsBelow": 8
         }
       },
       {

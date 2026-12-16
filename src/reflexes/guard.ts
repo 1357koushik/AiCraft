@@ -1142,8 +1142,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         const settleUntil = Date.now() + 600;
         while (!bot.entity.onGround && Date.now() < settleUntil) await sleep(50);
         const r = await techniquePillarUp(bot, pillarHeight);
-        // Only apply full 20s cooldown when pillaring succeeded; a bumped/failed attempt retries after 2s instead of stalling in flee.
-        lastPillarAt = r.status === 'success' ? Date.now() : Date.now() - 18000;
+        // Apply full 20s cooldown on success or ceiling obstruction so flee/fight runs instead of thumping overhead blocks every 2s.
+        lastPillarAt =
+          r.status === 'success' || /ceiling obstruction/i.test(String((r as any).reason ?? ''))
+            ? Date.now()
+            : Date.now() - 18000;
         onEvent({ reflex: 'pillar', detail: `${from!.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
       });
       return;
