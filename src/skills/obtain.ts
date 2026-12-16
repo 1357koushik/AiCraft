@@ -718,7 +718,8 @@ export function forestWalkTarget(bot: any, walk: number): { x: number; z: number
   const hz = Math.sin(ang);
   let best: { x: number; z: number } | null = null;
   let score = 12;
-  for (const p of bot.findBlocks({ matching: id, maxDistance: 48, count: 512 }) as Array<{ x: number; z: number }>) {
+  // Scan past the nearest shelf (count 512 fills inside ~12 blocks on sloped terrain, leaving score > 12 empty).
+  for (const p of bot.findBlocks({ matching: id, maxDistance: 48, count: 4096 }) as Array<{ x: number; z: number }>) {
     const s = (p.x - me.x) * hx + (p.z - me.z) * hz;
     if (s > score) {
       score = s;
@@ -726,6 +727,15 @@ export function forestWalkTarget(bot: any, walk: number): { x: number; z: number
     }
   }
   return best;
+}
+
+/** Try `forestWalkTarget` along `walk` first, then other headings so the bot stays inside nearby warped forest instead of wandering blind into hoglins. */
+export function pickForestWalkTarget(bot: any, walk: number): { x: number; z: number } | null {
+  for (let offset = 0; offset < 12; offset++) {
+    const target = forestWalkTarget(bot, (walk + offset) % 12);
+    if (target) return target;
+  }
+  return null;
 }
 
 /**
@@ -738,7 +748,7 @@ export function forestFloorY(bot: any, tx: number, tz: number, maxDist = 48): nu
   const solid = (b: any) => Boolean(b && b.boundingBox === 'block');
   let bestY: number | null = null;
   let bestD = Infinity;
-  for (const p of bot.findBlocks({ matching: id, maxDistance: maxDist, count: 256 }) as Array<{ x: number; y: number; z: number }>) {
+  for (const p of bot.findBlocks({ matching: id, maxDistance: maxDist, count: 2048 }) as Array<{ x: number; y: number; z: number }>) {
     if (typeof bot.blockAt === 'function') {
       if ([1, 2, 3].some((dy) => solid(bot.blockAt(new Vec3(p.x, p.y + dy, p.z))))) continue;
     }
@@ -1411,9 +1421,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   if (item === 'ender_pearl') {
     const start = held(bot, [item]);
     for (let walk = 0; walk < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
+      // Heal before moving on: a partial hunt or hoglin pillar reflex can leave the bot low, and walking off a pillar at 4 HP is fatal.
+      await healIfLow(job, 18, 'while looking for endermen');
       let [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk];
       // In the Nether, stay in the warped forest: walk to its far side along a turning heading.
-      const inForest = inNether ? forestWalkTarget(bot, walk) : null;
+      const inForest = inNether ? pickForestWalkTarget(bot, walk) : null;
       if (inForest) [dx, dz] = [inForest.x - bot.entity.position.x, inForest.z - bot.entity.position.z];
       const walkState = { walked: 0, last: null };
       const w = await walkXZ(job.ctx, walkState, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () =>
@@ -1426,6 +1438,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const floorY = inNether ? forestFloorY(bot, goalX, goalZ) : null;
       const offFloor = floorY !== null && Math.abs(bot.entity.position.y - floorY) > 4;
       if (((w !== 'arrived' && walkState.walked < 16) || offFloor) && !job.ctx.signal.aborted) {
+        await healIfLow(job, 18, 'before tunnelling for endermen');
         const me = bot.entity.position;
         const targetY = Math.max(NETHER_SAFE_Y, floorY ?? Math.floor(me.y));
         const t = await tunnelToward(job.ctx, { x: Math.floor(me.x + dx * 0.4), y: targetY, z: Math.floor(me.z + dz * 0.4) }, 2, 40);

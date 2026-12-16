@@ -304,6 +304,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     let goalFor: number | null = null;
     let chaseFrom: Vec3 | null = null;
     let chaseSince = 0;
+    let chaseBestDist = Infinity;
     let sparedSeen = 0;
     let noneSeenSince: number | null = null;
     let collected = 0;
@@ -472,11 +473,16 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             goalFor = e.id;
             chaseFrom = bot.entity.position.clone();
             chaseSince = Date.now();
+            chaseBestDist = d;
+          } else if (d < chaseBestDist - 1.5) {
+            chaseBestDist = d;
+            chaseFrom = bot.entity.position.clone();
+            chaseSince = Date.now();
           }
-          // Following and not moving: the follow goal found no way and the bot stood still through 25 s after 25 s
-          // (seed 7's food, sheep in sight). Walk to it instead, digging if it must.
+          // Following and not getting closer: either standing still (seed 7 sheep) or pacing along a ledge for 25 s
+          // (seed 42 warped forest endermen). Walk directly with dig/fallback, else gaze-pull or drop the target sooner.
           if (chaseFrom && Date.now() - chaseSince > CHASE_STALL_MS) {
-            if (bot.entity.position.distanceTo(chaseFrom) < 1) {
+            if (bot.entity.position.distanceTo(chaseFrom) < 1 || d >= chaseBestDist - 1.5) {
               stopPathfinder(ctx.bot);
               goalFor = null;
               const target = e.position.clone();
@@ -485,6 +491,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
                 if (await tryGazePull(e)) {
                   chaseFrom = bot.entity.position.clone();
                   chaseSince = Date.now();
+                  chaseBestDist = e.position.distanceTo(bot.entity.position);
                   continue;
                 }
                 ignored.set(e.id, Date.now() + IGNORE_MS);
@@ -497,6 +504,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             }
             chaseFrom = bot.entity.position.clone();
             chaseSince = Date.now();
+            chaseBestDist = e.position.distanceTo(bot.entity.position);
           }
           await sleep(100);
           continue;

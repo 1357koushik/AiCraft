@@ -36,8 +36,8 @@ describe('herds', () => {
 });
 
 describe('pearls in the Nether', () => {
-  it('walks to the far side of the warped forest along a turning heading, and not where the forest stops short', async () => {
-    const { forestWalkTarget } = await import('../../src/skills/obtain.js');
+  it('walks to the far side of the warped forest along a turning heading, and falls back to another forest heading instead of blind offsets', async () => {
+    const { forestWalkTarget, pickForestWalkTarget } = await import('../../src/skills/obtain.js');
     const { Vec3 } = await import('vec3');
     // Nylium from x -10 to 40 along z 0.
     const nylium = Array.from({ length: 51 }, (_, i) => new Vec3(i - 10, 60, 0));
@@ -45,6 +45,8 @@ describe('pearls in the Nether', () => {
     expect(forestWalkTarget(bot, 0)).toEqual({ x: 40.5, z: 0.5 });
     // Heading 2.4 rad points mostly west, where the forest ends 10 blocks off: too short a walk.
     expect(forestWalkTarget(bot, 1)).toBeNull();
+    // Fallback tries other headings so an adjacent forest is still chosen over leaving the biome.
+    expect(pickForestWalkTarget(bot, 1)).toEqual({ x: 40.5, z: 0.5 });
   });
 
   it('finds open warped_nylium standing height near the target', async () => {
