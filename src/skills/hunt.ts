@@ -57,7 +57,6 @@ const Args = z
     count: z.number().int().min(1).max(64).default(1),
     spare: z.number().int().min(0).max(32).default(2),
     radius: z.number().int().min(4).max(48).optional(),
-    perch: z.object({ x: z.number(), y: z.number(), z: z.number() }).optional(),
   })
   .refine((a) => a.animal || a.item, { message: 'give an animal or an item to hunt for' });
 type HuntArgs = z.infer<typeof Args>;
@@ -321,10 +320,6 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     const gained = () => (args.item ? heldCount(ctx.bot, args.item) - startHeld : speciesKills());
     const unit = args.item ?? `${args.animal} kill(s)`;
 
-    const perchSpot = args.perch ? new Vec3(args.perch.x + 0.5, args.perch.y, args.perch.z + 0.5) : null;
-    const prevHoldFight = body.holdFight;
-    if (perchSpot) body.holdFight = true;
-
     const tryGazePull = async (e: any): Promise<boolean> => {
       const eyeTarget = endermanEyePoint(e, bot.entity.position);
       const eyeLos = typeof bot.blockAt === 'function' ? hasLineOfSightAt((p: Vec3) => bot.blockAt(p), bot.entity.position.offset(0, 1.62, 0), eyeTarget) : true;
@@ -345,24 +340,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     };
 
     const cleanup = () => {
-      if (perchSpot) body.holdFight = prevHoldFight;
       bot.attack = originalAttack;
       bot.off('entityDead', onDeath);
       bot.off('entityGone', onGone);
       stopMotion(ctx.bot);
     };
-    const closeThreatOnPerch = () =>
-      Boolean(
-        perchSpot &&
-          Object.values(bot.entities).some(
-            (m: any) =>
-              m?.isValid !== false &&
-              m !== bot.entity &&
-              m.position &&
-              (m.name === 'enderman' || m.name === 'hoglin') &&
-              m.position.distanceTo(perchSpot) <= SWING_REACH + 0.5,
-          ),
-      );
     const finish = (o: Pick<SkillOutcome, 'status' | 'message'> & Partial<SkillOutcome>): SkillOutcome => {
       cleanup();
       evidence.push(`hunted ${species.join('/')} for ${Math.round((Date.now() - startedAt) / 1000)} s: killed ${killText()}${args.item ? `; ${args.item} ${startHeld} -> ${heldCount(ctx.bot, args.item)}` : ''}; picked up ${collected} item(s)`);
@@ -423,11 +405,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           await sleep(100);
           continue;
         }
-        if (pending.length && (!closeThreatOnPerch() || pending.length >= 3)) {
+        if (pending.length) {
           await collectKills();
-          if (perchSpot && args.perch && bot.entity.position.distanceTo(perchSpot) > 0.7 && !ctx.signal.aborted) {
-            await goTo(ctx, new goals.GoalBlock(args.perch.x, args.perch.y, args.perch.z), () => bot.entity.position.distanceTo(perchSpot), 5000, false);
-          }
           if (shouldStopUnreachableDrops(unreachableDropStreak, Boolean(args.item))) break;
           continue;
         }
@@ -448,8 +427,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         noneSeenSince = null;
         const e = c.targets[0];
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
-        if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : perchSpot && e.name === 'enderman' ? 12000 : ENGAGE_MS)) {
-          if (!perchSpot && (await tryGazePull(e))) continue;
+        if (e.name === 'enderman' && !gazePulled.has(e.id) && now - engagedSince.get(e.id)! > 10000) {
+          if (await tryGazePull(e)) continue;
+        }
+        if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
+          if (await tryGazePull(e)) continue;
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
           giveUpsSinceKill++;
@@ -476,11 +458,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         }
         // A blaze hovers out of sword reach: shoot it when a bow is held, from where the bot stands.
         if (FLYING.has(e.name) && d > BOW_MIN && hasBowAndArrows(ctx.bot) && d <= 28 && hasLineOfSight(ctx.bot, e)) {
-          if (perchSpot && args.perch && bot.entity.position.distanceTo(perchSpot) > 0.85) {
-          await goTo(ctx, new goals.GoalBlock(args.perch.x, args.perch.y, args.perch.z), () => bot.entity.position.distanceTo(perchSpot), 4000, false);
-          continue;
-        }
-        stopPathfinder(ctx.bot);
+          stopPathfinder(ctx.bot);
           goalFor = null;
           if (Date.now() - lastSwing >= 1200 && !body.reflexActive && !(await equipItem(ctx.bot, 'bow', 'hand')) && !body.reflexActive) {
             if (await shootBowAt(ctx.bot, e, 1050, { stopIf: () => body.reflexActive })) {
@@ -493,28 +471,6 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           continue;
         }
         if (d > SWING_REACH) {
-          if (perchSpot && args.perch) {
-            if (bot.entity.position.distanceTo(perchSpot) > 0.85) {
-              await goTo(ctx, new goals.GoalBlock(args.perch.x, args.perch.y, args.perch.z), () => bot.entity.position.distanceTo(perchSpot), 4000, false);
-              continue;
-            }
-            stopPathfinder(ctx.bot);
-            goalFor = null;
-            if (e.name === 'enderman') {
-              const eyeTarget = endermanEyePoint(e, bot.entity.position);
-              const eyeLos = typeof bot.blockAt === 'function' ? hasLineOfSightAt((p: Vec3) => bot.blockAt(p), bot.entity.position.offset(0, 1.62, 0), eyeTarget) : true;
-              if (eyeLos) {
-                if (!gazePulled.has(e.id)) {
-                  gazePulled.add(e.id);
-                  ctx.log(`[hunt] gaze-pulling enderman ${e.id} from 2-high pavilion (${d.toFixed(1)}m)`);
-                }
-                await bot.lookAt(eyeTarget, true);
-              }
-            }
-            if (!body.reflexActive && d <= 6) shieldBetweenSwings(ctx.bot, e, lastSwing, SWING_MS);
-            await sleep(150);
-            continue;
-          }
           if (!(bot.pathfinder.goal && goalFor === e.id)) {
             bot.pathfinder.setGoal(new goals.GoalFollow(e, 1.5), true);
             goalFor = e.id;
@@ -530,11 +486,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           // (seed 42 warped forest endermen). Walk directly with dig/fallback, else gaze-pull or drop the target sooner.
           if (chaseFrom && Date.now() - chaseSince > CHASE_STALL_MS) {
             if (bot.entity.position.distanceTo(chaseFrom) < 1 || (Date.now() - chaseSince > 14000 && d >= chaseBestDist - 1.5)) {
-              if (perchSpot && args.perch && bot.entity.position.distanceTo(perchSpot) > 0.85) {
-          await goTo(ctx, new goals.GoalBlock(args.perch.x, args.perch.y, args.perch.z), () => bot.entity.position.distanceTo(perchSpot), 4000, false);
-          continue;
-        }
-        stopPathfinder(ctx.bot);
+              stopPathfinder(ctx.bot);
               goalFor = null;
               const target = e.position.clone();
               const g = await goTo(ctx, new goals.GoalNear(Math.floor(target.x), Math.floor(target.y), Math.floor(target.z), 2), () => bot.entity.position.distanceTo(e.position), 8000, true);
@@ -558,10 +510,6 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             chaseBestDist = e.position.distanceTo(bot.entity.position);
           }
           await sleep(100);
-          continue;
-        }
-        if (perchSpot && args.perch && bot.entity.position.distanceTo(perchSpot) > 0.85) {
-          await goTo(ctx, new goals.GoalBlock(args.perch.x, args.perch.y, args.perch.z), () => bot.entity.position.distanceTo(perchSpot), 4000, false);
           continue;
         }
         stopPathfinder(ctx.bot);

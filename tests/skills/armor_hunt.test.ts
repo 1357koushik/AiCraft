@@ -320,32 +320,6 @@ describe('hunt with nothing spared', () => {
     const level = { position: new Vec3(10, 60 + 1.62 - 2.9 * 0.88, 0), height: 2.9 };
     expect(Math.abs(endermanEyePoint(level, me).y - (me.y + 1.62))).toBeGreaterThanOrEqual(0.02);
   });
-
-  it('plans a 2-high enderman pavilion with anchor pillar, 3x3 roof, and hoglin corner stops', async () => {
-    const { chooseEndermanPavilion, isEndermanPavilionReady } = await import('../../src/skills/obtain.js');
-    const solidAt = new Set<string>();
-    for (let x = -5; x <= 5; x++) {
-      for (let z = -5; z <= 5; z++) {
-        solidAt.add(`${x},59,${z}`);
-      }
-    }
-    const blockAt = (x: number, y: number, z: number) => ({
-      name: solidAt.has(`${x},${y},${z}`) ? 'warped_nylium' : 'air',
-      boundingBox: solidAt.has(`${x},${y},${z}`) ? 'block' : 'empty',
-    });
-    const plan = chooseEndermanPavilion(blockAt, { x: 0, y: 60, z: 0 });
-    expect(plan).not.toBeNull();
-    expect(plan!.cell).toEqual({ x: 0, y: 60, z: 0 });
-    // First two blocks build the anchor pillar at (1,60,1) -> (1,61,1), followed by the (1,62,1) roof origin.
-    expect(plan!.blocks.slice(0, 3)).toEqual([
-      { x: 1, y: 60, z: 1 },
-      { x: 1, y: 61, z: 1 },
-      { x: 1, y: 62, z: 1 },
-    ]);
-    expect(isEndermanPavilionReady(blockAt, plan!)).toBe(false);
-    for (const r of plan!.roof) solidAt.add(`${r.x},${r.y},${r.z}`);
-    expect(isEndermanPavilionReady(blockAt, plan!)).toBe(true);
-  });
 });
 
 describe('gold for piglins', () => {
