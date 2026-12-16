@@ -40,12 +40,20 @@ export const HEARTBEAT_MS = 10000;
 /** A server this young has not reached its full memory yet. */
 const YOUNG_MS = 90000;
 
-export function slotConfigFromEnv(root = path.join(process.cwd(), 'runtime')): SlotConfig {
+/** Scales default slot ceiling with host RAM so parallel runs fill all available memory rather than a fixed cap of 3. */
+export function autoMaxSlots(totalMb: number, serverMb: number, minFreeMb: number): number {
+  return Math.max(3, Math.floor(Math.max(0, totalMb - minFreeMb) / Math.max(512, serverMb)));
+}
+
+export function slotConfigFromEnv(root = path.join(process.cwd(), 'runtime'), totalMb = os.totalmem() / 1048576): SlotConfig {
+  const minFreeMb = Number(process.env.HARNESS_MIN_FREE_MB ?? 1024);
+  const serverMb = Number(process.env.HARNESS_SERVER_MB ?? 2560);
+  const maxSlots = process.env.HARNESS_MAX_SLOTS ? Math.max(1, Number(process.env.HARNESS_MAX_SLOTS)) : autoMaxSlots(totalMb, serverMb, minFreeMb);
   return {
     root,
-    maxSlots: Math.max(1, Number(process.env.HARNESS_MAX_SLOTS ?? 3)),
-    minFreeMb: Number(process.env.HARNESS_MIN_FREE_MB ?? 1024),
-    serverMb: Number(process.env.HARNESS_SERVER_MB ?? 2560),
+    maxSlots,
+    minFreeMb,
+    serverMb,
     staleMs: Number(process.env.HARNESS_LOCK_STALE_SEC ?? 120) * 1000,
   };
 }

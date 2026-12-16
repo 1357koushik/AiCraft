@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { chooseSlot, claimSlot, lockLive, readLock, slotDir, slotPorts, SlotConfig, LockInfo } from '../../src/harness/slots';
+import { autoMaxSlots, chooseSlot, claimSlot, lockLive, readLock, slotConfigFromEnv, slotDir, slotPorts, SlotConfig, LockInfo } from '../../src/harness/slots';
 
 let root: string;
 const cfg = (over: Partial<SlotConfig> = {}): SlotConfig => ({ root, maxSlots: 3, minFreeMb: 1024, serverMb: 2560, staleMs: 120000, ...over });
@@ -76,6 +76,18 @@ describe('chooseSlot', () => {
   it('never goes past maxSlots', () => {
     const old = { pid: 1, startedAt: 0, heartbeatAt: NOW, cmd: '' };
     expect(chooseSlot([old], [true], 99999, cfg({ maxSlots: 1 }), NOW)).toBeNull();
+  });
+  it('scales default maxSlots with host memory above the old 3-slot cap', () => {
+    expect(autoMaxSlots(32768, 1800, 1024)).toBe(17);
+    expect(autoMaxSlots(16000, 1800, 1024)).toBe(8);
+    expect(autoMaxSlots(4096, 2560, 1024)).toBe(3);
+    const prev = process.env.HARNESS_MAX_SLOTS;
+    delete process.env.HARNESS_MAX_SLOTS;
+    try {
+      expect(slotConfigFromEnv(root, 32768).maxSlots).toBe(12);
+    } finally {
+      if (prev !== undefined) process.env.HARNESS_MAX_SLOTS = prev;
+    }
   });
 });
 
