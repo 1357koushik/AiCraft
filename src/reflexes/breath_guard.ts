@@ -471,7 +471,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
         if (besideDrop(bot, f)) bot.setControlState('sneak', true);
         bot.setControlState('forward', true);
-        if (c.y > f.y) bot.setControlState('jump', true);
+        if (c.y > f.y && !besideDrop(bot, c)) bot.setControlState('jump', true);
         const until = Date.now() + 650;
         while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
         bot.clearControlStates();
@@ -486,6 +486,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     running = true;
     body.takeover('breath');
     onEvent({ reflex: 'breath', detail: 'ghast charging a fireball: shield up facing it' });
+    let dodged: { x: number; z: number; ball: any } | null = null;
     try {
       try {
         (bot as any).pathfinder?.setGoal?.(null);
@@ -502,6 +503,11 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       const until = Date.now() + 3000;
       let quietSince = 0;
       while (Date.now() < until) {
+        const inc = incomingFireball(bot, fireballSeen);
+        if (inc && (inc.x !== 0 || inc.z !== 0)) {
+          dodged = inc;
+          break;
+        }
         const ball = (Object.values(bot.entities) as any[]).filter((e) => e?.name === 'fireball' && e.position && e.position.distanceTo(bot.entity.position) < 30).sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
         if (ball && (await deflect(ball))) continue;
         if (ball && ball.position.distanceTo(bot.entity.position) > 8) {
@@ -526,6 +532,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       body.release('breath');
       running = false;
     }
+    if (dodged) return sidestep(dodged);
   };
   const blockFireball = async (ball: any) => {
     running = true;
@@ -617,12 +624,12 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       // A ghast about to fire (its charging flag comes about a second before the fireball): shield up facing it now. Up
       // only once the fireball was seen coming, the shield rose 0.17 s before the hit (it needs 0.25 s), and seed 7 was
       // thrown off a cliff at y 97 into the lava sea anyway.
+      const incoming = incomingFireball(bot, fireballSeen);
+      // Sidestep out of the fireball's path first whenever 4 clear blocks of safe floor exist; only stand and block/deflect
+      // behind the shield when charging or cornered on a narrow ledge (seed 7 cratered off y=83 rim by freezing first).
+      if (incoming && (incoming.x !== 0 || incoming.z !== 0)) return sidestep(incoming);
       const charging = dimension.includes('nether') && (bot.inventory.slots as any[])[45]?.name === 'shield' ? chargingGhast(bot) : null;
       if (charging) return blockGhast(charging);
-      const incoming = incomingFireball(bot, fireballSeen);
-      // Sidestep out of the fireball's path whenever 4 clear blocks of safe floor exist; only stand and block/deflect
-      // behind the shield when cornered on a narrow ledge or bridge (seed 7 blast at y=70).
-      if (incoming && (incoming.x !== 0 || incoming.z !== 0)) return sidestep(incoming);
       if (incoming && incoming.ball?.name === 'fireball' && (bot.inventory.slots as any[])[45]?.name === 'shield') return blockFireball(incoming.ball);
     }
     if (!String((bot as any).game?.dimension ?? '').includes('the_end')) return;
