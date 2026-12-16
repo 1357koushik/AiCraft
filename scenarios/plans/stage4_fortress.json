@@ -206,6 +206,17 @@
         }
       },
       {
+        "skill": "chop_tree",
+        "args": {
+          "count": 4
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "afterFailureOf": "explore_for"
+        }
+      },
+      {
         "skill": "explore_for",
         "args": {
           "target": "far_spot",
