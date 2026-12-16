@@ -206,30 +206,6 @@
         }
       },
       {
-        "skill": "chop_tree",
-        "args": {
-          "count": 4
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "explore_for",
-        "args": {
-          "target": "far_spot",
-          "maxDistance": 1200,
-          "direction": "north"
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
         "skill": "obtain",
         "args": {
           "item": "obsidian",
@@ -249,6 +225,43 @@
         "onlyIf": {
           "dimension": "overworld",
           "lacks": "flint_and_steel",
+          "afterFailureOf": "explore_for"
+        }
+      },
+      {
+        "skill": "shelter",
+        "args": {
+          "until": "morning"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "night": true,
+          "afterFailureOf": "explore_for"
+        }
+      },
+      {
+        "skill": "explore_for",
+        "args": {
+          "target": "far_spot",
+          "maxDistance": 1200,
+          "direction": "north"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "afterFailureOf": "explore_for"
+        }
+      },
+      {
+        "skill": "shelter",
+        "args": {
+          "until": "morning"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "night": true,
           "afterFailureOf": "explore_for"
         }
       },

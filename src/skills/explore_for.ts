@@ -450,6 +450,18 @@ function resolve(bot: Bot, target: string): Target | null {
 
 const fmtPos = (p: { x: number; y: number; z: number }) => `${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}`;
 
+/** True when the bot is not swimming in water and has a non-liquid solid block directly underfoot. */
+export function isDrySolidSpot(bot: any): boolean {
+  if (bot.entity?.isInWater) return false;
+  const pos = bot.entity?.position;
+  if (!pos || typeof bot.blockAt !== 'function') return true;
+  const floored = pos.floored();
+  const feet = bot.blockAt(floored);
+  const below = bot.blockAt(floored.offset(0, -1, 0));
+  if (/water|lava/.test(feet?.name ?? '')) return false;
+  return below?.boundingBox === 'block' && !/water|lava/.test(below?.name ?? '');
+}
+
 export const exploreForSkill: SkillDefinition<ExploreArgs> = {
   name: 'explore_for',
   summary:
@@ -713,7 +725,16 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       const prevReach = reach;
       reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
       if (target.label === 'far_spot' && reach >= maxDist - 32) {
+        for (let shore = 0; shore < 6 && !isDrySolidSpot(bot) && !ctx.signal.aborted; shore++) {
+          const cur = bot.entity.position;
+          const dist = Math.hypot(cur.x - start.x, cur.z - start.z) || 1;
+          const ux = (cur.x - start.x) / dist;
+          const uz = (cur.z - start.z) / dist;
+          const endShore = await walkXZ(ctx, walk, cur.x + ux * 96, cur.z + uz * 96, 6, () => isDrySolidSpot(bot));
+          if (endShore === 'aborted') return interrupted();
+        }
         const me = bot.entity.position;
+        reach = Math.max(reach, Math.hypot(me.x - start.x, me.z - start.z));
         evidence.push(`reached ${Math.round(reach)}m from start at ${fmtPos(me)} in ${legs} legs`);
         return {
           status: 'done',

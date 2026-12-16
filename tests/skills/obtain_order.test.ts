@@ -83,4 +83,19 @@ describe('finding a biome in the loaded chunks', () => {
     expect(nearestBiomeXZ(bot, 'warped_forest', 192)).toEqual({ x: 104.5, z: 0.5 });
     expect(nearestBiomeXZ(bot, 'warped_forest', 64)).toBeNull();
   });
+
+  it('distinguishes dry solid ground from water or ocean surface for far_spot stops', async () => {
+    const { isDrySolidSpot } = await import('../../src/skills/explore_for.js');
+    const { Vec3 } = await import('vec3');
+    const solidBot: any = {
+      entity: { position: new Vec3(10.5, 64, 10.5), isInWater: false },
+      blockAt: (p: any) => (p.y < 64 ? { name: 'grass_block', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }),
+    };
+    const oceanBot: any = {
+      entity: { position: new Vec3(10.5, 61, 10.5), isInWater: true },
+      blockAt: () => ({ name: 'water', boundingBox: 'empty' }),
+    };
+    expect(isDrySolidSpot(solidBot)).toBe(true);
+    expect(isDrySolidSpot(oceanBot)).toBe(false);
+  });
 });
