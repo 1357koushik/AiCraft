@@ -751,7 +751,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       }
       plateauStalls = reach > prevReach + 8 ? 0 : plateauStalls + 1;
       const maxFailed = inNether ? 24 : MAX_FAILED_LEGS;
-      if (failedInRow >= maxFailed || (inNether && plateauStalls >= 10)) break;
+      if (failedInRow >= maxFailed || (inNether && plateauStalls >= 4)) break;
       try {
         await scanPlacesNow(bot, places);
       } catch {
