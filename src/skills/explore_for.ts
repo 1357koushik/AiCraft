@@ -603,11 +603,15 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       evidence.push('no stronghold block seen under the estimate');
     }
 
+    const maxDist = effectiveMaxDistance(a);
+
     // 3. A place the memory knows.
     // The memory is filled in the overworld only: in the Nether, stage 4 on seed 20261109 walked to an overworld coal ore's
-    // coordinates and onto magma.
+    // coordinates and onto magma. Cap remembered hits to `maxDist` so relocating 1200 blocks never drags the bot back.
     const inOverworld = /overworld/.test(String((bot.game as any)?.dimension ?? 'overworld'));
-    const remembered = (inOverworld ? places.known(target.label, start, Boolean(target.structure)) : []).filter((s) => !isRejected(new Vec3(s.x, s.y, s.z))).slice(0, 2);
+    const remembered = (inOverworld ? places.known(target.label, start, Boolean(target.structure)) : [])
+      .filter((s) => !isRejected(new Vec3(s.x, s.y, s.z)) && Math.hypot(s.x - start.x, s.z - start.z) <= maxDist)
+      .slice(0, 2);
     for (const s of remembered) {
       if (ctx.signal.aborted) return interrupted();
       evidence.push(`going to remembered ${target.label} at ${s.x} ${s.y} ${s.z}`);
@@ -624,7 +628,6 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     }
 
     // 4. Search outward.
-    const maxDist = effectiveMaxDistance(a);
     const cap = maxDist * WALK_BUDGET_FACTOR;
     const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
     let chasmSkipsInRow = 0;
