@@ -434,7 +434,8 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   const deflect = async (ball: any): Promise<boolean> => {
     const eye = bot.entity.position.offset(0, 1.6, 0);
     const now = Date.now();
-    if ((deflectAttemptAt.get(ball.id) ?? 0) + 150 > now || ball.position.distanceTo(eye) > 4.5) return false;
+    // Fireballs have a 1.0-block hitbox; swinging from <=5.0m every 80ms hits before impact on 1-2 ticks.
+    if ((deflectAttemptAt.get(ball.id) ?? 0) + 80 > now || ball.position.distanceTo(eye) > 5.0) return false;
     deflectAttemptAt.set(ball.id, now);
     if (deflectAttemptAt.size > 50) deflectAttemptAt.clear();
     try {
@@ -555,7 +556,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         // nothing to stop
       }
       bot.clearControlStates();
-      if (String((bot as any).game?.dimension ?? '').includes('nether')) await stepOffRim();
+      // Do not burn 650ms walking stepOffRim once a fireball is already in flight: face & deflect/shield immediately (seed 7 y=75 crater).
       if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
       await bot.lookAt(ball.position, true);
       bot.activateItem(true);
