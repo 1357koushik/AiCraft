@@ -412,17 +412,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
     }
   }
-  for (let round = 0; round < 12 && held(bot, MEALS) < target; round++) {
-    if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
-    // Night fell while gathering (eight meals take a while): shelter until morning before going on. Seed 42's stage 5
-    // was shot by a skeleton walking out for animals after dark.
-    const todNow = ((bot as any).time?.timeOfDay ?? 0) % 24000;
-    if (round > 0 && String((bot as any).game?.dimension ?? '').includes('overworld') && todNow >= 13000 && todNow <= 23000) {
-      const sh = await step(job, 'shelter until morning, night fell while gathering food', shelterSkill, { until: 'morning' });
-      job.evidence.push(`night fell while gathering food (time ${todNow}): sheltered: ${sh.status}`);
-      if (sh.status !== 'done' && held(bot, MEALS) > 0) break;
-    }
-    // Cook any raw meat already held first.
+  const cookHeldRawMeats = async () => {
     for (const [kind, rawName] of Object.entries(RAW_FROM)) {
       const rawHeld = held(bot, [rawName]);
       if (rawHeld <= 0 || held(bot, MEALS) >= target) continue;
@@ -435,6 +425,18 @@ async function acquireFood(job: Job, count: number): Promise<void> {
         job.evidence.push(`cooking ${rawName} stopped short: ${err.message}`);
       }
     }
+  };
+  for (let round = 0; round < 12 && held(bot, MEALS) < target; round++) {
+    if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
+    // Night fell while gathering (eight meals take a while): shelter until morning before going on. Seed 42's stage 5
+    // was shot by a skeleton walking out for animals after dark.
+    const todNow = ((bot as any).time?.timeOfDay ?? 0) % 24000;
+    if (round > 0 && String((bot as any).game?.dimension ?? '').includes('overworld') && todNow >= 13000 && todNow <= 23000) {
+      const sh = await step(job, 'shelter until morning, night fell while gathering food', shelterSkill, { until: 'morning' });
+      job.evidence.push(`night fell while gathering food (time ${todNow}): sheltered: ${sh.status}`);
+      if (sh.status !== 'done' && held(bot, MEALS) > 0) break;
+    }
+    await cookHeldRawMeats();
     const left = target - held(bot, MEALS);
     if (left <= 0) break;
     // Within hunt's own search radius: counted out to 64 the herd looked bigger than hunt would touch, and it refused.
@@ -464,6 +466,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`hunting ${kind} gave no ${RAW_FROM[kind]}: ${r.message}`);
     }
   }
+  await cookHeldRawMeats();
   // No animals to be had (the Nether has none; seed 42's overworld had none near the portal): mushroom stew. In the
   // Nether go and find the mushrooms (stage 5 on seed 42 set off with food at 1, starved down to 4.5 health and died in
   // lava); in the overworld only when both are in sight, as they grow in the dark.

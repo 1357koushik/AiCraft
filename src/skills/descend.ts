@@ -353,6 +353,8 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
       }
       const startedWithCheapPick = sum(LOW_TIER) > 0;
       await holdPickaxe(bot);
+      let lowestY = startY;
+      let levelMovesSinceDrop = 0;
       while (Math.floor(bot.entity.position.y) > a.y) {
         if (ctx.signal.aborted) break;
         if (died) {
@@ -390,6 +392,10 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
         let sawUnsafe = false;
         // Down first; when every way down is over an open cave, a level step along its rim (floor still solid) instead.
         for (const drop of [1, 0]) {
+          if (drop === 0 && levelMovesSinceDrop >= 8) {
+            sawUnsafe = true;
+            break;
+          }
           for (const turn of [1, 0, 3, 2]) {
             const h = HEADINGS[(heading + turn) % 4];
             // A level step over a missing floor is bridged with cobblestone.
@@ -449,7 +455,14 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
           ctx.log(`[descend] pathfinder leg to y ${goalY} from ${feet.x} ${feet.y} ${feet.z}: ${r.reason}${r.detail ? ` ${r.detail}` : ''}; now at ${bot.entity.position.floored()}`);
           await holdPickaxe(bot);
           if (Math.floor(bot.entity.position.y) < feet.y) {
-            watchdog.report(Math.floor(bot.entity.position.y));
+            const nowY = Math.floor(bot.entity.position.y);
+        if (nowY < lowestY) {
+          lowestY = nowY;
+          levelMovesSinceDrop = 0;
+        } else {
+          levelMovesSinceDrop++;
+        }
+        watchdog.report(nowY);
             continue;
           }
         }
@@ -459,7 +472,14 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
             : { cause: 'blocked', message: `could not dig or walk down from ${feet.x} ${feet.y} ${feet.z}` };
           break;
         }
-        watchdog.report(Math.floor(bot.entity.position.y));
+        const nowY = Math.floor(bot.entity.position.y);
+        if (nowY < lowestY) {
+          lowestY = nowY;
+          levelMovesSinceDrop = 0;
+        } else {
+          levelMovesSinceDrop++;
+        }
+        watchdog.report(nowY);
         if (Date.now() - stepStart > 15000) ctx.log(`[descend] slow step from ${feet.x} ${feet.y} ${feet.z}: ${Math.round((Date.now() - stepStart) / 1000)} s, holding ${bot.heldItem?.name ?? 'nothing'}`);
         if (await lightIfDark(bot)) torches++;
         await holdPickaxe(bot);

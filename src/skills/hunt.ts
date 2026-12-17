@@ -432,6 +432,14 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
         if (e.name === 'enderman' && !gazePulled.has(e.id) && now - engagedSince.get(e.id)! > 10000) {
           if (await tryGazePull(e)) continue;
+          if (e.position.distanceTo(bot.entity.position) > SWING_REACH + 2) {
+            ignored.set(e.id, now + IGNORE_MS);
+            engagedSince.delete(e.id);
+            giveUpsSinceKill++;
+            ctx.log(`[hunt] giving up on enderman ${e.id} after gaze pull failed to close gap`);
+            if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
+            continue;
+          }
         }
         if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
           if (await tryGazePull(e)) continue;
