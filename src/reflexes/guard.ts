@@ -335,8 +335,8 @@ const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindi
 export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number): void {
   const d = target.position.distanceTo(bot.entity.position);
   const since = Date.now() - lastSwing;
-  // Wither skeletons hit hard and apply Wither II: keep the shield raised right up until the swing tick instead of dropping 170 ms early.
-  const dropBefore = target.name === 'wither_skeleton' ? 0 : 70;
+  // Wither skeletons and endermen hit hard: keep the shield raised right up until the swing tick instead of dropping 70 ms early.
+  const dropBefore = target.name === 'wither_skeleton' || target.name === 'enderman' ? 0 : 70;
   setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 50 && since < swingMs - dropBefore);
 }
 
@@ -628,7 +628,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing. At arm's
     // length from a hard hitter, up between swings.
     const hasShieldNow = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-    const swingMs = target.name === 'wither_skeleton' && hasShieldNow ? 950 : 650;
+    const swingMs = (target.name === 'wither_skeleton' || target.name === 'enderman') && hasShieldNow ? 950 : 650;
     if (d > 3) setShield(bot, shouldShieldApproaching(target.name, d, archerAiming(bot)));
     else shieldBetweenSwings(bot, target, lastSwing, swingMs);
     if (d > 3) {
@@ -637,7 +637,12 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
       const creeperInPath = Object.values(bot.entities).some(
         (e) => e !== bot.entity && e.name === 'creeper' && (e as any).isValid !== false && e.position && e.position.distanceTo(target.position) < 4.5 && e.position.distanceTo(bot.entity.position) < 6
       );
-      if (dropAhead(bot, toward.x, toward.z) || creeperInPath) {
+      const towardLen = Math.hypot(toward.x, toward.z) || 1;
+      const stepOutOfRoof =
+        target.name === 'enderman' &&
+        bot.blockAt(bot.entity.position.offset(0, 2, 0))?.boundingBox === 'block' &&
+        bot.blockAt(bot.entity.position.offset((toward.x / towardLen) * 1.1, 2, (toward.z / towardLen) * 1.1))?.boundingBox !== 'block';
+      if (stepOutOfRoof || dropAhead(bot, toward.x, toward.z) || creeperInPath) {
         // A ledge or a creeper between the bot and the mob: let it come or let guard/flee handle the creeper.
         bot.setControlState('forward', false);
         bot.setControlState('sprint', false);

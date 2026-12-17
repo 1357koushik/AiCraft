@@ -6,13 +6,15 @@ import { updatePathfinderMovements } from '../actions/techniques.js';
 import { body } from '../reflexes/body.js';
 import { HOSTILE, bestWeaponInHand, creeperFusing, lowerShield, shieldBetweenSwings } from '../reflexes/guard.js';
 import { lootTableItems } from '../knowledge/harvest.js';
-import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
+import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
 import { dropJunk } from './junk.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, goTo, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
 import { hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
 import { equipItem } from './equip.js';
+import { placeSkill } from './place.js';
+import { equipFastest } from './dig_stairs.js';
 
 /**
  * hunt: kill passive farm animals for what they drop (beef, porkchop, mutton, chicken, rabbit, leather, feathers...).
@@ -230,6 +232,110 @@ function heldCount(bot: Bot, item: string): number {
  */
 const HUNT_MIN_HEALTH = 16;
 
+const CANOPY_BLOCKS = ['netherrack', 'cobblestone', 'dirt', 'cobbled_deepslate', 'basalt', 'blackstone', 'soul_sand', 'soul_soil'];
+
+function pickCanopyBlock(bot: Bot): string | null {
+  for (const name of CANOPY_BLOCKS) {
+    if (bot.inventory.items().some((i) => i.name === name && i.count > 0)) return name;
+  }
+  return null;
+}
+
+function isEndermanCanopyValid(bot: any, c: Vec3): boolean {
+  if (typeof bot.blockAt !== 'function') return false;
+  const roof = bot.blockAt(c.offset(0, 2, 0));
+  if (roof?.boundingBox !== 'block') return false;
+  const floor = bot.blockAt(c.offset(0, -1, 0));
+  if (floor?.boundingBox !== 'block') return false;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (bot.blockAt(c.offset(dx, 2, dz))?.boundingBox !== 'block') return false;
+  }
+  return true;
+}
+
+/**
+ * Builds a 2-block-tall 3x3 overhead canopy over a flat spot when hunting Endermen: Endermen (2.9 blocks tall) cannot
+ * walk under y+2 blocks and stop outside reach while the bot swings safely from center.
+ */
+async function buildEndermanCanopy(ctx: SkillContext): Promise<Vec3 | null> {
+  const bot: any = ctx.bot;
+  if (typeof bot.blockAt !== 'function' || typeof bot.placeBlock !== 'function') return null;
+  const totalBlocks = bot.inventory.items().filter((i: any) => CANOPY_BLOCKS.includes(i.name)).reduce((s: number, i: any) => s + i.count, 0);
+  if (totalBlocks < 11) return null;
+  const me = bot.entity.position.floored();
+  const isFlatCanopySpot = (cx: number, cy: number, cz: number): boolean => {
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const floor = bot.blockAt(new Vec3(cx + dx, cy - 1, cz + dz));
+        if (!floor || floor.boundingBox !== 'block' || /lava|fire|magma/.test(floor.name ?? '')) return false;
+        for (let dy = 0; dy <= 2; dy++) {
+          const b = bot.blockAt(new Vec3(cx + dx, cy + dy, cz + dz));
+          if (b && (b.boundingBox === 'block' || /lava|fire/.test(b.name ?? ''))) return false;
+        }
+      }
+    }
+    return true;
+  };
+  let spot: Vec3 | null = null;
+  let bestD = Infinity;
+  for (let dx = -5; dx <= 5; dx++) {
+    for (let dz = -5; dz <= 5; dz++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const d = Math.hypot(dx, dz);
+        if (d < bestD && isFlatCanopySpot(me.x + dx, me.y + dy, me.z + dz)) {
+          bestD = d;
+          spot = new Vec3(me.x + dx, me.y + dy, me.z + dz);
+        }
+      }
+    }
+  }
+  if (!spot) return null;
+  const g = await goTo(ctx, new goals.GoalBlock(spot.x, spot.y, spot.z), () => bot.entity.position.distanceTo(spot!.offset(0.5, 0, 0.5)), 3500, false);
+  if (!g.ok && bot.entity.position.distanceTo(spot.offset(0.5, 0, 0.5)) > 0.9) return null;
+  let postDir: [number, number] | null = null;
+  for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as Array<[number, number]>) {
+    let ok = true;
+    for (let dy = 0; dy <= 2; dy++) {
+      if (ctx.signal.aborted) return null;
+      const pos = spot.offset(ox, dy, oz);
+      if (bot.blockAt(pos)?.boundingBox === 'block') continue;
+      const blk = pickCanopyBlock(bot);
+      if (!blk) { ok = false; break; }
+      const r = await runSkill(placeSkill, ctx, { item: blk, x: pos.x, y: pos.y, z: pos.z });
+      if (r.status !== 'done') { ok = false; break; }
+    }
+    if (ok) {
+      postDir = [ox, oz];
+      break;
+    }
+  }
+  if (!postDir) return null;
+  const roofOrder: Array<[number, number]> = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  for (let pass = 0; pass < 3 && !ctx.signal.aborted; pass++) {
+    for (const [dx, dz] of roofOrder) {
+      const pos = spot.offset(dx, 2, dz);
+      if (bot.blockAt(pos)?.boundingBox === 'block') continue;
+      const blk = pickCanopyBlock(bot);
+      if (!blk) break;
+      await runSkill(placeSkill, ctx, { item: blk, x: pos.x, y: pos.y, z: pos.z });
+    }
+  }
+  // Open the temporary support post so all four sides around the canopy are clear up to the edge.
+  for (const dy of [1, 0]) {
+    if (ctx.signal.aborted) break;
+    const postBlk = bot.blockAt(spot.offset(postDir[0], dy, postDir[1]));
+    if (postBlk && postBlk.boundingBox === 'block') {
+      try {
+        await equipFastest(bot, postBlk);
+        await bot.dig(postBlk, true);
+      } catch { /* ignore */ }
+    }
+  }
+  if (!isEndermanCanopyValid(bot, spot)) return null;
+  ctx.log(`[hunt] built 3x3 enderman canopy at ${spot.x} ${spot.y} ${spot.z}`);
+  return spot;
+}
+
 export const huntSkill: SkillDefinition<HuntArgs> = {
   name: 'hunt',
   summary:
@@ -299,6 +405,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     const ignored = new Map<number, number>();
     const engagedSince = new Map<number, number>();
     const gazePulled = new Set<number>();
+    let canopyCenter: Vec3 | null = null;
+    let canopyTried = false;
     let lastSwing = 0;
     let backoffUntil = 0;
     let goalFor: number | null = null;
@@ -358,6 +466,10 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       while (pending.length && !ctx.signal.aborted) {
         if (args.item && (bot.health ?? 20) < HUNT_MIN_HEALTH) {
           pending.length = 0;
+          break;
+        }
+        // Wait to step outside a protective enderman canopy until no aggressive enderman is right outside it.
+        if (canopyCenter && Object.values(bot.entities ?? {}).some((mob: any) => mob?.name === 'enderman' && mob.isValid !== false && mob.position?.distanceTo(bot.entity.position) <= 5)) {
           break;
         }
         const at = pending.shift()!;
@@ -429,8 +541,16 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         }
         noneSeenSince = null;
         const e = c.targets[0];
+        if (args.item === 'ender_pearl' && e.name === 'enderman' && !canopyTried) {
+          canopyTried = true;
+          canopyCenter = await buildEndermanCanopy(ctx);
+        }
+        const underCanopy = Boolean(canopyCenter && isEndermanCanopyValid(bot, canopyCenter));
+        if (underCanopy && canopyCenter && e.name === 'enderman' && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 0.7 && bot.entity.position.distanceTo(canopyCenter) <= 8) {
+          await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
+        }
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
-        if (e.name === 'enderman' && !gazePulled.has(e.id) && now - engagedSince.get(e.id)! > 2500) {
+        if (e.name === 'enderman' && !gazePulled.has(e.id) && (underCanopy || now - engagedSince.get(e.id)! > 2500)) {
           const pull = await tryGazePull(e);
           if (pull === 'pulled') continue;
           if (pull === 'no_progress' && e.position.distanceTo(bot.entity.position) > 12) {
@@ -442,12 +562,12 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             continue;
           }
         }
-        if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
+        if (now - engagedSince.get(e.id)! > (underCanopy && e.name === 'enderman' ? 12000 : FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
           if ((await tryGazePull(e)) === 'pulled') continue;
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
           giveUpsSinceKill++;
-          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${(FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS) / 1000} s`);
+          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${(underCanopy && e.name === 'enderman' ? 12 : (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS) / 1000)} s`);
           if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
           continue;
         }
@@ -483,6 +603,14 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           continue;
         }
         if (d > SWING_REACH) {
+          // Under an Enderman canopy: stay protected inside and pull/stare rather than walking out to open terrain.
+          if (underCanopy && e.name === 'enderman') {
+            stopPathfinder(ctx.bot);
+            goalFor = null;
+            await bot.lookAt(endermanEyePoint(e, bot.entity.position), true).catch(() => undefined);
+            await sleep(180);
+            continue;
+          }
           if (!(bot.pathfinder.goal && goalFor === e.id)) {
             bot.pathfinder.setGoal(new goals.GoalFollow(e, 1.5), true);
             goalFor = e.id;
@@ -528,11 +656,13 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         goalFor = null;
         await bestWeaponInHand(ctx.bot);
         await bot.lookAt(meleeAimPoint(e), true);
-        if (!body.reflexActive) shieldBetweenSwings(ctx.bot, e, lastSwing, SWING_MS);
-        if (Date.now() - lastSwing >= SWING_MS && e.isValid !== false && !body.reflexActive && e.position.distanceTo(bot.entity.position) <= SWING_REACH + 0.5) {
-          shieldBetweenSwings(ctx.bot, e, Date.now() - SWING_MS, SWING_MS);
+        const meleeCooldown = e.name === 'enderman' && (bot.inventory?.slots as any[])?.[45]?.name === 'shield' ? 950 : SWING_MS;
+        if (!body.reflexActive) shieldBetweenSwings(ctx.bot, e, lastSwing, meleeCooldown);
+        if (Date.now() - lastSwing >= meleeCooldown && e.isValid !== false && !body.reflexActive && e.position.distanceTo(bot.entity.position) <= SWING_REACH + 0.5) {
+          shieldBetweenSwings(ctx.bot, e, Date.now() - meleeCooldown, meleeCooldown);
           bot.attack(e);
           lastSwing = Date.now();
+          shieldBetweenSwings(ctx.bot, e, lastSwing - 60, meleeCooldown);
         }
         await sleep(100);
       }
