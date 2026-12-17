@@ -800,7 +800,7 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
     job.evidence.push(`skipped healing ${where}: no edible food left (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0})`);
     return;
   }
-  if ((bot.food ?? 20) < 18 && hasEdibleFood(bot)) {
+  if ((bot.food ?? 20) < 20 && hasEdibleFood(bot)) {
     await runSkill(eatSkill, job.ctx, {});
   }
   const nether = String((bot as any).game?.dimension ?? '').includes('nether');
@@ -814,7 +814,7 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
   const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: below, open_after: true });
   let note = `shelter ${sh.status}`;
   if ((bot.health ?? 20) < below) {
-    if ((bot.food ?? 20) < 18 && hasEdibleFood(bot)) {
+    if ((bot.food ?? 20) < 20 && hasEdibleFood(bot)) {
       await runSkill(eatSkill, job.ctx, {});
     }
     if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20) && !hasEdibleFood(bot)) {
