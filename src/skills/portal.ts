@@ -473,6 +473,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           }
         }
         await runSkill(descendSkill, ctx, { y: Math.floor(portal.position.y), useBest: true });
+        // If descend failed (e.g. out of pickaxes on netherrack or at a sheer cliff lip), staircase down 12m into solid
+        // rock along one cardinal direction before turning back toward the portal at its level.
+        for (const [dx, dz] of [[12, 0], [-12, 0], [0, 12], [0, -12]]) {
+          if (inPortal() || body.reflexActive || ctx.signal.aborted || bot.entity.position.y <= portal.position.y + 3) break;
+          await tunnelToward(ctx, { x: portal.position.x + dx, y: Math.floor(portal.position.y), z: portal.position.z + dz }, 2, 32);
+        }
       }
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.y < portal.position.y - 3) {
         for (const to of [{ x: portal.position.x, z: portal.position.z }, { x: bot.entity.position.x + 64, z: bot.entity.position.z }, { x: bot.entity.position.x - 64, z: bot.entity.position.z }]) {
