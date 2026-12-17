@@ -549,7 +549,7 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
  */
 export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-  if (hasShield && (target.name === 'wither_skeleton' || target.name === 'enderman') && !isCornered()) {
+  if (hasShield && (target.name === 'wither_skeleton' || target.name === 'enderman' || target.name === 'piglin') && !isCornered()) {
     const closeHard = Object.values(bot.entities ?? {}).some(
       (e) => e !== bot.entity && e !== target && e?.position && (e as any).isValid !== false && HARD_HITTERS.test(e.name ?? '') && e.position.distanceTo(bot.entity.position) <= 6,
     );
@@ -560,14 +560,14 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
 }
 
 /**
- * Health at which the flee reflex retreats from `from` (0 for blazes/ghasts/shielded wither_skeletons & endermen, else
+ * Health at which the flee reflex retreats from `from` (0 for blazes/ghasts/shielded wither_skeletons, endermen & piglins, else
  * at least 6 and matching fightBreakHealth so there is no gap where fight breaks off at 10/12 while flee waits for 6).
  * Turning unshielded to run from a wither skeleton in a fortress corridor gets the bot stabbed in the back (seed 20261109).
  */
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
   if (!from || isCornered() || /^(blaze|ghast|enderman)$/.test(from.name ?? '')) return 0;
-  if (from.name === 'wither_skeleton' && hasShield && effectiveFightBreakHealth(bot, from) === 0 && fightBreakHealth(bot, from) === 0) return 0;
+  if ((from.name === 'wither_skeleton' || from.name === 'piglin') && hasShield && effectiveFightBreakHealth(bot, from) === 0 && fightBreakHealth(bot, from) === 0) return 0;
   return Math.max(6, fightBreakHealth(bot, from));
 }
 
