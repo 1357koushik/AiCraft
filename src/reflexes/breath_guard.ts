@@ -402,15 +402,23 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       } catch {
         // nothing to stop
       }
+      const startPos = bot.entity.position.clone();
       await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
       bot.setControlState('forward', true);
       bot.setControlState('sprint', true);
-      const until = Date.now() + 900;
+      const until = Date.now() + 600;
       while (Date.now() < until) {
         await new Promise((r) => setTimeout(r, 50));
-        bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
         const p = bot.entity.position;
-        if ([0.6, 1.2].some((s) => noFloorColumn(blockAt, p.x + dir.x * s, p.y, p.z + dir.z * s, 3))) break;
+        if (Math.hypot(p.x - startPos.x, p.z - startPos.z) >= 2.6) break;
+        if ([0.6, 1.2, 1.8].some((s) => noFloorColumn(blockAt, p.x + dir.x * s, p.y, p.z + dir.z * s, 3))) {
+          if (bot.entity?.onGround && (bot.entity as any).velocity) {
+            (bot.entity as any).velocity.x = 0;
+            (bot.entity as any).velocity.z = 0;
+          }
+          break;
+        }
+        bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
       }
     } finally {
       bot.clearControlStates();
