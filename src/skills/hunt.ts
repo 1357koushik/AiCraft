@@ -328,16 +328,16 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       stopPathfinder(ctx.bot);
       goalFor = null;
       const before = e.position.distanceTo(bot.entity.position);
-      const until = Date.now() + 1800;
+      const until = Date.now() + 2200;
       while (Date.now() < until && !ctx.signal.aborted && !body.reflexActive && e.isValid !== false) {
-        if (e.position.distanceTo(bot.entity.position) <= SWING_REACH + 1.5) break;
+        if (e.position.distanceTo(bot.entity.position) <= SWING_REACH + 3) break;
         await bot.lookAt(endermanEyePoint(e, bot.entity.position), true);
         await sleep(180);
       }
       const after = e.position.distanceTo(bot.entity.position);
       ctx.log(`[hunt] gaze-pulled enderman ${e.id} (${before.toFixed(1)}m -> ${after.toFixed(1)}m)`);
-      // Only keep chasing this enderman if staring actually pulled it meaningfully closer or into reach.
-      if (after > before - 2 && after > SWING_REACH + 2) return false;
+      // Only keep chasing this enderman if staring actually pulled it meaningfully closer or close by.
+      if (after > before - 1.5 && after > SWING_REACH + 4) return false;
       engagedSince.set(e.id, Date.now());
       return true;
     };
@@ -432,7 +432,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
         if (e.name === 'enderman' && !gazePulled.has(e.id) && now - engagedSince.get(e.id)! > 10000) {
           if (await tryGazePull(e)) continue;
-          if (e.position.distanceTo(bot.entity.position) > SWING_REACH + 2) {
+          if (e.position.distanceTo(bot.entity.position) > 10) {
             ignored.set(e.id, now + IGNORE_MS);
             engagedSince.delete(e.id);
             giveUpsSinceKill++;

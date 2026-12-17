@@ -229,6 +229,7 @@ async function clearCell(bot: Bot, pos: Vec3, signal: AbortSignal): Promise<bool
     if (isLiquid(b.name)) return false;
     if (b.boundingBox !== 'block') return true;
     try {
+      await holdPickaxe(bot);
       await bot.dig(b, true);
     } catch {
       return false;

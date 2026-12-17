@@ -567,9 +567,10 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
   if (!from || isCornered() || /^(blaze|ghast|enderman)$/.test(from.name ?? '')) return 0;
-  // Never turn unshielded to run while an enderman is also in melee/aggro range beside us (seed 42 stage 5).
+  // Never turn unshielded to run from another mob while an enderman is beside us, unless a hoglin/brute requires immediate retreat.
   if (
     hasShield &&
+    !/^(hoglin|zoglin|piglin_brute)$/.test(from.name ?? '') &&
     bot.entity?.position &&
     Object.values(bot.entities ?? {}).some(
       (e: any) => e !== bot.entity && e?.isValid !== false && e?.name === 'enderman' && e.position?.distanceTo(bot.entity.position) <= 8,
@@ -1215,6 +1216,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             ? Date.now()
             : Date.now() - 18000;
         onEvent({ reflex: 'pillar', detail: `${from!.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
+        if (r.status !== 'success' && from?.position) {
+          await moveAwayFrom(bot, from.position, 2500, () => from!.isValid === false || from!.position.distanceTo(bot.entity.position) > 12);
+        }
       });
       return;
     }

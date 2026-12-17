@@ -1339,7 +1339,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const clearSpawnerDoorwayMob = async (doorLow: { x: number; y: number; z: number }): Promise<boolean> => {
     const doorCenter = new Vec3(doorLow.x + 0.5, doorLow.y + 0.9, doorLow.z + 0.5);
     let cleared = false;
-    for (let hit = 0; hit < 3 && !job.ctx.signal.aborted; hit++) {
+    for (let hit = 0; hit < 5 && !job.ctx.signal.aborted; hit++) {
       const intruder = (Object.values(bot.entities ?? {}) as any[]).find(
         (e) =>
           e &&
@@ -1381,10 +1381,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 2500, false);
       }
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
+      // Clear any blaze overlapping the spawner cell or doorway before holding fight off while placing blocks.
+      await clearSpawnerDoorwayMob(spawnerSlot.cell);
+      await clearSpawnerDoorwayMob(doorLow);
       const prevHold = body.holdFight;
       body.holdFight = true;
       try {
-        // Clear any blaze chasing into the doorway and seal the doorway blocks first before checking back/side walls.
         await clearSpawnerDoorwayMob(doorLow);
         const needed = [...doorBlocks, ...spawnerSlot.blocks];
         for (let pass = 0; pass < 3; pass++) {
@@ -1412,6 +1414,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const sealed = wallAndRoof.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
         if (!sealed) return false;
         note(`sealed spawner cell doorway at ${doorLow.x} ${doorLow.y} ${doorLow.z} to heal`);
+        if ((bot.food ?? 20) < 20 && hasEdibleFood(bot) && !job.ctx.signal.aborted) {
+          await runSkill(eatSkill, job.ctx, {});
+        }
         const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
         note(`rested inside spawner cell: ${rest.message}`);
         for (const b of [doorHigh, doorLow]) {
@@ -1664,6 +1669,10 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   };
   const deepY = descentTarget(way.blocks[0], Math.floor(bot.entity.position.y), oreY());
   if (deepY !== null) {
+    const dropLevels = Math.floor(bot.entity.position.y) - deepY;
+    if (dropLevels > 24 && held(bot, ['stick']) < 8) {
+      await acquire(job, 'stick', 8 - held(bot, ['stick'])).catch(() => undefined);
+    }
     const down = await step(job, `dig down to y ${deepY}`, descendSkill, { y: deepY });
     if (down.status !== 'done') throw new ObtainStop(`Could not dig down to ${way.blocks[0]} level: ${down.message}`, down.cause ?? 'unknown', down.fix);
     near = nearBlock();
