@@ -50,6 +50,9 @@ describe('digging a staircase up and out', () => {
     expect('floor' in turned && turned.floor).toEqual({ x: 0, y: 0, z: -1 });
     const wet = turningStairStep(world({ ...pocket, '0,3,0': { name: 'water', boundingBox: 'empty' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 });
     expect(wet).toMatchObject({ unsafe: expect.stringMatching(/every way up: water/) });
+    const wetEscape = turningStairStep(world({ ...pocket, '0,3,0': { name: 'water', boundingBox: 'empty' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 }, true);
+    expect('floor' in wetEscape && wetEscape.floor).toEqual({ x: -1, y: 0, z: 0 });
+    expect(stairStep(world({ ...pocket, '-2,1,0': { name: 'lava', boundingBox: 'empty' } }), { x: 0, y: 0, z: 0 }, { dx: -1, dz: 0 }, true)).toMatchObject({ unsafe: expect.stringMatching(/lava/) });
   });
 });
 
@@ -96,6 +99,11 @@ describe('dry stands', () => {
     const first = stands[0];
     // Not in the pool nor next to it.
     expect(first.x < -1 || first.x > 4).toBe(true);
+    // Custom maxDy locates a dry ledge 5 blocks overhead when lower headroom is flooded.
+    const floodedCave = (x: number, y: number) =>
+      y >= 15 && x >= 3 ? (y === 15 ? { name: 'stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }) : { name: 'water', boundingBox: 'empty' };
+    expect(dryStands(floodedCave, { x: 0, y: 10, z: 0 }, 6)).toHaveLength(0);
+    expect(dryStands(floodedCave, { x: 0, y: 10, z: 0 }, 6, -2, 8).length).toBeGreaterThan(0);
   });
 });
 

@@ -47,8 +47,9 @@ export function stepToward(from: { x: number; z: number }, to: { x: number; z: n
  * and head cells of the step. Null with a reason when the step is unsafe: a liquid next to a cell to open, a falling
  * block above one, or a block that cannot be broken.
  */
-export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }): { clear: Cell[]; floor: Cell } | { unsafe: string } {
+export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }, allowWater = false): { clear: Cell[]; floor: Cell } | { unsafe: string } {
   const n = { x: at.x + d.dx, z: at.z + d.dz };
+  const hazard = allowWater ? LAVA : LIQUID;
   const clear: Cell[] = [
     { x: at.x, y: at.y + 2, z: at.z },
     { x: n.x, y: at.y + 1, z: n.z },
@@ -60,7 +61,7 @@ export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: num
     if (b && UNBREAKABLE.test(b.name)) return { unsafe: `${b.name} at ${c.x} ${c.y} ${c.z}` };
     for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
       const nb = blockAt(c.x + ox, c.y + oy, c.z + oz);
-      if (nb && LIQUID.test(nb.name)) return { unsafe: `${nb.name} next to ${c.x} ${c.y} ${c.z}` };
+      if (nb && hazard.test(nb.name)) return { unsafe: `${nb.name} next to ${c.x} ${c.y} ${c.z}` };
     }
     const above = blockAt(c.x, c.y + 1, c.z);
     if (above && FALLING.test(above.name) && isSolid(b)) return { unsafe: `${above.name} would fall from ${c.x} ${c.y + 1} ${c.z}` };
@@ -73,14 +74,14 @@ export function stairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: num
  * stopped seed 7's climb from a cave at y 27, 38 and 54 on water or gravel beside one cell, and the bot went looking
  * for food through the caves instead, where a skeleton killed it.
  */
-export function turningStairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }): { clear: Cell[]; floor: Cell } | { unsafe: string } {
+export function turningStairStep(blockAt: BlockAtFn, at: Cell, d: { dx: number; dz: number }, allowWater = false): { clear: Cell[]; floor: Cell } | { unsafe: string } {
   const order = [d, { dx: -d.dz, dz: d.dx }, { dx: d.dz, dz: -d.dx }, { dx: -d.dx, dz: -d.dz }];
   let first: { unsafe: string } | null = null;
   // Safe steps, best floor first: a solid one, then an open one a block can be placed against, then any. Seed 7's
   // climbs from y 1 all stopped on a step over a cave with nothing beside it to place against, in every direction tried.
   const safe: Array<{ clear: Cell[]; floor: Cell; rank: number }> = [];
   for (const h of order) {
-    const p = stairStep(blockAt, at, h);
+    const p = stairStep(blockAt, at, h, allowWater);
     if ('unsafe' in p) {
       first ??= p;
       continue;
@@ -125,7 +126,7 @@ export function skyAbove(blockAt: BlockAtFn, at: Cell, top = 320): boolean {
  * Digs a staircase up toward `toward` until open air is above the head (`sky`: open sky, not just a cave's headroom),
  * at most `maxSteps` steps.
  */
-export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false, allowWater = false): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
@@ -134,7 +135,7 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     const at = feet();
     if (sky ? skyAbove(blockAt, at) : openAbove(blockAt, at)) return { steps, stop: 'open' };
-    const plan = turningStairStep(blockAt, at, stepToward(at, toward));
+    const plan = turningStairStep(blockAt, at, stepToward(at, toward), allowWater);
     if ('unsafe' in plan) return { steps, stop: 'unsafe', detail: plan.unsafe };
     for (const c of plan.clear) {
       const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
@@ -147,11 +148,16 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
       }
     }
     // The step itself must hold the bot: fill it when it is open (a cave below).
-    if (!isSolid(blockAt(plan.floor.x, plan.floor.y, plan.floor.z))) {
+    const floorBlock = blockAt(plan.floor.x, plan.floor.y, plan.floor.z);
+    if (!isSolid(floorBlock)) {
+      const wetFloor = Boolean(allowWater && floorBlock && LIQUID.test(floorBlock.name) && !LAVA.test(floorBlock.name));
       const block = pickBridgeBlock(bagCounts(bot));
-      if (!block) return { steps, stop: 'stuck', detail: 'the step is open and there is no block to fill it' };
-      const r = await runSkill(placeSkill, ctx, { item: block, x: plan.floor.x, y: plan.floor.y, z: plan.floor.z });
-      if (r.status !== 'done') return { steps, stop: 'stuck', detail: `could not fill the step: ${r.message}` };
+      if (!block) {
+        if (!wetFloor) return { steps, stop: 'stuck', detail: 'the step is open and there is no block to fill it' };
+      } else {
+        const r = await runSkill(placeSkill, ctx, { item: block, x: plan.floor.x, y: plan.floor.y, z: plan.floor.z });
+        if (r.status !== 'done' && !wetFloor) return { steps, stop: 'stuck', detail: `could not fill the step: ${r.message}` };
+      }
     }
     // Climb onto the step (a second jump when the first one bumped the edge).
     const dest = new Vec3(plan.floor.x + 0.5, plan.floor.y + 1, plan.floor.z + 0.5);
@@ -401,11 +407,11 @@ function wetAt(blockAt: BlockAtFn, c: Cell): boolean {
  * Every digger refuses to cut next to water; stage 3 on seed 7 began in the cave pool stage 2 filled its bucket from, and
  * its tunnel, stairs and branch-mining all stopped at their first step.
  */
-export function dryStands(blockAt: BlockAtFn, feet: Cell, radius = 8): Cell[] {
+export function dryStands(blockAt: BlockAtFn, feet: Cell, radius = 8, minDy = -2, maxDy = 3): Cell[] {
   const out: Array<Cell & { d: number }> = [];
   for (let dx = -radius; dx <= radius; dx++)
     for (let dz = -radius; dz <= radius; dz++)
-      for (let dy = -2; dy <= 3; dy++) {
+      for (let dy = minDy; dy <= maxDy; dy++) {
         const c = { x: feet.x + dx, y: feet.y + dy, z: feet.z + dz };
         const floor = blockAt(c.x, c.y - 1, c.z);
         const a = blockAt(c.x, c.y, c.z);
@@ -417,20 +423,31 @@ export function dryStands(blockAt: BlockAtFn, feet: Cell, radius = 8): Cell[] {
   return out.sort((p, q) => p.d - q.d).map(({ x, y, z }) => ({ x, y, z }));
 }
 
-/** Moves the bot off liquid-touching ground to the nearest dry stand (digging if it must); true when dry. */
+/** Moves the bot off liquid-touching ground to the nearest dry stand (digging or climbing out if submerged); true when dry. */
 export async function leaveWater(ctx: SkillContext, radius = 14): Promise<boolean> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
   const dry = () => !wetAt(blockAt, feet()) && !wetAt(blockAt, { ...feet(), y: feet().y + 1 });
   if (dry()) return true;
-  for (const c of dryStands(blockAt, feet(), radius).slice(0, 5)) {
-    if (ctx.signal.aborted) return false;
-    const target = new Vec3(c.x + 0.5, c.y, c.z + 0.5);
-    // Swimming allowed: from inside water a walk that avoids it has no way out (seed 20261109 floated on an underground
-    // lake and every walk out said "no path").
-    await goTo(ctx, new goals.GoalBlock(c.x, c.y, c.z), () => bot.entity.position.distanceTo(target), 10000, true, undefined, true);
-    if (dry()) return true;
+  const tryStands = async (stands: Cell[]): Promise<boolean> => {
+    for (const c of stands.slice(0, 5)) {
+      if (ctx.signal.aborted) return false;
+      const target = new Vec3(c.x + 0.5, c.y, c.z + 0.5);
+      // Swimming allowed: from inside water a walk that avoids it has no way out (seed 20261109 floated on an underground
+      // lake and every walk out said "no path").
+      await goTo(ctx, new goals.GoalBlock(c.x, c.y, c.z), () => bot.entity.position.distanceTo(target), 10000, true, undefined, true);
+      if (dry()) return true;
+    }
+    return false;
+  };
+  if (await tryStands(dryStands(blockAt, feet(), radius))) return true;
+  // Flooded cave pocket: also check higher dry ledges (dy up to +8) and, if still roofed under rock, dig stairs out.
+  if (!ctx.signal.aborted && await tryStands(dryStands(blockAt, feet(), radius, -2, 8))) return true;
+  for (const [dx, dz] of [[24, 0], [0, 24]]) {
+    if (ctx.signal.aborted || dry() || skyAbove(blockAt, feet())) break;
+    const f = feet();
+    await digStairsUp(ctx, { x: f.x + dx, z: f.z + dz }, 24, true, true);
   }
   return dry();
 }

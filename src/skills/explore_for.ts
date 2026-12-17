@@ -8,7 +8,7 @@ import { restSkill } from './rest.js';
 import { shelterSkill } from './shelter.js';
 import { goTo, setWalkFloor, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
-import { digStairsUp, skyAbove, tunnelToward } from './dig_stairs.js';
+import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 
 /**
@@ -401,7 +401,13 @@ export async function walkXZ(ctx: SkillContext, walk: Walk, x: number, z: number
       if (!r.ok && (r.reason === 'stuck' || r.reason === 'no_path') && !ctx.signal.aborted && !stoppedEarly && !dim.includes('nether')) {
         const before = bot.entity.position.clone();
         if ((bot.entity as any).isInWater) {
-          await stepOffByHand(bot, wx, wz);
+          await leaveWater(ctx, 14);
+          if ((bot.entity as any).isInWater && !ctx.signal.aborted) await stepOffByHand(bot, wx, wz);
+          const feetW = { x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) };
+          const blockAtW = (bx: number, by: number, bz: number) => bot.blockAt(new Vec3(bx, by, bz)) as any;
+          if ((bot.entity as any).isInWater && !skyAbove(blockAtW, feetW) && !ctx.signal.aborted) {
+            await digStairsUp(ctx, { x: Math.floor(wx), z: Math.floor(wz) }, 24, true, true);
+          }
           ctx.log(`[explore_for] swam/stepped off by hand in water to ${bot.entity.position.floored()}`);
         } else {
           ctx.log(`[explore_for] walk to ${Math.floor(wx)} ${Math.floor(wz)} failed (${r.reason}); trying again, digging where it must`);
