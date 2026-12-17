@@ -1378,7 +1378,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     body.holdCover = true;
     try {
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 2500, false);
+        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 3500, true);
       }
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
       // Clear any blaze overlapping the spawner cell or doorway before holding fight off while placing blocks.
@@ -1395,7 +1395,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
             const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
             if (cur && (cur as any).boundingBox === 'block') continue;
             if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-              await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 2500, false);
+              await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 3000, true);
             }
             await centerInCell(bot, spawnerSlot.cell);
             const itemName = pickBridgeBlock(bagCounts(bot));
@@ -1455,11 +1455,48 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         note(`stepped back from spawner (${label}) to ${back.pos.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
       }
     }
-    const sh = await runShelterSolid();
+    const ensureSolidFoot = async () => {
+      const f = bot.entity.position.floored();
+      if ((bot.blockAt(f.offset(0, -1, 0)) as any)?.boundingBox === 'block') return;
+      const solidSpot = bot.findBlock({
+        matching: (b: any) => b.boundingBox === 'block' && !/magma|lava|fire/.test(b.name ?? ''),
+        maxDistance: 4,
+        useExtraInfo: (b: any) =>
+          (bot.blockAt(b.position.offset(0, 1, 0)) as any)?.boundingBox !== 'block' &&
+          (bot.blockAt(b.position.offset(0, 2, 0)) as any)?.boundingBox !== 'block',
+      });
+      if (solidSpot) {
+        const top = solidSpot.position.offset(0, 1, 0);
+        await goTo(job.ctx, new goals.GoalBlock(top.x, top.y, top.z), () => bot.entity.position.distanceTo(top.offset(0.5, 0, 0.5)), 2500, false);
+        await centerInCell(bot, top);
+      }
+    };
+    await ensureSolidFoot();
+    let sh = await runShelterSolid();
+    if (sh.status !== 'done') {
+      if (await sealAndHealAtSpawner()) return;
+      const back = pickSpawnerRetreat(bot, sp, fortressPath);
+      if (back) {
+        const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
+        note(`retreated after failed shelter (${label}) to ${back.pos.floored()}: ${g.ok ? 'arrived' : g.reason}`);
+        await ensureSolidFoot();
+        sh = await runShelterSolid();
+      }
+    }
     note(`${label} shelter: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
     if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
-      const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-      note(`rested by the spawner: ${rest.message}`);
+      const raiseShield = sh.status !== 'done' && (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+      if (raiseShield) {
+        try { bot.activateItem(true); } catch { /* ignore */ }
+      }
+      try {
+        const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+        note(`rested by the spawner: ${rest.message}`);
+      } finally {
+        if (raiseShield) {
+          try { bot.deactivateItem(); } catch { /* ignore */ }
+        }
+      }
       if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20) && !hasEdibleFood(bot)) {
         throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
       }
