@@ -478,7 +478,13 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   if (short > 0 && !job.ctx.signal.aborted && shouldSearchOverworldMushrooms(inNether, mushroomsNear(), anyMushroomNear(), held(bot, MEALS), dayOverworld)) {
     try {
       for (const m of ['brown_mushroom', 'red_mushroom']) if (held(bot, [m]) < short) await acquire(job, m, short - held(bot, [m]));
-      for (let i = 0; i < short && held(bot, MEALS) < target && !job.ctx.signal.aborted; i++) {
+    } catch (err) {
+      if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+      job.evidence.push(`mushroom foraging fell short: ${err.message}`);
+    }
+    try {
+      const pairs = Math.min(target - held(bot, MEALS), held(bot, ['brown_mushroom']), held(bot, ['red_mushroom']));
+      for (let i = 0; i < pairs && !job.ctx.signal.aborted; i++) {
         await acquire(job, 'mushroom_stew', 1);
         job.evidence.push('no animals: made a mushroom stew');
       }
@@ -769,9 +775,22 @@ export function forestFloorY(bot: any, tx: number, tz: number, maxDist = 48): nu
  * 20261109 on its way along the fortress (blazes, 8 health down to dead) and seed 42 on its way to the warped forest
  * (set alight on 6 health; water does not put fire out in the Nether).
  */
+function hasEdibleFood(bot: Bot): boolean {
+  return bot.inventory
+    .items()
+    .some((i) => COOKED_MEATS.includes(i.name) || /^(bread|baked_potato|cooked_|golden_carrot|golden_apple|enchanted_golden_apple|apple|carrot|mushroom_stew)/.test(i.name));
+}
+
 async function healIfLow(job: Job, below: number, where: string): Promise<void> {
   const bot = job.ctx.bot;
   if ((bot.health ?? 20) >= below || job.ctx.signal.aborted) return;
+  if ((bot.food ?? 20) < 18 && !hasEdibleFood(bot)) {
+    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+      throw new ObtainStop(`Out of food to heal ${where} (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting');
+    }
+    job.evidence.push(`skipped healing ${where}: no edible food left (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0})`);
+    return;
+  }
   const nether = String((bot as any).game?.dimension ?? '').includes('nether');
   if (nether && held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
     try {

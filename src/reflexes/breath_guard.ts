@@ -419,20 +419,21 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     }
   };
   /**
-   * A ghast's fireball within 4.5 blocks is hit back the way it came (one hit each): blocked, it still explodes at the
-   * bot and throws it, which off a Nether cliff is death. True when it swung.
+   * A ghast's fireball within 4.5 blocks is hit back the way it came: blocked on a shield, it still detonates at
+   * the bot, craters netherrack rims and throws the bot (seed 7 fell off y=72 to y=38 after blocking one).
    */
-  const deflected = new Set<number>();
+  const deflectAttemptAt = new Map<number, number>();
   const deflect = async (ball: any): Promise<boolean> => {
     const eye = bot.entity.position.offset(0, 1.6, 0);
-    if (deflected.has(ball.id) || ball.position.distanceTo(eye) > 6.5) return false;
-    deflected.add(ball.id);
-    if (deflected.size > 50) deflected.clear();
+    const now = Date.now();
+    if ((deflectAttemptAt.get(ball.id) ?? 0) + 150 > now || ball.position.distanceTo(eye) > 4.5) return false;
+    deflectAttemptAt.set(ball.id, now);
+    if (deflectAttemptAt.size > 50) deflectAttemptAt.clear();
     try {
       const dx = ball.position.x - eye.x;
       const dy = ball.position.y - eye.y;
       const dz = ball.position.z - eye.z;
-      void bot.look(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), true);
+      await bot.look(Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), true);
       try { bot.deactivateItem(); } catch { /* not raised */ }
       bot.attack(ball);
       if ((bot.inventory.slots as any[])[45]?.name === 'shield') bot.activateItem(true);
@@ -538,6 +539,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     running = true;
     body.takeover('breath');
     onEvent({ reflex: 'breath', detail: 'ghast fireball heading this way: blocking it with the shield' });
+    let dodged: { x: number; z: number; ball: any } | null = null;
     try {
       try {
         (bot as any).pathfinder?.setGoal?.(null);
@@ -551,13 +553,18 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       bot.activateItem(true);
       const until = Date.now() + 2000;
       while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
+        const inc = incomingFireball(bot, fireballSeen);
+        if (inc && (inc.x !== 0 || inc.z !== 0)) {
+          dodged = inc;
+          break;
+        }
         if (await deflect(ball)) continue;
         if (ball.position.distanceTo(bot.entity.position) > 8) {
           await bot.lookAt(ball.position, true).catch(() => undefined);
         }
         await new Promise((r) => setTimeout(r, 20));
       }
-      await new Promise((r) => setTimeout(r, 250));
+      if (!dodged) await new Promise((r) => setTimeout(r, 250));
     } finally {
       try {
         bot.deactivateItem();
@@ -568,6 +575,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       body.release('breath');
       running = false;
     }
+    if (dodged) return sidestep(dodged);
   };
   // Fire in the bot's own cells goes out with a punch. Stepping out needs a free cell beside it, and stage 4 on seed
   // 20261109 burned to death in a pocket it had dug, with fire in it and no free cell around.
