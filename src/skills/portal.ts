@@ -494,7 +494,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         await bot.lookAt(mid.offset(0, 1.6, 0), true);
         bot.setControlState('forward', true);
         const until = Date.now() + 2000;
-        while (Date.now() < until && !inPortal() && !body.reflexActive && !ctx.signal.aborted) await sleep(50);
+        while (Date.now() < until && !inPortal() && !body.reflexActive && !ctx.signal.aborted) {
+          // Jump over the 1-block obsidian frame base when the portal cell sits at y + 1 (seed 7 stuck at z=641.3).
+          const needStepUp = Math.floor(portal.position.y) > Math.floor(bot.entity.position.y);
+          bot.setControlState('jump', Boolean((bot.entity as any).isCollidedHorizontally || needStepUp));
+          await sleep(50);
+        }
         bot.clearControlStates();
       }
     };
