@@ -1639,13 +1639,15 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   if (item === 'ender_pearl') {
     const start = held(bot, [item]);
     let idleWalks = 0;
+    let forestStalls = 0;
     let skipNear: Vec3 | null = (r.status === 'failed' && /killed none/i.test(r.message ?? '')) ? bot.entity.position.clone() : null;
     for (let walk = 0; walk < 28 && idleWalks < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
       // Heal before moving on: a partial hunt or hoglin pillar reflex can leave the bot low, and walking off a pillar at 4 HP is fatal.
       await healIfLow(job, 18, 'while looking for endermen');
       let [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk % 12];
-      // In the Nether, stay in the warped forest: walk to its far side along a turning heading.
-      const inForest = inNether ? pickForestWalkTarget(bot, walk) : null;
+      // In the Nether, stay in the warped forest: walk to its far side along a turning heading, unless two consecutive
+      // walks toward the forest edge stalled at a chasm (then detour along open cardinal/diagonal headings first).
+      const inForest = inNether && forestStalls < 2 ? pickForestWalkTarget(bot, walk) : null;
       if (inForest) [dx, dz] = [inForest.x - bot.entity.position.x, inForest.z - bot.entity.position.z];
       const walkState = { walked: 0, last: null };
       const w = await walkXZ(job.ctx, walkState, bot.entity.position.x + dx, bot.entity.position.z + dz, 4, () =>
@@ -1671,8 +1673,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       if (!movedEnoughForEndermen(walkState.walked, tunnelSteps)) {
         idleWalks++;
+        if (inForest) forestStalls++;
         continue;
       }
+      forestStalls = 0;
       const left = need - (held(bot, [item]) - start);
       // Back to health before the next round: endermen hit hard, and one night of rounds back to back killed the bot
       // eight times. Sealed in and rested to 18, not just fed: seed 42 went back at 14.9 and an enderman took it to 3.6
