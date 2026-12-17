@@ -1327,26 +1327,31 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     note(`looked for a warped forest: ${found.status}${found.status === 'failed' ? ` (${found.message})` : ''}`);
   }
-  const clearSpawnerDoorwayMob = async (doorLow: { x: number; y: number; z: number }): Promise<void> => {
+  const clearSpawnerDoorwayMob = async (doorLow: { x: number; y: number; z: number }): Promise<boolean> => {
     const doorCenter = new Vec3(doorLow.x + 0.5, doorLow.y + 0.9, doorLow.z + 0.5);
-    const intruder = (Object.values(bot.entities ?? {}) as any[]).find(
-      (e) =>
-        e &&
-        e !== bot.entity &&
-        e.isValid !== false &&
-        HOSTILE.has(e.name ?? '') &&
-        e.position &&
-        e.position.distanceTo(doorCenter) <= 2.4,
-    );
-    if (!intruder) return;
-    await bestWeaponInHand(bot).catch(() => undefined);
-    await bot.lookAt(intruder.position.offset(0, (intruder.height ?? 1.8) * 0.5, 0), true).catch(() => undefined);
-    try {
-      bot.attack(intruder);
-    } catch {
-      // ignore if out of reach
+    let cleared = false;
+    for (let hit = 0; hit < 3 && !job.ctx.signal.aborted; hit++) {
+      const intruder = (Object.values(bot.entities ?? {}) as any[]).find(
+        (e) =>
+          e &&
+          e !== bot.entity &&
+          e.isValid !== false &&
+          HOSTILE.has(e.name ?? '') &&
+          e.position &&
+          e.position.distanceTo(doorCenter) <= 2.4,
+      );
+      if (!intruder) return cleared;
+      cleared = true;
+      await bestWeaponInHand(bot).catch(() => undefined);
+      await bot.lookAt(intruder.position.offset(0, (intruder.height ?? 1.8) * 0.5, 0), true).catch(() => undefined);
+      try {
+        bot.attack(intruder);
+      } catch {
+        // ignore if out of reach
+      }
+      await sleep(380);
     }
-    await sleep(180);
+    return cleared;
   };
   const sealAndHealAtSpawner = async (): Promise<boolean> => {
     if (!spawnerSlot) return false;
@@ -1355,20 +1360,20 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     const doorLow = { x: spawnerSlot.cell.x + spawnerSlot.openDir.dx, y: spawnerSlot.cell.y, z: spawnerSlot.cell.z + spawnerSlot.openDir.dz };
     const doorHigh = { x: doorLow.x, y: doorLow.y + 1, z: doorLow.z };
     const doorBlocks = [doorLow, doorHigh];
+    if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
+      await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
+    }
+    if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
+      await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
+    }
+    if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
     const prevHold = body.holdFight;
     body.holdFight = true;
     try {
-      if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
-      }
-      if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
-      }
-      if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
-      // Seal the doorway toward the spawner first so incoming fireballs stop on the initial two placements,
-      // and stay centered in the cell so knockback or edge overlap never makes placeSkill step out an open side.
+      // Clear any blaze chasing into the doorway and seal the doorway blocks first before checking back/side walls.
+      await clearSpawnerDoorwayMob(doorLow);
       const needed = [...doorBlocks, ...spawnerSlot.blocks];
-      for (let pass = 0; pass < 2; pass++) {
+      for (let pass = 0; pass < 3; pass++) {
         for (const b of needed) {
           if (job.ctx.signal.aborted) break;
           const cur = bot.blockAt(new Vec3(b.x, b.y, b.z));
@@ -1381,10 +1386,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           if (!itemName) break;
           const res = await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
           if (res.status !== 'done' && (b === doorLow || b === doorHigh) && /standing at/i.test(res.message ?? '')) {
-            // Knock any Blaze out of the doorway so the next pass can place the door blocks cleanly.
             await clearSpawnerDoorwayMob(doorLow);
+            await centerInCell(bot, spawnerSlot.cell);
+            await runSkill(placeSkill, job.ctx, { item: itemName, x: b.x, y: b.y, z: b.z });
           }
         }
+        const doorSealed = doorBlocks.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
+        if (doorSealed && pass >= 1) break;
       }
       const wallAndRoof = needed.filter((b) => !(b.y === spawnerSlot.cell.y + 2 && (b.x !== spawnerSlot.cell.x || b.z !== spawnerSlot.cell.z)));
       const sealed = wallAndRoof.every((b) => (bot.blockAt(new Vec3(b.x, b.y, b.z)) as any)?.boundingBox === 'block');
