@@ -1075,12 +1075,15 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           }
           if (canHit) {
             await bestWeaponInHand(bot);
-            await bot.lookAt(meleeAimPoint(bomb), true);
-            await meleeStrike(bot, bomb, { crit: false, sprintReset: true });
             onEvent({ reflex: 'flee', detail: `cornered by a creeper at ${Math.round(bot.health)} health: hit it back` });
             const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-            bot.setControlState('back', true);
+            const strikeAndHold = async () => {
+              await bot.lookAt(meleeAimPoint(bomb), true).catch(() => undefined);
+              await meleeStrike(bot, bomb, { crit: false, sprintReset: true });
+            };
+            await strikeAndHold();
             if (hasShield && creeperFusing(bomb)) {
+              bot.setControlState('back', true);
               setShield(bot, true);
               const blockUntil = Date.now() + 1200;
               while (Date.now() < blockUntil && (bomb as any).isValid !== false && creeperFusing(bomb)) {
@@ -1088,10 +1091,34 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
                 await sleep(100);
               }
               setShield(bot, false);
+              bot.setControlState('back', false);
             } else {
-              await sleep(400);
+              // Without a shield when cornered, keep knocking/finishing the fusing creeper every sword cooldown
+              // instead of stalling back into moveAwayFrom while the 1.5s fuse finishes (seed 20261109 pit death).
+              const finishUntil = Date.now() + 2400;
+              while (
+                Date.now() < finishUntil &&
+                (bomb as any).isValid !== false &&
+                creeperFusing(bomb) &&
+                bomb.position.distanceTo(bot.entity.position) <= 4.5
+              ) {
+                const backVec = bot.entity.position.minus(bomb.position);
+                if (!dropAhead(bot, backVec.x, backVec.z, [0.4, 0.9])) {
+                  await bot.lookAt(meleeAimPoint(bomb), true).catch(() => undefined);
+                  bot.setControlState('back', true);
+                }
+                await sleep(450);
+                bot.setControlState('back', false);
+                if ((bomb as any).isValid === false || !creeperFusing(bomb)) break;
+                const dNow = bomb.position.distanceTo(bot.entity.position);
+                if (dNow <= 4.2 && hasLineOfSight(bot, bomb)) {
+                  await strikeAndHold();
+                } else {
+                  break;
+                }
+              }
+              bot.setControlState('back', false);
             }
-            bot.setControlState('back', false);
           }
         }
       });
