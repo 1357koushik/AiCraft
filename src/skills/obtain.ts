@@ -1152,6 +1152,22 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   };
   const tunnelWhileHealthy = (dest: { x: number; y: number; z: number }, clearHeight: number, maxSteps: number, minHealth = 14) =>
     withHealthAbort(minHealth, { steps: 0, stop: 'aborted' as const }, (tunnelCtx) => tunnelToward(tunnelCtx, dest, clearHeight, maxSteps));
+  const ensureSolidFoot = async () => {
+    const f = bot.entity.position.floored();
+    if ((bot.blockAt(f.offset(0, -1, 0)) as any)?.boundingBox === 'block') return;
+    const solidSpot = bot.findBlock({
+      matching: (b: any) => b.boundingBox === 'block' && !/magma|lava|fire/.test(b.name ?? ''),
+      maxDistance: 4,
+      useExtraInfo: (b: any) =>
+        (bot.blockAt(b.position.offset(0, 1, 0)) as any)?.boundingBox !== 'block' &&
+        (bot.blockAt(b.position.offset(0, 2, 0)) as any)?.boundingBox !== 'block',
+    });
+    if (solidSpot) {
+      const top = solidSpot.position.offset(0, 1, 0);
+      await goTo(job.ctx, new goals.GoalBlock(top.x, top.y, top.z), () => bot.entity.position.distanceTo(top.offset(0.5, 0, 0.5)), 2500, false);
+      await centerInCell(bot, top);
+    }
+  };
   const runShelterSolid = async () => {
     let sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: 18, open_after: true });
     if (sh.status === 'failed' && /not standing on solid ground|holds .* which a block cannot be placed over|cannot wall in/i.test(sh.message ?? '') && !job.ctx.signal.aborted) {
@@ -1216,6 +1232,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
     }
     const shelterAndRest = async (label: string, minHealth = 16, retreatFrom?: Vec3) => {
+      if ((bot.food ?? 20) < 20 && hasEdibleFood(bot) && !job.ctx.signal.aborted) {
+        await runSkill(eatSkill, job.ctx, {});
+      }
       if (retreatFrom && (bot.health ?? 20) > 12 && !job.ctx.signal.aborted) {
         const back = pickSpawnerRetreat(bot, retreatFrom, fortressPath);
         if (back) {
@@ -1223,11 +1242,31 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           note(`${label}: stepped back to ${back.pos.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
         }
       }
-      const sh = await runShelterSolid();
+      await ensureSolidFoot();
+      let sh = await runShelterSolid();
+      if (sh.status !== 'done' && retreatFrom && !job.ctx.signal.aborted) {
+        const back = pickSpawnerRetreat(bot, retreatFrom, fortressPath);
+        if (back) {
+          const g = await goTo(job.ctx, new goals.GoalNear(back.pos.x, back.standingY, back.pos.z, 1), () => bot.entity.position.distanceTo(back.pos), 7000, true);
+          note(`${label}: retreated after failed shelter to ${back.pos.floored()}: ${g.ok ? 'arrived' : g.reason}`);
+          await ensureSolidFoot();
+          sh = await runShelterSolid();
+        }
+      }
       note(`${label}: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
       if ((bot.health ?? 20) < minHealth && !job.ctx.signal.aborted) {
-        const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
-        note(`rested ${label}: ${rest.message}`);
+        const raiseShield = sh.status !== 'done' && (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+        if (raiseShield) {
+          try { bot.activateItem(true); } catch { /* ignore */ }
+        }
+        try {
+          const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
+          note(`rested ${label}: ${rest.message}`);
+        } finally {
+          if (raiseShield) {
+            try { bot.deactivateItem(); } catch { /* ignore */ }
+          }
+        }
       }
     };
     if (spawner) {
@@ -1455,22 +1494,6 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         note(`stepped back from spawner (${label}) to ${back.pos.floored()} to heal: ${g.ok ? 'arrived' : g.reason}`);
       }
     }
-    const ensureSolidFoot = async () => {
-      const f = bot.entity.position.floored();
-      if ((bot.blockAt(f.offset(0, -1, 0)) as any)?.boundingBox === 'block') return;
-      const solidSpot = bot.findBlock({
-        matching: (b: any) => b.boundingBox === 'block' && !/magma|lava|fire/.test(b.name ?? ''),
-        maxDistance: 4,
-        useExtraInfo: (b: any) =>
-          (bot.blockAt(b.position.offset(0, 1, 0)) as any)?.boundingBox !== 'block' &&
-          (bot.blockAt(b.position.offset(0, 2, 0)) as any)?.boundingBox !== 'block',
-      });
-      if (solidSpot) {
-        const top = solidSpot.position.offset(0, 1, 0);
-        await goTo(job.ctx, new goals.GoalBlock(top.x, top.y, top.z), () => bot.entity.position.distanceTo(top.offset(0.5, 0, 0.5)), 2500, false);
-        await centerInCell(bot, top);
-      }
-    };
     await ensureSolidFoot();
     let sh = await runShelterSolid();
     if (sh.status !== 'done') {
