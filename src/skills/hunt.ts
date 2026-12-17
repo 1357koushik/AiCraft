@@ -334,8 +334,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         await bot.lookAt(endermanEyePoint(e, bot.entity.position), true);
         await sleep(180);
       }
+      const after = e.position.distanceTo(bot.entity.position);
+      ctx.log(`[hunt] gaze-pulled enderman ${e.id} (${before.toFixed(1)}m -> ${after.toFixed(1)}m)`);
+      // Only keep chasing this enderman if staring actually pulled it meaningfully closer or into reach.
+      if (after > before - 2 && after > SWING_REACH + 2) return false;
       engagedSince.set(e.id, Date.now());
-      ctx.log(`[hunt] gaze-pulled enderman ${e.id} (${before.toFixed(1)}m -> ${e.position.distanceTo(bot.entity.position).toFixed(1)}m)`);
       return true;
     };
 

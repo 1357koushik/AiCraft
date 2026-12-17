@@ -567,6 +567,16 @@ export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
 export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): number {
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
   if (!from || isCornered() || /^(blaze|ghast|enderman)$/.test(from.name ?? '')) return 0;
+  // Never turn unshielded to run while an enderman is also in melee/aggro range beside us (seed 42 stage 5).
+  if (
+    hasShield &&
+    bot.entity?.position &&
+    Object.values(bot.entities ?? {}).some(
+      (e: any) => e !== bot.entity && e?.isValid !== false && e?.name === 'enderman' && e.position?.distanceTo(bot.entity.position) <= 8,
+    )
+  ) {
+    return 0;
+  }
   if ((from.name === 'wither_skeleton' || from.name === 'piglin') && hasShield && effectiveFightBreakHealth(bot, from) === 0 && fightBreakHealth(bot, from) === 0) return 0;
   return Math.max(6, fightBreakHealth(bot, from));
 }
@@ -1182,7 +1192,12 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       return;
     }
     const fleeAt = fleeHealthThreshold(bot, from);
-    if (from && fleeAt > 0 && bot.health <= fleeAt) {
+    const pillaredAboveMelee = Boolean(
+      from &&
+        /^(hoglin|zoglin|piglin_brute|ravager|zombie|husk|drowned|spider|cave_spider)$/.test(from.name ?? '') &&
+        pos.y >= from.position.y + 1.6,
+    );
+    if (from && fleeAt > 0 && bot.health <= fleeAt && !pillaredAboveMelee) {
       void act('flee', async () => {
         if (await moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16)) return;
         setCornered(15000);
