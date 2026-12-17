@@ -207,6 +207,23 @@ async function craftOnce(bot: Bot, recipe: any, L: Layout, signal?: AbortSignal)
   // Start from a known, empty grid.
   if (L.window.selectedItem || L.grid.some((s) => itemAt(L.window, s))) await clearGrid(bot, L);
 
+  // Check room before moving any ingredients onto the grid: otherwise loose items on the floor can snap into a freed
+  // ingredient slot mid-craft and force stowCursor to drop the newly crafted item when the window closes.
+  const wantPreId = recipe.result?.id;
+  const wantPreCount = recipe.result?.count ?? 1;
+  if (wantPreId != null) {
+    let emptySlots = 0;
+    let canStack = false;
+    for (let i = L.invStart; i < L.invEnd; i++) {
+      const it = itemAt(L.window, i);
+      if (!it) emptySlots++;
+      else if (it.type === wantPreId && it.count + wantPreCount <= (it.stackSize ?? 64)) canStack = true;
+    }
+    if (emptySlots === 0 && !canStack) {
+      throw new CraftError(`No room in the inventory for ${nameOf(wantPreId)} x${wantPreCount}.`, 'inventory_full');
+    }
+  }
+
   for (const p of placementsFor(recipe, L.width)) {
     if (signal?.aborted) throw new CraftError('Crafting was cancelled.', 'interrupted');
     const held = L.window.selectedItem;

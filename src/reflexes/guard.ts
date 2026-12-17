@@ -1017,9 +1017,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Kelp, seagrass and waterlogged blocks are water too: the reflex let go each time the head rose into kelp, the task
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
     const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
-    if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 12) {
+    if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 15) {
       void act('drowning', async () => {
-        const until = Date.now() + 15000;
+        const until = Date.now() + 25000;
         let lastY = bot.entity.position.y;
         let stillSince = Date.now();
         let lastSwimTryPos: Vec3 | null = null;
@@ -1027,8 +1027,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           await bot.look(bot.entity.yaw, Math.PI / 2, true);
           bot.setControlState('jump', true);
           await sleep(100);
-          // Not rising: swim out from under the overhang, or dig the ceiling block with a timeout (seed 20261109 drowned
-          // under an iron-ore ledge, and seed 42 pinned at y=61.2 under a riverbank corner against z=-19.3).
+          // Not rising: swim out from under the overhang, or dig the ceiling block with enough time for the underwater
+          // floating mining penalty (seed 20261109 under iron ore, seed 42 pinned at y=61.2 under a riverbank).
           if (bot.entity.position.y > lastY + 0.1) {
             lastY = bot.entity.position.y;
             stillSince = Date.now();
@@ -1046,7 +1046,6 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
               await sleep(900);
               bot.setControlState('forward', false);
             } else {
-              lastSwimTryPos = null;
               if (over) {
                 try {
                   if (typeof (over as any).digTime === 'function') {
@@ -1058,11 +1057,14 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
                     }
                     if (best && bot.heldItem?.type !== best.type) await bot.equip(best, 'hand').catch(() => undefined);
                   }
-                  await Promise.race([bot.dig(over, true).catch(() => undefined), sleep(1200)]);
+                  await Promise.race([bot.dig(over, true).catch(() => undefined), sleep(5000)]);
                   try { (bot as any).stopDigging?.(); } catch { /* idle */ }
                 } catch {
                   // try again next round
                 }
+                if (!findCeilingBlock((pt) => bot.blockAt(pt), bot.entity.position)) lastSwimTryPos = null;
+              } else {
+                lastSwimTryPos = null;
               }
             }
             stillSince = Date.now();
