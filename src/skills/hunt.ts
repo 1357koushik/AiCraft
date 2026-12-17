@@ -547,16 +547,23 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         }
         noneSeenSince = null;
         const e = c.targets[0];
+        if (canopyCenter && bot.entity.position.distanceTo(canopyCenter) > 16) canopyTried = false;
         if (args.item === 'ender_pearl' && e.name === 'enderman' && !canopyTried) {
           canopyTried = true;
           canopyCenter = await buildEndermanCanopy(ctx);
         }
-        const underCanopy = Boolean(canopyCenter && isEndermanCanopyValid(bot, canopyCenter));
-        if (underCanopy && canopyCenter && e.name === 'enderman' && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 0.7 && bot.entity.position.distanceTo(canopyCenter) <= 8) {
+        const canopyHold = Boolean(
+          canopyCenter &&
+          isEndermanCanopyValid(bot, canopyCenter) &&
+          e.name === 'enderman' &&
+          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= 14 &&
+          Math.abs(e.position.y - canopyCenter.y) <= 3,
+        );
+        if (canopyHold && canopyCenter && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 1.8 && bot.entity.position.distanceTo(canopyCenter) <= 8) {
           await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
         }
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
-        if (e.name === 'enderman' && !gazePulled.has(e.id) && (underCanopy || now - engagedSince.get(e.id)! > 2500)) {
+        if (e.name === 'enderman' && !gazePulled.has(e.id) && (canopyHold || now - engagedSince.get(e.id)! > 2500)) {
           const pull = await tryGazePull(e);
           if (pull === 'pulled') continue;
           if (pull === 'no_progress' && e.position.distanceTo(bot.entity.position) > 12) {
@@ -568,12 +575,13 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             continue;
           }
         }
-        if (now - engagedSince.get(e.id)! > (underCanopy && e.name === 'enderman' ? 12000 : FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
+        const engageLimit = canopyHold ? 20000 : FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS;
+        if (now - engagedSince.get(e.id)! > engageLimit) {
           if ((await tryGazePull(e)) === 'pulled') continue;
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
           giveUpsSinceKill++;
-          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${(underCanopy && e.name === 'enderman' ? 12 : (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS) / 1000)} s`);
+          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${engageLimit / 1000} s`);
           if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
           continue;
         }
@@ -609,10 +617,18 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           continue;
         }
         if (d > SWING_REACH) {
-          // Under an Enderman canopy: stay protected inside and pull/stare rather than walking out to open terrain.
-          if (underCanopy && e.name === 'enderman') {
+          // Under an Enderman canopy: stay protected inside and step to the canopy edge closest to the target if needed.
+          if (canopyHold && canopyCenter) {
             stopPathfinder(ctx.bot);
             goalFor = null;
+            if (d <= 6) {
+              const ex = canopyCenter.x + Math.sign(Math.round(e.position.x - (canopyCenter.x + 0.5)));
+              const ez = canopyCenter.z + Math.sign(Math.round(e.position.z - (canopyCenter.z + 0.5)));
+              const meFloored = bot.entity.position.floored();
+              if ((meFloored.x !== ex || meFloored.z !== ez) && Math.abs(ex - canopyCenter.x) <= 1 && Math.abs(ez - canopyCenter.z) <= 1) {
+                await goTo(ctx, new goals.GoalBlock(ex, canopyCenter.y, ez), () => bot.entity.position.distanceTo(new Vec3(ex + 0.5, canopyCenter!.y, ez + 0.5)), 1200, false);
+              }
+            }
             await bot.lookAt(endermanEyePoint(e, bot.entity.position), true).catch(() => undefined);
             await sleep(180);
             continue;
