@@ -468,14 +468,14 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       return { evidence, ...o };
     };
 
-    const collectKills = async () => {
+    const collectKills = async (force = false) => {
       while (pending.length && !ctx.signal.aborted) {
         if (args.item && (bot.health ?? 20) < HUNT_MIN_HEALTH) {
           pending.length = 0;
           break;
         }
         // Wait to step outside a protective enderman canopy until no aggressive enderman is right outside it.
-        if (canopyCenter && Object.values(bot.entities ?? {}).some((mob: any) => mob?.name === 'enderman' && mob.isValid !== false && mob.position?.distanceTo(bot.entity.position) <= 5)) {
+        if (!force && canopyCenter && Object.values(bot.entities ?? {}).some((mob: any) => mob?.name === 'enderman' && mob.isValid !== false && mob.position?.distanceTo(bot.entity.position) <= 5)) {
           break;
         }
         const at = pending.shift()!;
@@ -526,10 +526,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           await sleep(100);
           continue;
         }
-        if (pending.length) {
+        const endermanAtCanopy = Boolean(canopyCenter && Object.values(bot.entities ?? {}).some((mob: any) => mob?.name === 'enderman' && mob.isValid !== false && mob.position?.distanceTo(bot.entity.position) <= 5));
+        if (pending.length && !endermanAtCanopy) {
           await collectKills();
           if (shouldStopUnreachableDrops(unreachableDropStreak, Boolean(args.item))) break;
-          continue;
+          if (!pending.length) continue;
         }
         const now = Date.now();
         const me: Vec3 = bot.entity.position;
@@ -537,6 +538,11 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         const c = pickTargets(Object.values(bot.entities), species, me, spot, args.spare, ignored, now, counted, ctx.bot, args.radius ?? SEARCH_RADIUS, gazePulled);
         sparedSeen = Math.max(sparedSeen, c.spared);
         if (!c.targets.length) {
+          if (pending.length) {
+            await collectKills(true);
+            if (shouldStopUnreachableDrops(unreachableDropStreak, Boolean(args.item))) break;
+            continue;
+          }
           // Give the entity list a moment: animals can be briefly out of the loaded set while chasing.
           noneSeenSince = noneSeenSince ?? now;
           if (now - noneSeenSince < (mobDrops ? SPAWN_WAIT_MS : 1500)) {
@@ -690,7 +696,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       }
       lowerShield(ctx.bot);
       // A kill made on the last swing: collect its drops before judging.
-      await collectKills();
+      await collectKills(true);
       if (!done()) await sleep(300);
     } catch (err) {
       return finish({ status: ctx.signal.aborted ? 'interrupted' : 'failed', cause: ctx.signal.aborted ? 'interrupted' : 'unknown', message: `hunt stopped: ${(err as Error).message}; killed ${killText()}.` });
