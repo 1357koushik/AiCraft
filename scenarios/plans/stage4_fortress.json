@@ -91,7 +91,7 @@
         "skill": "obtain",
         "args": {
           "item": "food",
-          "count": 12
+          "count": 16
         },
         "bestEffort": true,
         "onlyIf": {
@@ -130,7 +130,7 @@
         "bestEffort": true,
         "onlyIf": {
           "dimension": "overworld",
-          "mealsBelow": 6
+          "mealsBelow": 16
         }
       },
       {
