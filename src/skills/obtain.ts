@@ -1261,7 +1261,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       note(`${label}: shelter ${sh.status}; health ${Math.round(bot.health ?? 0)}`);
       if ((bot.health ?? 20) < minHealth && !job.ctx.signal.aborted) {
-        const raiseShield = sh.status !== 'done' && (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+        const raiseShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
         if (raiseShield) {
           try { bot.activateItem(true); } catch { /* ignore */ }
         }
@@ -1516,7 +1516,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     note(`${label} shelter: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
     if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
-      const raiseShield = sh.status !== 'done' && (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+      const raiseShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
       if (raiseShield) {
         try { bot.activateItem(true); } catch { /* ignore */ }
       }

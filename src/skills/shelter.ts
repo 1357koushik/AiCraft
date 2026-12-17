@@ -990,7 +990,7 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
       lastMeal = Date.now();
       const e = await runSkill(eatSkill, ctx, {});
       if (e.status === 'done') evidence.push(`ate in the shelter (health ${Math.round(bot.health ?? 0)}, food ${bot.food})`);
-      else canEat = false;
+      else if (e.cause === 'missing_item') canEat = false;
     }
     if (Date.now() - lastCheck > RECHECK_MS) {
       lastCheck = Date.now();
