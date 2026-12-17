@@ -212,10 +212,11 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         if (!held(bot, ['water_bucket'])) await acquire(job, 'water_bucket', 1);
         let r = await castObsidian(job.ctx, need, job.evidence);
         if (r.stop === 'no_tools' && r.made < need) {
-          // Lost a tool on the way (water used on a fire): get it back and cast again.
+          // Lost a tool on the way (pickaxe broke or water used on a fire): get it back and cast again.
+          if (!held(bot, ['diamond_pickaxe', 'netherite_pickaxe'])) await acquire(job, 'diamond_pickaxe', 1);
           if (!held(bot, ['water_bucket'])) await acquire(job, 'water_bucket', 1);
           if (!held(bot, ['bucket', 'lava_bucket'])) await acquire(job, 'bucket', 1);
-          r = await castObsidian(job.ctx, need, job.evidence);
+          r = await castObsidian(job.ctx, need - r.made, job.evidence);
         }
         job.ctx.log(`[obtain] cast ${r.made} obsidian (${r.stop}${r.detail ? `: ${r.detail}` : ''})`);
         // No lava, or none of it reachable or fillable (stage 3 on seed 20261109 cast one from a small pool, then every
