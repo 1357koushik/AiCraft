@@ -818,11 +818,13 @@ export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean, repeat
   // Repeated melee-range damage without any hostile within 5 blocks means a nearby neutral pack mob (piglin /
   // zombified_piglin) is actively hitting the bot, even if a blaze or skeleton is watching from afar (seed 42).
   if (repeatHurt) {
+    const burning = (((bot.entity as any)?.metadata?.[0] ?? 0) & 0x01) !== 0;
     let packD = 3.2;
     let packHit: Entity | null = null;
     for (const e of ents) {
       if (e === bot.entity || !e.position || (e as any).isValid === false || !PACK_NEUTRAL.test(e.name ?? '')) continue;
       const d = e.position.distanceTo(pos);
+      if (e.name === 'zombified_piglin' && (burning || d > 2.1)) continue;
       if (d < packD) {
         packD = d;
         packHit = e;
@@ -873,6 +875,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastCoverAt = 0;
   let lastHurtBy: Entity | null = null;
   let lastHurtAt = 0;
+  let zombifiedPiglinAggroUntil = 0;
   let recentHurtTimes: number[] = [];
   const bombBlockedUntil = new Map<number, number>();
 
@@ -881,7 +884,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Drowning, burning, lava and suffocation hurt without an attacker; don't go looking for one.
     const head = bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name;
     const feet = bot.blockAt(bot.entity.position)?.name;
-    if (head === 'water' || feet === 'lava' || feet === 'fire' || head === 'lava' || (bot.entity as any).onFire) return;
+    const burning = (((bot.entity as any)?.metadata?.[0] ?? 0) & 0x01) !== 0;
+    if (head === 'water' || feet === 'lava' || feet === 'fire' || head === 'lava' || (bot.entity as any).onFire || burning) return;
     const now = Date.now();
     recentHurtTimes = recentHurtTimes.filter((t) => now - t < 4000);
     recentHurtTimes.push(now);
@@ -889,6 +893,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (best) {
       lastHurtBy = best;
       lastHurtAt = now;
+      if (best.name === 'zombified_piglin') zombifiedPiglinAggroUntil = now + 25000;
     }
   };
   bot.on('entityHurt', onHurt);
@@ -1172,7 +1177,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       return;
     }
     // Low on health with the nearest mob still a few blocks off: eat first, then deal with it (fleeing never heals).
-    const nearestD = threat ? threat.position.distanceTo(pos) : recentAttacker ? recentAttacker.position.distanceTo(pos) : null;
+    const packZPiglinDist = Date.now() < zombifiedPiglinAggroUntil
+      ? (Object.values(bot.entities ?? {}) as any[]).reduce((best, e) => (e?.name === 'zombified_piglin' && e.isValid !== false && e.position ? Math.min(best, e.position.distanceTo(pos)) : best), Infinity)
+      : Infinity;
+    const baseNearestD = threat ? threat.position.distanceTo(pos) : recentAttacker ? recentAttacker.position.distanceTo(pos) : null;
+    const nearestD = packZPiglinDist < Infinity ? Math.min(baseNearestD ?? Infinity, packZPiglinDist) : baseNearestD;
     // Badly hurt with a golden apple: eat it whatever the hunger (it can always be eaten, and heals at once). At full food
     // the emergency path below never ate, and a fight walked from 4 health to dead with four golden apples.
     const apple = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple');
@@ -1314,7 +1323,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
-    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat)) && !nearDragon(bot) && bot.entity.onGround) {
+    const packDangerNear = Date.now() < zombifiedPiglinAggroUntil && (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.name === 'zombified_piglin' && e.isValid !== false && e.position && e.position.distanceTo(pos) < 8);
+    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {
