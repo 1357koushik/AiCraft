@@ -172,6 +172,22 @@ export function pickaxesToCraft(levels: number, lowTierHeld: number, sticks: num
   return Math.max(0, Math.min(need, Math.floor(sticks / 2), Math.floor(stone / 3)));
 }
 
+async function ensureCraftingTable(ctx: SkillContext): Promise<void> {
+  const bot = ctx.bot;
+  const items = bot.inventory.items();
+  if (items.some((i) => i.name === 'crafting_table')) return;
+  if (typeof bot.findBlock === 'function' && bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 32 })) return;
+  const planksCount = items.filter((i) => /_planks$/.test(i.name)).reduce((n, i) => n + i.count, 0);
+  if (planksCount < 4) {
+    const logItem = items.find((i) => /_(log|stem)$/.test(i.name));
+    if (logItem) {
+      const plankName = `${logItem.name.replace(/_(log|stem)$/, '')}_planks`;
+      await runSkill(craftSkill, ctx, { item: plankName, count: 4 });
+    }
+  }
+  await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
+}
+
 /**
  * Tool replacement: with no stone (or wooden) pickaxe left, craft a stone one from the stone just dug (cobblestone or
  * cobbled deepslate) and held sticks, so the better pickaxe stays sharp for the ore. Returns what happened, for the log.
@@ -179,6 +195,7 @@ export function pickaxesToCraft(levels: number, lowTierHeld: number, sticks: num
 async function replaceDigPickaxe(ctx: SkillContext): Promise<string | null> {
   const names = ctx.bot.inventory.items().map((i) => i.name);
   if (names.some((n) => LOW_TIER.test(n)) || !names.includes('stick')) return null;
+  await ensureCraftingTable(ctx);
   const r = await runSkill(craftSkill, ctx, { item: 'stone_pickaxe', count: 1 });
   return `${r.status}: ${r.message}`;
 }
@@ -308,6 +325,7 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
       const sum = (re: RegExp) => held().filter((i) => re.test(i.name)).reduce((n, i) => n + i.count, 0);
       const extra = pickaxesToCraft(startY - a.y, sum(LOW_TIER), sum(/^stick$/), sum(STONE_MATERIAL));
       if (extra > 0) {
+        await ensureCraftingTable(ctx);
         const r = await runSkill(craftSkill, ctx, { item: 'stone_pickaxe', count: extra });
         ctx.log(`[descend] crafting ${extra} stone pickaxe(s) for the way down: ${r.status}: ${r.message}`);
         evidence.push(`crafted stone pickaxes before digging: ${r.status}`);
@@ -334,7 +352,7 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
           await holdPickaxe(bot);
         }
         const cheapLeft = bot.inventory.items().some((i) => LOW_TIER.test(i.name));
-        if (startedWithCheapPick && !cheapLeft && !a.useBest) {
+        if (startedWithCheapPick && !cheapLeft && !a.useBest && Math.floor(bot.entity.position.y) - a.y > 8) {
           stop = { cause: 'blocked', message: 'the stone pickaxes are used up and no more could be made here; the better pickaxe is kept for the ore' };
           missingTool = true;
           break;
