@@ -10,6 +10,7 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { setAllowPortal, sleep } from './world.js';
 import { shelterSkill } from './shelter.js';
+import { descendSkill } from './descend.js';
 
 /**
  * portal: build and light a Nether portal (4x5 minimum-10 obsidian frame, verified by live `nether_portal`
@@ -463,6 +464,16 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     }
     const stepIntoPortal = async () => {
       await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
+      // When the portal sits far below a cliff or ridge (e.g. y=81 under y=96 on seed 7), dig down to its floor first.
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.y > portal.position.y + 3) {
+        if (Math.hypot(bot.entity.position.x - (portal.position.x + 0.5), bot.entity.position.z - (portal.position.z + 0.5)) < 1.5) {
+          for (const [ox, oz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            const stepped = await travel(ctx, portal.position.x + ox, bot.entity.position.y, portal.position.z + oz, 0.8, 3500);
+            if (stepped.ok) break;
+          }
+        }
+        await runSkill(descendSkill, ctx, { y: Math.floor(portal.position.y), useBest: true });
+      }
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
         await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, true);
       }
