@@ -172,20 +172,37 @@ export function pickaxesToCraft(levels: number, lowTierHeld: number, sticks: num
   return Math.max(0, Math.min(need, Math.floor(sticks / 2), Math.floor(stone / 3)));
 }
 
+async function ensurePlanks(ctx: SkillContext, minPlanks: number): Promise<void> {
+  const items = ctx.bot.inventory.items();
+  let planksCount = items.filter((i) => /_planks$/.test(i.name)).reduce((n, i) => n + i.count, 0);
+  while (planksCount < minPlanks && !ctx.signal.aborted) {
+    const logItem = ctx.bot.inventory.items().find((i) => /_(log|stem)$/.test(i.name));
+    if (!logItem) break;
+    const plankName = `${logItem.name.replace(/_(log|stem)$/, '')}_planks`;
+    const r = await runSkill(craftSkill, ctx, { item: plankName, count: 4 });
+    if (r.status !== 'done') break;
+    planksCount = ctx.bot.inventory.items().filter((i) => /_planks$/.test(i.name)).reduce((n, i) => n + i.count, 0);
+  }
+}
+
 async function ensureCraftingTable(ctx: SkillContext): Promise<void> {
   const bot = ctx.bot;
   const items = bot.inventory.items();
   if (items.some((i) => i.name === 'crafting_table')) return;
   if (typeof bot.findBlock === 'function' && bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 32 })) return;
-  const planksCount = items.filter((i) => /_planks$/.test(i.name)).reduce((n, i) => n + i.count, 0);
-  if (planksCount < 4) {
-    const logItem = items.find((i) => /_(log|stem)$/.test(i.name));
-    if (logItem) {
-      const plankName = `${logItem.name.replace(/_(log|stem)$/, '')}_planks`;
-      await runSkill(craftSkill, ctx, { item: plankName, count: 4 });
-    }
-  }
+  await ensurePlanks(ctx, 4);
   await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
+}
+
+async function ensureSticks(ctx: SkillContext, minSticks: number): Promise<void> {
+  let sticks = ctx.bot.inventory.items().filter((i) => i.name === 'stick').reduce((n, i) => n + i.count, 0);
+  if (sticks >= minSticks) return;
+  await ensurePlanks(ctx, 2);
+  while (sticks < minSticks && !ctx.signal.aborted) {
+    const r = await runSkill(craftSkill, ctx, { item: 'stick', count: 4 });
+    if (r.status !== 'done') break;
+    sticks = ctx.bot.inventory.items().filter((i) => i.name === 'stick').reduce((n, i) => n + i.count, 0);
+  }
 }
 
 /**
@@ -194,7 +211,9 @@ async function ensureCraftingTable(ctx: SkillContext): Promise<void> {
  */
 async function replaceDigPickaxe(ctx: SkillContext): Promise<string | null> {
   const names = ctx.bot.inventory.items().map((i) => i.name);
-  if (names.some((n) => LOW_TIER.test(n)) || !names.includes('stick')) return null;
+  if (names.some((n) => LOW_TIER.test(n))) return null;
+  await ensureSticks(ctx, 2);
+  if (!ctx.bot.inventory.items().some((i) => i.name === 'stick')) return null;
   await ensureCraftingTable(ctx);
   const r = await runSkill(craftSkill, ctx, { item: 'stone_pickaxe', count: 1 });
   return `${r.status}: ${r.message}`;
@@ -323,6 +342,8 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
       // Kit up before going down: a crafting table needs room that a 2x2 shaft does not have.
       const held = () => bot.inventory.items();
       const sum = (re: RegExp) => held().filter((i) => re.test(i.name)).reduce((n, i) => n + i.count, 0);
+      const neededTotalPicks = Math.max(0, Math.ceil(((startY - a.y) * DIGS_PER_LEVEL) / STONE_PICK_USES) - sum(LOW_TIER));
+      if (neededTotalPicks > 0) await ensureSticks(ctx, neededTotalPicks * 2);
       const extra = pickaxesToCraft(startY - a.y, sum(LOW_TIER), sum(/^stick$/), sum(STONE_MATERIAL));
       if (extra > 0) {
         await ensureCraftingTable(ctx);
