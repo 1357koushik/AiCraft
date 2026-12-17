@@ -1173,7 +1173,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const apple = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple');
     // Only standing in the breath itself stops it (the breath reflex steps out first); a fight that skipped it near the
     // dragon or a cloud went from 11 health to dead with four golden apples.
-    if (apple && bot.health <= APPLE_HEALTH && !inBreath(bot) && bot.entity.onGround && Date.now() - lastAppleAt > 8000) {
+    if (apple && !(bot as any).currentWindow && bot.health <= APPLE_HEALTH && !inBreath(bot) && bot.entity.onGround && Date.now() - lastAppleAt > 8000) {
       lastAppleAt = Date.now();
       void act('eat', async () => {
         await withInventoryLock(async () => {
@@ -1185,7 +1185,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       return;
     }
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
-    if (shouldEatUnderPressure(bot.health, bot.food, nearestD) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
       if (food) {
         void act('eat', async () => {
@@ -1309,7 +1309,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     }
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
-    if (shouldEat(bot.health, bot.food, Boolean(threat)) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {

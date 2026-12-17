@@ -1365,8 +1365,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   const canReachSpawnerCell = (): boolean => {
     if (!spawnerSlot) return false;
     const p = bot.entity.position;
-    // Never waste 4-8s trying to enter from on top of the cell roof (e.g. y=63 above a y=60 cell).
-    return Math.abs(p.y - spawnerSlot.cell.y) <= 1.5 && Math.hypot(p.x - (spawnerSlot.cell.x + 0.5), p.z - (spawnerSlot.cell.z + 0.5)) <= 10;
+    // Allow climbing back up from fortress stairs (down to -4.5m below the cell), while never trying to enter from on top of the cell roof (>+1.5m).
+    return p.y <= spawnerSlot.cell.y + 1.5 && p.y >= spawnerSlot.cell.y - 4.5 && Math.hypot(p.x - (spawnerSlot.cell.x + 0.5), p.z - (spawnerSlot.cell.z + 0.5)) <= 12;
   };
   const sealAndHealAtSpawner = async (): Promise<boolean> => {
     if (!spawnerSlot || !canReachSpawnerCell()) return false;
@@ -1378,7 +1378,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     body.holdCover = true;
     try {
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 3500, true);
+        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 5000, true);
       }
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
       // Clear any blaze overlapping the spawner cell or doorway before holding fight off while placing blocks.

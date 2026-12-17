@@ -486,9 +486,13 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
   try {
     await ensureOpen(bot, block, s, ctx);
     evidence.push(`opened ${block.name}: input ${at(s.win, 0)?.name ?? '-'}, fuel ${at(s.win, 1)?.name ?? '-'}, output ${at(s.win, 2)?.name ?? '-'}`);
-    const slot0 = at(s.win, 0);
+    let slot0 = at(s.win, 0);
     if (slot0 && slot0.name !== input) {
-      return { status: 'failed', cause: 'blocked', message: `The ${args.station} is busy: its input slot holds ${slot0.name}.`, fix: 'use another station or empty it', evidence };
+      await withInventoryLock(() => takeSlot(bot, s.win, 0));
+      slot0 = at(s.win, 0);
+      if (slot0 && slot0.name !== input) {
+        return { status: 'failed', cause: 'blocked', message: `The ${args.station} is busy: its input slot holds ${slot0.name}.`, fix: 'use another station or empty it', evidence };
+      }
     }
     const slot2 = at(s.win, 2);
     if (slot2 && slot2.name !== recipe.output) {
