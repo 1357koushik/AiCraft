@@ -228,7 +228,7 @@ function heldCount(bot: Bot, item: string): number {
  * alight, the fire cannot be put out in the Nether, and seed 20261109 burned to death from there while building its
  * shelter, three rods in hand.
  */
-const HUNT_MIN_HEALTH = 15;
+const HUNT_MIN_HEALTH = 16;
 
 export const huntSkill: SkillDefinition<HuntArgs> = {
   name: 'hunt',

@@ -27,6 +27,8 @@ class BodyControl extends EventEmitter {
    * fight meanwhile, since a bare-handed brawl drags the bot off and spoils every block placement. Fleeing still runs.
    */
   holdFight = false;
+  /** Set while dashing into an already-built shelter so cover does not freeze the bot in the open on fire. */
+  holdCover = false;
   /** Set while a skill deliberately bridges over the void: the void guard does not stop its steps (its rescue placing still runs). */
   bridging = false;
 

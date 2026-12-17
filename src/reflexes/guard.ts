@@ -1212,7 +1212,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (recentAttacker && recentAttacker.position.distanceTo(pos) < 3.5) outOfReach.delete(recentAttacker.id);
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     // An archer shooting from beyond sword reach: put two blocks between it and the bot, rather than stand in its fire.
-    if (recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6) && bot.entity.onGround && Date.now() - lastCoverAt > 4000 && hasLineOfSight(bot, recentAttacker)) {
+    if (!body.holdCover && recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6) && bot.entity.onGround && Date.now() - lastCoverAt > 4000 && hasLineOfSight(bot, recentAttacker)) {
       const canCover = hasCoverSupport((p) => bot.blockAt(p), pos.floored(), recentAttacker.position);
       const hasShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
       if (canCover || hasShield) {
