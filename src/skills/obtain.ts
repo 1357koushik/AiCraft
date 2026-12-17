@@ -1693,7 +1693,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   // Away from the spawner and fed again before going on: stage 4 ended at the spawner on 9.9 health, and the next
   // stage, starting there, was fireballed dead in 2 s.
   if (item === 'blaze_rod') {
-    await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => false);
+    await healIfLow(job, 18, 'before leaving the spawner');
+    for (let leg = 0; leg < 3 && Math.hypot(bot.entity.position.x - before.x, bot.entity.position.z - before.z) > 6 && !job.ctx.signal.aborted; leg++) {
+      await walkXZ(job.ctx, { walked: 0, last: null }, before.x, before.z, 3, () => (bot.health ?? 20) < 15);
+      if ((bot.health ?? 20) < 18) await healIfLow(job, 18, 'while leaving the spawner');
+      else break;
+    }
     for (let i = 0; i < 4 && (bot.health ?? 20) < 18 && (bot.food ?? 20) < 20; i++) {
       const e = await runSkill(eatSkill, job.ctx, {});
       if (e.status !== 'done') break;
