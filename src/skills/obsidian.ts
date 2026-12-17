@@ -238,6 +238,10 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
       await goTo(ctx, new goals.GoalNear(Math.floor(src.x + (away.x / n) * WORK_FROM_LAVA), Math.floor(bot.entity.position.y), Math.floor(src.z + (away.z / n) * WORK_FROM_LAVA), 2), () => 0, 10000, true);
     }
 
+    if (!bot.inventory.items().some((i: any) => /^(diamond|netherite)_pickaxe$/.test(i.name))) {
+      return { made: made(), stop: 'no_tools', detail: 'needs a diamond pickaxe' };
+    }
+
     // 2. A pit: dig a solid block beside the bot whose sides and floor hold.
     let pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
     // None here: move a few blocks and look again (seed 42 cast six, then stood where no cell beside it would do).
@@ -246,6 +250,28 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
       const me = bot.entity.position;
       await goTo(ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 6000, true);
       pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
+    }
+    // Inside a narrow underground tunnel, adjacent floor cells have solid wall blocks at head height; clear headroom over one.
+    if (!pit && !ctx.signal.aborted) {
+      const feetNow = bot.entity.position.floored();
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const cand = feetNow.offset(dx, -1, dz);
+        const cb = bot.blockAt(cand);
+        if (!isSolid(cb) || FLAMMABLE.test(cb.name) || /obsidian|bedrock|chest|furnace/.test(cb.name)) continue;
+        if (!isSolid(bot.blockAt(cand.offset(0, -1, 0)))) continue;
+        const head1 = bot.blockAt(cand.offset(0, 1, 0));
+        const head2 = bot.blockAt(cand.offset(0, 2, 0));
+        const clearable = (b: any) => !b || AIR_LIKE.test(b.name) || (isSolid(b) && !/obsidian|bedrock|chest|furnace/.test(b.name));
+        if (!clearable(head1) || !clearable(head2)) continue;
+        try {
+          if (head1 && isSolid(head1)) await bot.dig(head1, true);
+          if (head2 && isSolid(head2)) await bot.dig(head2, true);
+        } catch {
+          continue;
+        }
+        pit = findPitCell(bot) ?? (await buildPitCell(ctx, evidence));
+        if (pit) break;
+      }
     }
     if (!pit) return { made: made(), stop: 'no_pit', detail: 'no solid ground beside the bot to dig a pit in' };
     const pitBlock = bot.blockAt(pit);

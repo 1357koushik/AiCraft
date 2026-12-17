@@ -221,7 +221,7 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         job.ctx.log(`[obtain] cast ${r.made} obsidian (${r.stop}${r.detail ? `: ${r.detail}` : ''})`);
         // No lava, or none of it reachable or fillable (stage 3 on seed 20261109 cast one from a small pool, then every
         // source in sight was out of reach): lava is plentiful deep down; go there and cast on.
-        const lavaShort = r.stop === 'no_lava' || (r.stop === 'failed' && /no lava came|within reach of the lava/.test(r.detail ?? ''));
+        const lavaShort = r.stop === 'no_lava' || r.stop === 'no_pit' || (r.stop === 'failed' && /no lava came|within reach of the lava/.test(r.detail ?? ''));
         // First look for lava on the surface (pools are common there): every way down from seed 20261109's start ran
         // into an underground lake, three runs in a row.
         if (lavaShort && !job.searchedSurfaceLava) {
