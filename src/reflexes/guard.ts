@@ -1335,19 +1335,34 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   // and seed 20261109's from a fortress bridge. On every physics tick, after the pathfinder's own handler: cleared every
   // 250 ms, the pathfinder pressed forward again 50 ms later, and seed 7 jumped against a wall on a cliff, drifted along
   // it and fell from y 91 into the lava sea.
+  let ledgeHitSpot: Vec3 | null = null;
+  let ledgeHitCount = 0;
+  let ledgeHitAt = 0;
   const ledge = () => {
     if (Date.now() < ledgeStopOffUntil || !shouldStopAtNetherLedge(bot)) return;
     for (const c of ['forward', 'back', 'left', 'right', 'sprint', 'jump'] as const) {
       bot.setControlState(c, false);
     }
-    if (bot.entity?.onGround && (bot.entity as any).velocity) {
+    if ((bot.entity?.onGround || ((bot.entity as any)?.velocity?.y ?? -1) > -0.45) && (bot.entity as any).velocity) {
       (bot.entity as any).velocity.x = 0;
       (bot.entity as any).velocity.z = 0;
     }
     const now = Date.now();
+    const pos = bot.entity.position;
+    if (ledgeHitSpot && now - ledgeHitAt < 6000 && pos.distanceTo(ledgeHitSpot) <= 2) {
+      ledgeHitCount++;
+    } else {
+      ledgeHitSpot = pos.clone();
+      ledgeHitCount = 1;
+    }
+    ledgeHitAt = now;
+    if (ledgeHitCount >= 5) {
+      try { (bot as any).pathfinder?.setGoal?.(null); } catch { /* ignore */ }
+      ledgeHitCount = 0;
+    }
     if (now - lastLedgeLog > 3000) {
       lastLedgeLog = now;
-      onEvent({ reflex: 'ledge', detail: `stopped at a drop ahead at ${bot.entity.position.floored()}` });
+      onEvent({ reflex: 'ledge', detail: `stopped at a drop ahead at ${pos.floored()}` });
     }
   };
   bot.on('physicsTick', ledge);
