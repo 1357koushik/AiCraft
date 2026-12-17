@@ -193,9 +193,10 @@ export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRan
  * without any >= 3-block cliff drop or lava/fire hazard, so sidestepping a ghast or dragon fireball cannot run off a
  * Nether cliff or over lava (seed 7 fell from y=76 into y=28 lava when depth=64 saw the lakebed below).
  */
-export function safeFireballSidestep(blockAt: BlockAt, me: { x: number; y: number; z: number }, px: number, pz: number): boolean {
+export function safeFireballSidestep(blockAt: BlockAt, me: { x: number; y: number; z: number }, px: number, pz: number, maxDist = 4): boolean {
   const fy = Math.floor(me.y);
   for (const k of [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]) {
+    if (k > maxDist) break;
     const x = me.x + px * k;
     const z = me.z + pz * k;
     if (noFloorColumn(blockAt, x, me.y, z, 3)) return false;
@@ -241,11 +242,14 @@ function incomingFireball(bot: Bot, seen: Map<number, Vec3>): { x: number; z: nu
     const px = -vz / n;
     const pz = vx / n;
     const side = (me.x - e.position.x) * px + (me.z - e.position.z) * pz >= 0 ? 1 : -1;
-    for (const s of [side, -side]) {
-      if (safeFireballSidestep(blockAt, me, px * s, pz * s)) {
-        out = { x: px * s, z: pz * s, ball: e };
-        break;
+    for (const limit of [4, 2]) {
+      for (const s of [side, -side]) {
+        if (safeFireballSidestep(blockAt, me, px * s, pz * s, limit)) {
+          out = { x: px * s, z: pz * s, ball: e };
+          break;
+        }
       }
+      if (out) break;
     }
     // No clear sidestep: still report it, so a shield can block or deflect it.
     if (!out && e.name === 'fireball') out = { x: 0, z: 0, ball: e };
@@ -434,8 +438,8 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   const deflect = async (ball: any): Promise<boolean> => {
     const eye = bot.entity.position.offset(0, 1.6, 0);
     const now = Date.now();
-    // Fireballs have a 1.0-block hitbox; swinging from <=5.0m every 80ms hits before impact on 1-2 ticks.
-    if ((deflectAttemptAt.get(ball.id) ?? 0) + 80 > now || ball.position.distanceTo(eye) > 5.0) return false;
+    // Fireballs have a 1.0-block hitbox; swinging from <=5.5m every tick (50ms) hits before impact.
+    if ((deflectAttemptAt.get(ball.id) ?? 0) + 50 > now || ball.position.distanceTo(eye) > 5.5) return false;
     deflectAttemptAt.set(ball.id, now);
     if (deflectAttemptAt.size > 50) deflectAttemptAt.clear();
     try {
@@ -468,11 +472,11 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       try { bot.activateItem(true); } catch { /* ignore */ }
     }
     try {
-      for (let step = 0; step < 2; step++) {
+      for (let step = 0; step < 3; step++) {
         const c = offRimCell();
         if (!c) break;
         const f = bot.entity.position.floored();
-        const coolUntil = Date.now() + 10000;
+        const coolUntil = Date.now() + 20000;
         recentRimCells.set(`${f.x},${f.y},${f.z}`, coolUntil);
         if (recentRimCells.size > 32) {
           for (const [k, exp] of recentRimCells) if (exp <= Date.now()) recentRimCells.delete(k);
@@ -510,7 +514,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
       await bot.lookAt(ghast.position.offset(0, 2, 0), true);
       bot.activateItem(true);
-      const until = Date.now() + 3000;
+      const until = Date.now() + 1500;
       let quietSince = 0;
       while (Date.now() < until) {
         const inc = incomingFireball(bot, fireballSeen);
@@ -568,7 +572,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
           break;
         }
         if (await deflect(ball)) continue;
-        if (ball.position.distanceTo(bot.entity.position) > 8) {
+        if (ball.position.distanceTo(bot.entity.position) > 4.5) {
           await bot.lookAt(ball.position, true).catch(() => undefined);
         }
         await new Promise((r) => setTimeout(r, 20));

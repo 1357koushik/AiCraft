@@ -932,13 +932,40 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const inLava = feet?.name === 'lava' || head?.name === 'lava';
     if (body.reflexActive && ['fall', 'breath', 'void', 'fire'].includes(body.reason ?? '') && !(inLava && body.reason === 'fire')) return;
 
-    // 1. Lava: get out, toward the nearest solid ground that is not lava.
+    // 1. Lava: swim to nearest dry shore within 24 blocks, or bridge/pillar off nearby submerged solid blocks.
     if (feet?.name === 'lava' || head?.name === 'lava') {
       void act('lava', async () => {
-        const safe = bot.findBlock({ matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block', maxDistance: 6, useExtraInfo: (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') });
-        const until = Date.now() + 4000;
+        const startedAt = Date.now();
+        const until = startedAt + 12000;
+        const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'stone', 'oak_planks'];
         while (Date.now() < until && (bot.blockAt(bot.entity.position)?.name === 'lava' || bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name === 'lava')) {
-          if (safe) await bot.lookAt(safe.position.offset(0.5, 1.6, 0.5), true);
+          const safe = bot.findBlock({
+            matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
+            maxDistance: 24,
+            useExtraInfo: (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? ''),
+          });
+          if (safe) {
+            await bot.lookAt(safe.position.offset(0.5, 1.6, 0.5), true);
+          }
+          if (!safe || Date.now() - startedAt > 3500) {
+            const item = bot.inventory.items().find((it) => FILL_BLOCKS.includes(it.name));
+            const anchor = item
+              ? bot.findBlock({
+                  matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
+                  maxDistance: 4,
+                  useExtraInfo: (b: any) => {
+                    const above = bot.blockAt(b.position.offset(0, 1, 0));
+                    return !above || above.boundingBox !== 'block';
+                  },
+                })
+              : null;
+            if (item && anchor) {
+              try {
+                await bot.equip(item, 'hand');
+                await Promise.race([bot.placeBlock(anchor, new Vec3(0, 1, 0)).catch(() => undefined), sleep(350)]);
+              } catch { /* ignore placement error */ }
+            }
+          }
           bot.setControlState('jump', true);
           bot.setControlState('forward', true);
           bot.setControlState('sprint', true);
