@@ -118,8 +118,7 @@
         "bestEffort": true,
         "onlyIf": {
           "dimension": "overworld",
-          "night": true,
-          "mealsBelow": 6
+          "night": true
         }
       },
       {

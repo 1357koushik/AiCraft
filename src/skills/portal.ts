@@ -9,6 +9,7 @@ import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { setAllowPortal, sleep } from './world.js';
+import { shelterSkill } from './shelter.js';
 
 /**
  * portal: build and light a Nether portal (4x5 minimum-10 obsidian frame, verified by live `nether_portal`
@@ -378,6 +379,13 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       bot.clearControlStates();
       return bot.entity.position.distanceTo(origin) >= 2;
     };
+    const shelterOverworldNight = async (dist: number) => {
+      if (!/overworld/.test(dimOf(bot)) || dist <= 32 || ctx.signal.aborted) return;
+      const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
+      if (tod < 13000 || tod > 23000) return;
+      const sh = await runSkill(shelterSkill, ctx, { until: 'morning' });
+      evidence.push(`sheltered until morning before portal return walk (${Math.round(dist)}m off, time ${tod}): ${sh.status}`);
+    };
     // Up to six swims/walks back: seed 42's shield trip and seed 7's lakeside portal needed water traversal to get back in view.
     for (let tries = 0; tries < 6 && blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && !ctx.signal.aborted; tries++) {
       if (inWater()) {
@@ -393,6 +401,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           await digStairsUp(ctx, back);
         }
       }
+      await shelterOverworldNight(bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)));
       const beforeTry = bot.entity.position.clone();
       let r = dist0 > 120 ? ({ ok: false, message: 'far' } as any) : await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
       const afterDist = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
@@ -408,6 +417,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         const me = bot.entity.position;
         const dist = me.distanceTo(new Vec3(back.x, back.y, back.z));
         if (dist <= 24) break;
+        await shelterOverworldNight(dist);
         const f = 24 / dist;
         const legY = inOverworld && dist > 48 ? Math.floor(me.y) : Math.floor(me.y + (back.y - me.y) * f);
         const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: legY, z: Math.floor(me.z + (back.z - me.z) * f) };
