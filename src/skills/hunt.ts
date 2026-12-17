@@ -320,10 +320,10 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
     const gained = () => (args.item ? heldCount(ctx.bot, args.item) - startHeld : speciesKills());
     const unit = args.item ?? `${args.animal} kill(s)`;
 
-    const tryGazePull = async (e: any): Promise<boolean> => {
+    const tryGazePull = async (e: any): Promise<'pulled' | 'no_progress' | 'skip'> => {
       const eyeTarget = endermanEyePoint(e, bot.entity.position);
       const eyeLos = typeof bot.blockAt === 'function' ? hasLineOfSightAt((p: Vec3) => bot.blockAt(p), bot.entity.position.offset(0, 1.62, 0), eyeTarget) : true;
-      if (!shouldGazePullEnderman(e, bot.entity.position, eyeLos, gazePulled.has(e.id))) return false;
+      if (!shouldGazePullEnderman(e, bot.entity.position, eyeLos, gazePulled.has(e.id))) return 'skip';
       gazePulled.add(e.id);
       stopPathfinder(ctx.bot);
       goalFor = null;
@@ -337,9 +337,9 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       const after = e.position.distanceTo(bot.entity.position);
       ctx.log(`[hunt] gaze-pulled enderman ${e.id} (${before.toFixed(1)}m -> ${after.toFixed(1)}m)`);
       // Only keep chasing this enderman if staring actually pulled it meaningfully closer or close by.
-      if (after > before - 1.5 && after > SWING_REACH + 4) return false;
+      if (after > before - 1.5 && after > SWING_REACH + 4) return 'no_progress';
       engagedSince.set(e.id, Date.now());
-      return true;
+      return 'pulled';
     };
 
     const cleanup = () => {
@@ -430,9 +430,10 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         noneSeenSince = null;
         const e = c.targets[0];
         if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
-        if (e.name === 'enderman' && !gazePulled.has(e.id) && now - engagedSince.get(e.id)! > 10000) {
-          if (await tryGazePull(e)) continue;
-          if (e.position.distanceTo(bot.entity.position) > 10) {
+        if (e.name === 'enderman' && !gazePulled.has(e.id) && now - engagedSince.get(e.id)! > 2500) {
+          const pull = await tryGazePull(e);
+          if (pull === 'pulled') continue;
+          if (pull === 'no_progress' && e.position.distanceTo(bot.entity.position) > 12) {
             ignored.set(e.id, now + IGNORE_MS);
             engagedSince.delete(e.id);
             giveUpsSinceKill++;
@@ -442,7 +443,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           }
         }
         if (now - engagedSince.get(e.id)! > (FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS)) {
-          if (await tryGazePull(e)) continue;
+          if ((await tryGazePull(e)) === 'pulled') continue;
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
           giveUpsSinceKill++;
@@ -502,7 +503,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
               const target = e.position.clone();
               const g = await goTo(ctx, new goals.GoalNear(Math.floor(target.x), Math.floor(target.y), Math.floor(target.z), 2), () => bot.entity.position.distanceTo(e.position), 8000, true);
               if (!g.ok && e.isValid !== false && e.position.distanceTo(bot.entity.position) > SWING_REACH) {
-                if (await tryGazePull(e)) {
+                if ((await tryGazePull(e)) === 'pulled') {
                   chaseFrom = bot.entity.position.clone();
                   chaseSince = Date.now();
                   chaseBestDist = e.position.distanceTo(bot.entity.position);

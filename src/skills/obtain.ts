@@ -358,7 +358,7 @@ const FOOD_WALKS: Array<[number, number]> = [[64, 0], [0, 64], [-64, 0], [0, -64
  */
 export function shouldSearchOverworldMushrooms(inNether: boolean, allMushroomsNear: boolean, anyMushroomNear: boolean, heldMeals: number, dayOverworld: boolean): boolean {
   if (inNether || allMushroomsNear) return true;
-  return dayOverworld && (anyMushroomNear || heldMeals < 4);
+  return dayOverworld && (anyMushroomNear || heldMeals < 8);
 }
 
 async function acquireFood(job: Job, count: number): Promise<void> {
@@ -1508,7 +1508,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   }
   const stepDownToWarpedFloor = async (tx: number, tz: number): Promise<boolean> => {
     if (!inNether || job.ctx.signal.aborted) return false;
-    const floorY = forestFloorY(bot, tx, tz);
+    // Only dig down when open warped_nylium is right underfoot/nearby (<=16m), not across a 45m cliff valley.
+    const floorY = forestFloorY(bot, tx, tz, 16);
     if (floorY === null || bot.entity.position.y <= floorY + 4) return false;
     const targetY = Math.max(NETHER_SAFE_Y, floorY);
     await healIfLow(job, 18, 'before stepping down onto the warped floor');
@@ -1624,7 +1625,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       let tunnelSteps = 0;
       const goalX = bot.entity.position.x + dx;
       const goalZ = bot.entity.position.z + dz;
-      const floorY = inNether ? forestFloorY(bot, goalX, goalZ) : null;
+      const floorY = inNether ? forestFloorY(bot, goalX, goalZ, 16) : null;
       const offFloor = floorY !== null && Math.abs(bot.entity.position.y - floorY) > 4;
       if (offFloor && floorY !== null && bot.entity.position.y > floorY + 4 && !job.ctx.signal.aborted) {
         if (await stepDownToWarpedFloor(goalX, goalZ)) tunnelSteps = Math.max(tunnelSteps, 4);
