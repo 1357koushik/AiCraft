@@ -791,6 +791,9 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
     job.evidence.push(`skipped healing ${where}: no edible food left (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0})`);
     return;
   }
+  if ((bot.food ?? 20) < 18 && hasEdibleFood(bot)) {
+    await runSkill(eatSkill, job.ctx, {});
+  }
   const nether = String((bot as any).game?.dimension ?? '').includes('nether');
   if (nether && held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
     try {
@@ -802,12 +805,15 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
   const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: below, open_after: true });
   let note = `shelter ${sh.status}`;
   if ((bot.health ?? 20) < below) {
-    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+    if ((bot.food ?? 20) < 18 && hasEdibleFood(bot)) {
+      await runSkill(eatSkill, job.ctx, {});
+    }
+    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20) && !hasEdibleFood(bot)) {
       throw new ObtainStop(`Out of food to heal ${where} (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting');
     }
     const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
     note += `, ${rest.message}`;
-    if ((bot.health ?? 20) < below && outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+    if ((bot.health ?? 20) < below && outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20) && !hasEdibleFood(bot)) {
       throw new ObtainStop(`Out of food to heal ${where} (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting');
     }
   }
@@ -1421,7 +1427,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     } finally {
       body.holdCover = prevHoldCover;
     }
-    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+    if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20) && !hasEdibleFood(bot)) {
       throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
     }
     return true;
@@ -1441,7 +1447,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     if (needsSpawnerRest(sh.status, bot.health ?? 20)) {
       const rest = await runSkill(restSkill, job.ctx, { health: 18, maxSec: 90 });
       note(`rested by the spawner: ${rest.message}`);
-      if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
+      if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20) && !hasEdibleFood(bot)) {
         throw new ObtainStop(`Out of food to heal by the spawner (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting blaze rods');
       }
     }
