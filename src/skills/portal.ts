@@ -474,11 +474,18 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         }
         await runSkill(descendSkill, ctx, { y: Math.floor(portal.position.y), useBest: true });
       }
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.y < portal.position.y - 3) {
+        for (const to of [{ x: portal.position.x, z: portal.position.z }, { x: bot.entity.position.x + 64, z: bot.entity.position.z }, { x: bot.entity.position.x - 64, z: bot.entity.position.z }]) {
+          if (bot.entity.position.y >= portal.position.y - 3 || ctx.signal.aborted) break;
+          await digStairsUp(ctx, to, 160, true);
+        }
+      }
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
         await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, true);
       }
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
-        await tunnelToward(ctx, { x: portal.position.x, y: portal.position.y, z: portal.position.z }, 1, 24);
+        const steps = Math.max(48, Math.ceil(bot.entity.position.distanceTo(portal.position) * 2));
+        await tunnelToward(ctx, { x: portal.position.x, y: portal.position.y, z: portal.position.z }, 1, steps);
       }
       // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
       // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
