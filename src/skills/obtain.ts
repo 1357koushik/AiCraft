@@ -789,6 +789,11 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
   const bot = job.ctx.bot;
   if ((bot.health ?? 20) >= below || job.ctx.signal.aborted) return;
   if ((bot.food ?? 20) < 18 && !hasEdibleFood(bot)) {
+    if (held(bot, ['brown_mushroom']) >= 1 && held(bot, ['red_mushroom']) >= 1) {
+      await acquire(job, 'mushroom_stew', 1).catch(() => undefined);
+    }
+  }
+  if ((bot.food ?? 20) < 18 && !hasEdibleFood(bot)) {
     if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {
       throw new ObtainStop(`Out of food to heal ${where} (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0}).`, 'missing_item', 'bring more cooked food before hunting');
     }

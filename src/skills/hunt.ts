@@ -264,11 +264,17 @@ async function buildEndermanCanopy(ctx: SkillContext): Promise<Vec3 | null> {
   if (totalBlocks < 11) return null;
   const me = bot.entity.position.floored();
   const isFlatCanopySpot = (cx: number, cy: number, cz: number): boolean => {
+    const cFloor = bot.blockAt(new Vec3(cx, cy - 1, cz));
+    if (!cFloor || cFloor.boundingBox !== 'block' || /lava|fire|magma/.test(cFloor.name ?? '')) return false;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
-        const floor = bot.blockAt(new Vec3(cx + dx, cy - 1, cz + dz));
-        if (!floor || floor.boundingBox !== 'block' || /lava|fire|magma/.test(floor.name ?? '')) return false;
-        for (let dy = 0; dy <= 2; dy++) {
+        const below0 = bot.blockAt(new Vec3(cx + dx, cy - 1, cz + dz));
+        const at0 = bot.blockAt(new Vec3(cx + dx, cy, cz + dz));
+        // Allow flat (floor at cy-1) or a 1-block step up (solid at cy); both keep roof clearance <= 2.0m so Endermen stay out.
+        const stepUp = (dx !== 0 || dz !== 0) && at0?.boundingBox === 'block' && !/lava|fire|magma/.test(at0?.name ?? '');
+        const flatFloor = below0?.boundingBox === 'block' && !/lava|fire|magma/.test(below0?.name ?? '') && (!at0 || (at0.boundingBox !== 'block' && !/lava|fire/.test(at0.name ?? '')));
+        if (!flatFloor && !stepUp) return false;
+        for (const dy of stepUp ? [1, 2] : [1, 2]) {
           const b = bot.blockAt(new Vec3(cx + dx, cy + dy, cz + dz));
           if (b && (b.boundingBox === 'block' || /lava|fire/.test(b.name ?? ''))) return false;
         }
