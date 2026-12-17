@@ -316,7 +316,8 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
         await goTo(ctx, new goals.GoalNear(pit.x, pit.y + 1, pit.z, 2), () => bot.entity.position.distanceTo(pit), 8000, true);
       }
       const tool = bot.inventory.items().find((i: any) => /^(netherite|diamond)_pickaxe$/.test(i.name));
-      if (tool) await bot.equip(tool, 'hand').catch(() => undefined);
+      if (!tool) return { made: made(), stop: 'no_tools', detail: 'needs a diamond pickaxe to mine obsidian' };
+      await bot.equip(tool, 'hand').catch(() => undefined);
       try {
         await bot.dig(block, true);
         mined = true;

@@ -113,6 +113,14 @@ describe('open sky', () => {
     expect(skyAbove(sky({ 70: { name: 'dark_oak_leaves', boundingBox: 'block' } }), { x: 0, y: 64, z: 0 }, 100)).toBe(true);
     expect(skyAbove(sky({ 70: stone }), { x: 0, y: 64, z: 0 }, 100)).toBe(false);
   });
+
+  it('distinguishes a walled vertical mine shaft from the open surface', async () => {
+    const { atSurface } = await import('../../src/skills/dig_stairs.js');
+    const shaft = (x: number, y: number, z: number): B => (x === 0 && z === 0 ? air : y <= 64 ? stone : air);
+    expect(skyAbove(shaft, { x: 0, y: 27, z: 0 })).toBe(true);
+    expect(atSurface(shaft, { x: 0, y: 27, z: 0 })).toBe(false);
+    expect(atSurface(shaft, { x: 0, y: 65, z: 0 })).toBe(true);
+  });
 });
 
 describe('tunnel steps onto magma', () => {

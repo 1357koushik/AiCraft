@@ -8,7 +8,7 @@ import { restSkill } from './rest.js';
 import { shelterSkill } from './shelter.js';
 import { goTo, setWalkFloor, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
-import { digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
+import { atSurface, digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 
 /**
@@ -492,7 +492,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     // the head stop every staircase up), then a staircase up.
     const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
     const feetC = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
-    if (/overworld/.test(String((bot.game as any)?.dimension ?? '')) && SURFACE_TARGET.test(a.target) && !skyAbove(blockAtC, feetC())) {
+    if (/overworld/.test(String((bot.game as any)?.dimension ?? '')) && SURFACE_TARGET.test(a.target) && !atSurface(blockAtC, feetC())) {
       const portalNear = () => Boolean(bot.findBlock({ matching: (b: any) => b.name === 'nether_portal', maxDistance: 2 }));
       const me = bot.entity.position.clone();
       for (const [dx, dz] of [[0, 3], [0, -3], [3, 0], [-3, 0]]) {
@@ -500,7 +500,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         await goTo(ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 6000, true);
       }
       for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-        if (skyAbove(blockAtC, feetC()) || ctx.signal.aborted) break;
+        if (atSurface(blockAtC, feetC()) || ctx.signal.aborted) break;
         const up = await digStairsUp(ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
         ctx.log(`[explore_for] dug stairs up to the sky first: ${up.stop} after ${up.steps} steps, now at y ${feetC().y}`);
       }

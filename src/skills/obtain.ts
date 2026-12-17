@@ -16,7 +16,7 @@ import { goTo, setAllowPillar, sleep } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { castObsidian } from './obsidian.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
-import { BlockAtFn, digStairsUp, equipFastest, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
+import { BlockAtFn, atSurface, digStairsUp, equipFastest, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { bestWeaponInHand, HOSTILE, suspendLedgeStop } from '../reflexes/guard.js';
 import { body } from '../reflexes/body.js';
 import { placeSkill } from './place.js';
@@ -184,10 +184,10 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
         // a cave it could not reach): dig stairs up to the open sky, then chop.
         const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
         const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
-        if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'not_found_nearby' || r.cause === 'no_progress') && bot.game?.dimension?.includes('overworld') !== false && !skyAbove(blockAtC, feet())) {
+        if (r.status === 'failed' && (r.cause === 'unreachable' || r.cause === 'not_found_nearby' || r.cause === 'no_progress') && bot.game?.dimension?.includes('overworld') !== false && !atSurface(blockAtC, feet())) {
           await leaveWater(job.ctx);
           for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-            if (skyAbove(blockAtC, feet()) || job.ctx.signal.aborted) break;
+            if (atSurface(blockAtC, feet()) || job.ctx.signal.aborted) break;
             const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
             job.evidence.push(`dug stairs up toward the sky for trees: ${up.stop} after ${up.steps} steps${up.detail ? ` (${up.detail})` : ''}, now at y ${feet().y}`);
           }
@@ -231,7 +231,7 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
           const at = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
           await leaveWater(job.ctx);
           for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
-            if (skyAbove(at, ft()) || job.ctx.signal.aborted) break;
+            if (atSurface(at, ft()) || job.ctx.signal.aborted) break;
             const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
             job.evidence.push(`dug stairs up to look for lava on the surface: ${up.stop} after ${up.steps} steps, now at y ${ft().y}`);
           }
