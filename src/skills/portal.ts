@@ -508,7 +508,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       await stepIntoPortal();
       evidence.push(`walked into the portal (${inPortal() ? 'in it' : 'still outside'})`);
       let activeBudgetMs = 25000;
-      const hardDeadline = Date.now() + 90000;
+      let hardDeadline = Date.now() + 90000;
       let lastTick = Date.now();
       while (activeBudgetMs > 0 && Date.now() < hardDeadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
         const now = Date.now();
@@ -520,6 +520,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           }
           if (needsPortalReentry(inPortal(), body.reflexActive)) {
             await stepIntoPortal();
+            // Do not bill slow descend/tunnel travel against the stand-in budget, and ensure >=6s once inside the portal.
+            lastTick = Date.now();
+            if (inPortal()) {
+              if (activeBudgetMs < 6000) activeBudgetMs = 6000;
+              hardDeadline = Math.max(hardDeadline, Date.now() + 7000);
+            }
           }
         }
         await sleep(250);
