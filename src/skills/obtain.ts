@@ -1359,10 +1359,15 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     return cleared;
   };
-  const sealAndHealAtSpawner = async (): Promise<boolean> => {
+  const canReachSpawnerCell = (): boolean => {
     if (!spawnerSlot) return false;
+    const p = bot.entity.position;
+    // Never waste 4-8s trying to enter from on top of the cell roof (e.g. y=63 above a y=60 cell).
+    return Math.abs(p.y - spawnerSlot.cell.y) <= 1.5 && Math.hypot(p.x - (spawnerSlot.cell.x + 0.5), p.z - (spawnerSlot.cell.z + 0.5)) <= 10;
+  };
+  const sealAndHealAtSpawner = async (): Promise<boolean> => {
+    if (!spawnerSlot || !canReachSpawnerCell()) return false;
     const cellCenter = new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5);
-    if (bot.entity.position.distanceTo(cellCenter) > 12) return false;
     const doorLow = { x: spawnerSlot.cell.x + spawnerSlot.openDir.dx, y: spawnerSlot.cell.y, z: spawnerSlot.cell.z + spawnerSlot.openDir.dz };
     const doorHigh = { x: doorLow.x, y: doorLow.y + 1, z: doorLow.z };
     const doorBlocks = [doorLow, doorHigh];
@@ -1370,10 +1375,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     body.holdCover = true;
     try {
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
-      }
-      if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) {
-        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 4000, false);
+        await goTo(job.ctx, new goals.GoalBlock(spawnerSlot.cell.x, spawnerSlot.cell.y, spawnerSlot.cell.z), () => bot.entity.position.distanceTo(cellCenter), 2500, false);
       }
       if (!isInsideSpawnerCell(bot.entity.position, spawnerSlot.cell)) return false;
       const prevHold = body.holdFight;
@@ -1433,6 +1435,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     return true;
   };
   const healNearSpawner = async (sp: Vec3, label: string, allowRetreat = true): Promise<void> => {
+    if ((bot.food ?? 20) < 18 && hasEdibleFood(bot) && !job.ctx.signal.aborted) {
+      await runSkill(eatSkill, job.ctx, {});
+    }
     if (await sealAndHealAtSpawner()) return;
     // Never walk along exposed fortress bridges when critically hurt (health <= 12); seal in immediately instead.
     if (allowRetreat && (bot.health ?? 20) > 12) {
@@ -1488,7 +1493,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       // Heal where it stands, sealed in out of the fireballs: walking back 63 blocks along the fortress bridges, seed
       // 20261109 went off one into the lava sea with its first rod in hand.
       if ((bot.health ?? 20) < 16) {
-        const nearBuiltCell = spawnerSlot && bot.entity.position.distanceTo(new Vec3(spawnerSlot.cell.x + 0.5, spawnerSlot.cell.y, spawnerSlot.cell.z + 0.5)) <= 12;
+        const nearBuiltCell = canReachSpawnerCell();
         let didRetreat = false;
         if (nearBuiltCell) {
           note(`hurt (health ${Math.round(bot.health ?? 0)}); sealing inside built spawner cell to heal`);
