@@ -333,12 +333,12 @@ const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindi
  * 150 ms after a swing until 200 ms before the next one is due (`swingMs` apart). Endermen hit seed 42 for about 4 a
  * blow through iron, two at once.
  */
-export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number): void {
+export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number, forceShieldFrom = false): void {
   const d = target.position.distanceTo(bot.entity.position);
   const since = Date.now() - lastSwing;
   // Wither skeletons and endermen hit hard: keep the shield raised right up until the swing tick instead of dropping 70 ms early.
-  const dropBefore = target.name === 'wither_skeleton' || target.name === 'enderman' ? 0 : 70;
-  setShield(bot, SHIELD_FROM.test(target.name ?? '') && d <= 4 && since >= 50 && since < swingMs - dropBefore);
+  const dropBefore = forceShieldFrom || target.name === 'wither_skeleton' || target.name === 'enderman' ? 0 : 70;
+  setShield(bot, (forceShieldFrom || SHIELD_FROM.test(target.name ?? '')) && d <= 4 && since >= 50 && since < swingMs - dropBefore);
 }
 
 /**
@@ -591,11 +591,22 @@ export function shouldShieldApproaching(targetName: string | undefined, dist: nu
   return archerAim || (SHIELD_FROM.test(targetName ?? '') && dist <= 5);
 }
 
-async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
-  if (SHIELD_FROM.test(target.name ?? '')) setShield(bot, true);
+async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void, piglinAggro = false): Promise<'killed' | 'engaged' | 'unreachable' | 'handed_over'> {
+  const hasShieldHardNear = () =>
+    Object.values(bot.entities ?? {}).some(
+      (e: any) =>
+        e !== bot.entity &&
+        e?.isValid !== false &&
+        e?.position &&
+        SHIELD_FROM.test(e?.name ?? '') &&
+        (e.name !== 'zombified_piglin' || piglinAggro) &&
+        e.position.distanceTo(bot.entity.position) <= 4.8,
+    );
+  const initialHardNear = SHIELD_FROM.test(target.name ?? '') || hasShieldHardNear();
+  if (initialHardNear) setShield(bot, true);
   await bestWeaponInHand(bot);
   const until = Date.now() + 15000;
-  let lastSwing = SHIELD_FROM.test(target.name ?? '') ? Date.now() - 200 : 0;
+  let lastSwing = initialHardNear ? Date.now() - 100 : 0;
   const aggroSwungAt = new Map<number, number>();
   let hurt = false;
   let targetDead = false;
@@ -629,9 +640,10 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     // Behind the shield while an archer has its bow drawn and the bot is still closing in; down for the swing. At arm's
     // length from a hard hitter, up between swings.
     const hasShieldNow = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-    const swingMs = (target.name === 'wither_skeleton' || target.name === 'enderman') && hasShieldNow ? 950 : 650;
-    if (d > 3) setShield(bot, shouldShieldApproaching(target.name, d, archerAiming(bot)));
-    else shieldBetweenSwings(bot, target, lastSwing, swingMs);
+    const hardNear = SHIELD_FROM.test(target.name ?? '') || hasShieldHardNear();
+    const swingMs = (hardNear || target.name === 'wither_skeleton' || target.name === 'enderman') && hasShieldNow ? 950 : 650;
+    if (d > 3) setShield(bot, shouldShieldApproaching(target.name, d, archerAiming(bot)) || (hardNear && hasShieldNow));
+    else shieldBetweenSwings(bot, target, lastSwing, swingMs, hardNear);
     if (d > 3) {
       bot.setControlState('back', false);
       const toward = target.position.minus(bot.entity.position);
@@ -655,7 +667,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
     } else {
       bot.setControlState('forward', false);
       bot.setControlState('sprint', false);
-      bot.setControlState('back', SHIELD_FROM.test(target.name ?? '') && hasShieldNow && d < 2.1 && !dropAhead(bot, -(target.position.x - bot.entity.position.x), -(target.position.z - bot.entity.position.z)));
+      bot.setControlState('back', hardNear && hasShieldNow && d < 2.6 && !dropAhead(bot, -(target.position.x - bot.entity.position.x), -(target.position.z - bot.entity.position.z)));
       // ~0.65 s matches a sword's attack cooldown (950 ms against shielded wither skeletons so blocking uptime stays high).
       const nowMs = Date.now();
       if (nowMs - lastSwing > swingMs) {
@@ -675,7 +687,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void): P
         setShield(bot, false);
         await meleeStrike(bot, strikeTarget, { crit: false, sprintReset: true });
         lastSwing = Date.now();
-        shieldBetweenSwings(bot, target, lastSwing - 60, swingMs);
+        shieldBetweenSwings(bot, target, lastSwing - 60, swingMs, hardNear);
       }
     }
     await sleep(100);
@@ -1333,7 +1345,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (fightTarget && !body.holdFight && worthBrawling(hasFightingItem(bot), fightTarget) && bot.health > effectiveFightBreakHealth(bot, fightTarget)) {
       void act('fight', async () => {
         // A mob that just died is suppressed briefly during its 1 s death animation; an unreachable mob for 30 s.
-        const outcome = await fight(bot, fightTarget, onEvent);
+        const outcome = await fight(bot, fightTarget, onEvent, Date.now() < zombifiedPiglinAggroUntil);
         if (outcome === 'killed') outOfReach.set(fightTarget.id, Date.now() + 3000);
         else if (outcome === 'handed_over') outOfReach.set(fightTarget.id, Date.now() + 2000);
         else if (outcome === 'unreachable') {

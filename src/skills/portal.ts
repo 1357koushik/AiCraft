@@ -11,6 +11,7 @@ import { bagCounts } from './store.js';
 import { setAllowPortal, sleep } from './world.js';
 import { shelterSkill } from './shelter.js';
 import { descendSkill } from './descend.js';
+import { getPlaces, hasActivePlaces } from '../memory/places.js';
 
 /**
  * portal: build and light a Nether portal (4x5 minimum-10 obsidian frame, verified by live `nether_portal`
@@ -145,6 +146,25 @@ export function findPortalSite(blockAt: BlockAtFn, feet: { x: number; y: number;
 /** Where the bot last came out of a portal, by dimension, to walk back to it. */
 const cameOutAt = new Map<string, { x: number; y: number; z: number }>();
 const dimOf = (bot: any): string => String(bot.game?.dimension ?? '');
+const portalPlaceKey = (bot: any): string => `nether_portal:${dimOf(bot)}`;
+
+function rememberPortal(bot: any, pos: { x: number; y: number; z: number }): void {
+  const floored = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) };
+  cameOutAt.set(dimOf(bot), floored);
+  if (hasActivePlaces()) {
+    const places = getPlaces();
+    places.setNamed(portalPlaceKey(bot), floored);
+    places.save();
+  }
+}
+
+function rememberedPortal(bot: any): { x: number; y: number; z: number } | undefined {
+  const inMem = cameOutAt.get(dimOf(bot));
+  if (inMem) return inMem;
+  if (!hasActivePlaces()) return undefined;
+  const saved = getPlaces().getNamed(portalPlaceKey(bot));
+  return saved ? { x: saved.x, y: saved.y, z: saved.z } : undefined;
+}
 
 /**
  * How far to look for the End portal frames. The client holds every block of its loaded chunks (view distance 10, 160
@@ -221,8 +241,8 @@ function evaluate(bot: Bot, args: PortalArgs): Precondition {
     return { ok: true };
   }
   if (args.action === 'enter_nether') {
-    if (!findBlockNamed(bot, 'nether_portal', 48) && !cameOutAt.get(dimOf(bot))) {
-      return { ok: false, cause: 'not_found_nearby', message: 'No lit nether_portal within 48 blocks.', fix: 'build_nether first or walk closer' };
+    if (!findBlockNamed(bot, 'nether_portal', 128) && !rememberedPortal(bot)) {
+      return { ok: false, cause: 'not_found_nearby', message: 'No lit nether_portal within 128 blocks.', fix: 'build_nether first or walk closer' };
     }
     return { ok: true };
   }
@@ -343,8 +363,15 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     // enter_nether or enter_end
     const blockName = args.action === 'enter_nether' ? 'nether_portal' : 'end_portal';
     const startDim = String(bot.game?.dimension ?? '');
-    // Back to the portal the bot came out of in this dimension when none is near (a food trip walked it away).
-    const back = cameOutAt.get(dimOf(bot));
+    // Back to the portal the bot came out of in this dimension (or any lit portal in loaded chunks up to 128 m)
+    // when none is within close scan range (cross-stage checkpoints do not carry process-local cameOutAt state).
+    const farPortal = blockName === 'nether_portal' ? findBlockNamed(bot, blockName, 128) : null;
+    const back =
+      blockName === 'nether_portal'
+        ? rememberedPortal(bot) ??
+          (farPortal ? { x: farPortal.position.x, y: farPortal.position.y, z: farPortal.position.z } : undefined)
+        : undefined;
+    if (farPortal) rememberPortal(bot, farPortal.position);
     // Up to the sky first in the overworld when under rock: seed 42's gold mining ended at y 23, 130 blocks from its
     // portal, and every walk and tunnel back stuck at once.
     if (blockName === 'nether_portal' && back && !findBlockNamed(bot, blockName, 24) && String(bot.game?.dimension ?? '').includes('overworld')) {
@@ -446,10 +473,13 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     // A bottom portal block, which the bot can stand in: walking to the nearest one, an upper block, left seed 7 beside
     // its portal and not in it, and the dimension never changed.
     const portalId = (bot.registry as any).blocksByName?.[blockName]?.id;
-    const cells = portalId === undefined ? [] : ((bot.findBlocks({ matching: portalId, maxDistance: 48, count: 64 }) as Vec3[]) ?? []);
+    let cells = portalId === undefined ? [] : ((bot.findBlocks({ matching: portalId, maxDistance: 48, count: 64 }) as Vec3[]) ?? []);
+    if (cells.length === 0 && blockName === 'nether_portal' && portalId !== undefined) {
+      cells = (bot.findBlocks({ matching: portalId, maxDistance: 128, count: 16 }) as Vec3[]) ?? [];
+    }
     const bottom = cells.filter((c) => bot.blockAt(c.offset(0, -1, 0))?.name !== blockName).sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position))[0];
-    const portal = bottom ? bot.blockAt(bottom) : findBlockNamed(bot, blockName, 48);
-    if (!portal) return { status: 'failed', cause: 'not_found_nearby', message: `No ${blockName} within 48 blocks.`, evidence };
+    const portal = bottom ? bot.blockAt(bottom) : findBlockNamed(bot, blockName, blockName === 'nether_portal' ? 128 : 48);
+    if (!portal) return { status: 'failed', cause: 'not_found_nearby', message: `No ${blockName} within 128 blocks.`, evidence };
     const targetDim = args.action === 'enter_end' ? 'the_end' : startDim.includes('the_nether') ? 'overworld' : 'the_nether';
     // Standing in the portal already (the bot came out of it): the game will not send it through again until it has
     // left the portal, so step out first and come back in. Seed 7's stage 4 stood in its arrival portal for 15 s.
@@ -542,8 +572,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const endDim = String(bot.game?.dimension ?? '');
     evidence.push(`dimension ${startDim} -> ${endDim}`);
     if (endDim && endDim !== startDim) {
-      const at = bot.entity.position.floored();
-      cameOutAt.set(dimOf(bot), { x: at.x, y: at.y, z: at.z });
+      rememberPortal(bot, bot.entity.position);
       return { status: 'done', message: `Entered ${blockName}: now in ${endDim}.`, evidence };
     }
     return { status: 'failed', cause: 'no_progress', message: `Stood at ${blockName}, but dimension stayed ${startDim ?? 'unknown'} (wanted ${targetDim}).`, evidence };
