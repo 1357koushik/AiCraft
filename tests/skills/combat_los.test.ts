@@ -217,6 +217,7 @@ describe('eating under pressure', () => {
     expect(shouldEatUnderPressure(14, 13, 6)).toBe(false); // not low enough to stop and eat with a mob about
     expect(shouldEatUnderPressure(6, 20, 6)).toBe(false); // cannot eat at full food
     expect(shouldEatUnderPressure(6, 13, null)).toBe(true);
+    expect(shouldEatUnderPressure(6, 13, 8, true)).toBe(false); // do not drop shield to eat in open view of a shooter
   });
 });
 

@@ -135,12 +135,13 @@ const EMERGENCY_EAT_HEALTH = 10;
 const EMERGENCY_EAT_GAP = 5;
 
 /**
- * Eat now even with a mob about: low on health, not full, and the nearest threat at least 5 blocks off. A bot at 6
- * health and food 13 fled a zombie for 45 s without ever eating (the zombie never fell 8 blocks behind), never
- * healed, and died (guard_night_kit, seed 20261109). Eating at the first gap is what turns that around.
+ * Eat now even with a mob about: low on health, not full, and the nearest threat at least 5 blocks off without an
+ * active shooter in line of sight. A bot at 6 health and food 13 fled a zombie for 45 s without ever eating (the zombie
+ * never fell 8 blocks behind), never healed, and died (guard_night_kit, seed 20261109), while eating in open view of a
+ * shooting skeleton dropped the shield and died before consuming finished (seed 7).
  */
-export function shouldEatUnderPressure(health: number, food: number, nearestThreat: number | null): boolean {
-  if (food >= 20 || health > EMERGENCY_EAT_HEALTH) return false;
+export function shouldEatUnderPressure(health: number, food: number, nearestThreat: number | null, rangedInLoS = false): boolean {
+  if (food >= 20 || health > EMERGENCY_EAT_HEALTH || rangedInLoS) return false;
   return nearestThreat === null || nearestThreat >= EMERGENCY_EAT_GAP;
 }
 
@@ -1200,8 +1201,18 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       });
       return;
     }
+    const rangedShooterLoS =
+      (Object.values(bot.entities ?? {}) as any[]).find(
+        (e) =>
+          e !== bot.entity &&
+          (COVER_FROM.has(e?.name) || e?.name === 'ghast') &&
+          e?.isValid !== false &&
+          e?.position &&
+          e.position.distanceTo(pos) <= 24 &&
+          hasLineOfSight(bot, e),
+      ) ?? null;
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
-    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
       if (food) {
         void act('eat', async () => {
@@ -1239,32 +1250,22 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       return;
     }
     const fleeAt = fleeHealthThreshold(bot, from);
-    const pillaredAboveMelee = Boolean(
-      from &&
-        /^(hoglin|zoglin|piglin_brute|ravager|zombie|husk|drowned|spider|cave_spider)$/.test(from.name ?? '') &&
-        pos.y >= from.position.y + 1.6,
-    );
-    if (from && fleeAt > 0 && bot.health <= fleeAt && !pillaredAboveMelee) {
-      void act('flee', async () => {
-        if (await moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16)) return;
-        setCornered(15000);
-        onEvent({ reflex: 'flee', detail: `cornered by ${from.name} at ${Math.round(bot.health)} health: fighting back` });
-      });
-      return;
-    }
-
-    // 4. Fight a hostile mob that is close, or whatever just hit us.
-    // One hitting the bot from arm's length is in reach, whatever was marked: a wither skeleton marked out of reach (its
-    // kind with it) took seed 20261109 from 19 health to dead in four seconds while the bot walked on and never struck.
     if (recentAttacker && recentAttacker.position.distanceTo(pos) < 3.5) outOfReach.delete(recentAttacker.id);
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
-    // An archer shooting from beyond sword reach: put two blocks between it and the bot, rather than stand in its fire.
-    if (!body.holdCover && recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6) && bot.entity.onGround && Date.now() - lastCoverAt > 4000 && hasLineOfSight(bot, recentAttacker)) {
-      const canCover = hasCoverSupport((p) => bot.blockAt(p), pos.floored(), recentAttacker.position);
+    // Place cover or raise shield against an active shooter BEFORE turning unshielded to flee (running uphill from a
+    // skeleton with setShield(false) let seed 7 die from 10 HP in 5 s without ever blocking LoS so eat could run).
+    const coverTarget =
+      recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6 || bot.health <= fleeAt) && hasLineOfSight(bot, recentAttacker)
+        ? recentAttacker
+        : bot.health <= Math.max(fleeAt, EMERGENCY_EAT_HEALTH) && rangedShooterLoS && COVER_FROM.has(rangedShooterLoS.name ?? '') && (nearestD ?? Infinity) >= 4
+          ? rangedShooterLoS
+          : null;
+    if (!body.holdCover && coverTarget && bot.entity.onGround && Date.now() - lastCoverAt > 4000) {
+      const canCover = hasCoverSupport((p) => bot.blockAt(p), pos.floored(), coverTarget.position);
       const hasShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
       if (canCover || hasShield) {
         lastCoverAt = Date.now();
-        const archer = recentAttacker;
+        const archer = coverTarget;
         void act('cover', async () => {
           const placed = canCover ? await takeCover(bot, archer) : 0;
           if (placed > 0) {
@@ -1290,6 +1291,30 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         return;
       }
     }
+    const pillaredAboveMelee = Boolean(
+      from &&
+        /^(hoglin|zoglin|piglin_brute|ravager|zombie|husk|drowned|spider|cave_spider)$/.test(from.name ?? '') &&
+        pos.y >= from.position.y + 1.6,
+    );
+    const hasOffhandShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+    const archerCoveredOrShielded = Boolean(
+      from &&
+        COVER_FROM.has(from.name ?? '') &&
+        (nearestD ?? Infinity) >= 4 &&
+        (!hasLineOfSight(bot, from) || hasOffhandShield),
+    );
+    if (from && fleeAt > 0 && bot.health <= fleeAt && !pillaredAboveMelee && !archerCoveredOrShielded) {
+      void act('flee', async () => {
+        if (await moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16)) return;
+        setCornered(15000);
+        onEvent({ reflex: 'flee', detail: `cornered by ${from.name} at ${Math.round(bot.health)} health: fighting back` });
+      });
+      return;
+    }
+
+    // 4. Fight a hostile mob that is close, or whatever just hit us.
+    // One hitting the bot from arm's length is in reach, whatever was marked: a wither skeleton marked out of reach (its
+    // kind with it) took seed 20261109 from 19 health to dead in four seconds while the bot walked on and never struck.
     // Never the dragon: fight_dragon times its swings to its hurt window and stance; a reflex swing put the sword in the
     // hand mid-clutch once.
     const fightTarget = attackerReachable && recentAttacker!.name !== 'creeper' && recentAttacker!.name !== 'ender_dragon' && recentAttacker!.position.distanceTo(pos) < 6 ? recentAttacker : fightThreat && fightThreat.position.distanceTo(pos) < 4.5 ? fightThreat : null;
