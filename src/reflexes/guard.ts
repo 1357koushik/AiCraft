@@ -364,6 +364,13 @@ const SHIELD_FROM = /^(enderman|hoglin|zoglin|piglin_brute|wither_skeleton|vindi
  * 150 ms after a swing until 200 ms before the next one is due (`swingMs` apart). Endermen hit seed 42 for about 4 a
  * blow through iron, two at once.
  */
+export function fightSwingIntervalMs(targetName: string | undefined, hasShield: boolean, hardNear: boolean, health: number): number {
+  if (!hasShield) return 650;
+  if (targetName === 'enderman' && health <= 12) return 1350;
+  if (hardNear || targetName === 'wither_skeleton' || targetName === 'enderman') return 950;
+  return 650;
+}
+
 export function shieldBetweenSwings(bot: Bot, target: Entity, lastSwing: number, swingMs: number, forceShieldFrom = false): void {
   const d = target.position.distanceTo(bot.entity.position);
   const since = Date.now() - lastSwing;
@@ -673,7 +680,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void, pi
     // length from a hard hitter, up between swings.
     const hasShieldNow = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
     const hardNear = SHIELD_FROM.test(target.name ?? '') || hasShieldHardNear();
-    const swingMs = (hardNear || target.name === 'wither_skeleton' || target.name === 'enderman') && hasShieldNow ? 950 : 650;
+    const swingMs = fightSwingIntervalMs(target.name, hasShieldNow, hardNear, bot.health ?? 20);
     if (d > 3) setShield(bot, shouldShieldApproaching(target.name, d, archerAiming(bot)) || (hardNear && hasShieldNow));
     else shieldBetweenSwings(bot, target, lastSwing, swingMs, hardNear);
     if (d > 3) {

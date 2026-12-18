@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fightSwingIntervalMs, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -213,5 +213,13 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldTriggerDrowning(true, true, 20, true)).toBe(true);
     expect(shouldTriggerDrowning(true, true, undefined, true)).toBe(true);
     expect(shouldTriggerDrowning(true, true, 20, false)).toBe(false);
+  });
+
+  it('slows swing cadence against shielded endermen at low health to raise shield uptime', () => {
+    expect(fightSwingIntervalMs('enderman', true, true, 10)).toBe(1350);
+    expect(fightSwingIntervalMs('enderman', true, true, 20)).toBe(950);
+    expect(fightSwingIntervalMs('enderman', false, true, 10)).toBe(650);
+    expect(fightSwingIntervalMs('wither_skeleton', true, true, 10)).toBe(950);
+    expect(fightSwingIntervalMs('zombie', true, false, 20)).toBe(650);
   });
 });
