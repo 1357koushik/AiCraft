@@ -431,30 +431,47 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           await digStairsUp(ctx, back);
         }
       }
+      const surfaceY = (sx: number, sz: number, fallbackY: number): number => {
+        for (let y = Math.min(240, Math.floor(fallbackY) + 24); y >= 48; y--) {
+          const b = bot.blockAt(new Vec3(sx, y, sz));
+          if (b && b.boundingBox === 'block') return y + 1;
+        }
+        return Math.floor(fallbackY);
+      };
       await shelterOverworldNight(bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)));
       const beforeTry = bot.entity.position.clone();
-      let r = dist0 > 120 ? ({ ok: false, message: 'far' } as any) : await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
+      let r = dist0 > 400 ? ({ ok: false, message: 'far' } as any) : await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
       const afterDist = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
       ctx.log(`[portal] return try ${tries + 1}: ${r.ok ? 'arrived' : r.message}; ${afterDist.toFixed(0)}m off`);
       evidence.push(`walked back toward the portal it came out of at ${back.x} ${back.y} ${back.z}: ${r.ok ? 'arrived' : r.message}; ${afterDist.toFixed(0)} blocks off`);
       if (!r.ok && inWater() && bot.entity.position.distanceTo(beforeTry) < 2 && !ctx.signal.aborted) {
         await swimToward(back, 10000);
       }
-      // Too far to plan in one go (seed 42's gold trip ended 100 blocks off at y 34, and every walk back timed out while
-      // planning): legs of 24 blocks, staying at surface height while far in the overworld instead of aiming into caves.
+      // Too far to plan in one go: legs of ~24 blocks (with ±45/90 deg detours on obstacles), using overworld surface height.
       const maxLegs = Math.max(12, Math.min(36, Math.ceil(afterDist / 20) + 2));
       for (let leg = 0; !r.ok && leg < maxLegs && !ctx.signal.aborted; leg++) {
         const me = bot.entity.position;
         const dist = me.distanceTo(new Vec3(back.x, back.y, back.z));
         if (dist <= 24) break;
         await shelterOverworldNight(dist);
-        const f = 24 / dist;
-        const legY = inOverworld && dist > 48 ? Math.floor(me.y) : Math.floor(me.y + (back.y - me.y) * f);
-        const to = { x: Math.floor(me.x + (back.x - me.x) * f), y: legY, z: Math.floor(me.z + (back.z - me.z) * f) };
-        const l = await travel(ctx, to.x, to.y, to.z, 4, 20000, true);
-        const left = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
-        if (leg === 0 || !l.ok) evidence.push(`walked a leg toward the portal to ${to.x} ${to.y} ${to.z}: ${l.ok ? 'arrived' : l.message}; ${left.toFixed(0)} blocks off`);
-        if (!l.ok && inWater()) await swimToward(back, 8000);
+        const dx = back.x - me.x;
+        const dz = back.z - me.z;
+        const baseAngle = Math.atan2(dz, dx);
+        const stepLen = Math.min(24, dist);
+        let l: any = { ok: false, message: 'no detour' };
+        for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]) {
+          if (ctx.signal.aborted) break;
+          const ang = baseAngle + offset;
+          const tx = Math.floor(me.x + Math.cos(ang) * stepLen);
+          const tz = Math.floor(me.z + Math.sin(ang) * stepLen);
+          const f = stepLen / dist;
+          const ty = inOverworld && dist > 48 ? surfaceY(tx, tz, me.y) : Math.floor(me.y + (back.y - me.y) * f);
+          l = await travel(ctx, tx, ty, tz, 4, 20000, true);
+          const left = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+          if (leg === 0 || !l.ok) evidence.push(`walked a leg toward the portal to ${tx} ${ty} ${tz}: ${l.ok ? 'arrived' : l.message}; ${left.toFixed(0)} blocks off`);
+          if (l.ok || left <= dist - 4) break;
+          if (inWater()) await swimToward(back, 8000);
+        }
         const leftNow = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
         if (!l.ok && leftNow > dist - 4) break;
         if (leftNow <= 24) r = await travel(ctx, back.x, back.y, back.z, 3, 25000, true);
