@@ -372,6 +372,22 @@ export function shouldSearchOverworldMushrooms(inNether: boolean, allMushroomsNe
   return dayOverworld && (anyMushroomNear || heldMeals < 8);
 }
 
+async function cookHeldRawMeats(job: Job, target: number): Promise<void> {
+  const bot = job.ctx.bot;
+  for (const [kind, rawName] of Object.entries(RAW_FROM)) {
+    const rawHeld = held(bot, [rawName]);
+    if (rawHeld <= 0 || held(bot, MEALS) >= target) continue;
+    // Cook what is held; a shortfall here (a piece eaten meanwhile, no more of that animal about) is not the end of
+    // the food: on seed 42 cooking fell through to hunting a cow that was not there and stopped the whole step.
+    try {
+      await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, MEALS)));
+    } catch (err) {
+      if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
+      job.evidence.push(`cooking ${rawName} stopped short: ${err.message}`);
+    }
+  }
+}
+
 async function acquireFood(job: Job, count: number): Promise<void> {
   const bot = job.ctx.bot;
   const target = held(bot, MEALS) + count;
@@ -423,20 +439,6 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
     }
   }
-  const cookHeldRawMeats = async () => {
-    for (const [kind, rawName] of Object.entries(RAW_FROM)) {
-      const rawHeld = held(bot, [rawName]);
-      if (rawHeld <= 0 || held(bot, MEALS) >= target) continue;
-      // Cook what is held; a shortfall here (a piece eaten meanwhile, no more of that animal about) is not the end of
-      // the food: on seed 42 cooking fell through to hunting a cow that was not there and stopped the whole step.
-      try {
-        await acquire(job, COOKED_FROM[kind], Math.min(rawHeld, target - held(bot, MEALS)));
-      } catch (err) {
-        if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-        job.evidence.push(`cooking ${rawName} stopped short: ${err.message}`);
-      }
-    }
-  };
   for (let round = 0; round < 12 && held(bot, MEALS) < target; round++) {
     if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
     // Night fell while gathering (eight meals take a while): shelter until morning before going on. Seed 42's stage 5
@@ -447,7 +449,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`night fell while gathering food (time ${todNow}): sheltered: ${sh.status}`);
       if (sh.status !== 'done' && held(bot, MEALS) > 0) break;
     }
-    await cookHeldRawMeats();
+    await cookHeldRawMeats(job, target);
     const left = target - held(bot, MEALS);
     if (left <= 0) break;
     // Within hunt's own search radius: counted out to 64 the herd looked bigger than hunt would touch, and it refused.
@@ -477,7 +479,7 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`hunting ${kind} gave no ${RAW_FROM[kind]}: ${r.message}`);
     }
   }
-  await cookHeldRawMeats();
+  await cookHeldRawMeats(job, target);
   // No animals to be had (the Nether has none; seed 42's overworld had none near the portal): mushroom stew. In the
   // Nether go and find the mushrooms (stage 5 on seed 42 set off with food at 1, starved down to 4.5 health and died in
   // lava); in the overworld only when both are in sight, as they grow in the dark.
@@ -807,6 +809,28 @@ async function ensureNetherBlocks(job: Job, minCount: number, minHealth: number,
   });
 }
 
+async function tryEmergencyFood(job: Job): Promise<void> {
+  const bot = job.ctx.bot;
+  if (hasEdibleFood(bot) || (bot.health ?? 20) < 8 || job.ctx.signal.aborted) return;
+  const rawNames = Object.values(RAW_FROM);
+  if (held(bot, rawNames) > 0) {
+    await cookHeldRawMeats(job, held(bot, MEALS) + 2);
+    if (hasEdibleFood(bot)) return;
+  }
+  const nether = String((bot as any).game?.dimension ?? '').includes('nether');
+  if (!nether || (held(bot, ['bowl']) < 1 && held(bot, [...Object.values(RAW_FROM)]) < 1 && held(bot, ['brown_mushroom', 'red_mushroom']) < 1)) return;
+  for (const m of ['brown_mushroom', 'red_mushroom'] as const) {
+    if (held(bot, [m]) >= 1 || job.ctx.signal.aborted) continue;
+    const mId = (bot.registry as any).blocksByName?.[m]?.id;
+    if (mId !== undefined && bot.findBlock({ matching: mId, maxDistance: 32 })) {
+      await step(job, `2 ${m}`, mineSkill, { block: m, count: 2, maxDistance: 32 }).catch(() => undefined);
+    }
+  }
+  if (held(bot, ['brown_mushroom']) >= 1 && held(bot, ['red_mushroom']) >= 1) {
+    await acquire(job, 'mushroom_stew', Math.min(2, held(bot, ['brown_mushroom']), held(bot, ['red_mushroom']))).catch(() => undefined);
+  }
+}
+
 async function healIfLow(job: Job, below: number, where: string): Promise<void> {
   const bot = job.ctx.bot;
   if ((bot.health ?? 20) >= below || job.ctx.signal.aborted) return;
@@ -814,6 +838,7 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
     if (held(bot, ['brown_mushroom']) >= 1 && held(bot, ['red_mushroom']) >= 1) {
       await acquire(job, 'mushroom_stew', 1).catch(() => undefined);
     }
+    if (!hasEdibleFood(bot)) await tryEmergencyFood(job);
   }
   if ((bot.food ?? 20) < 18 && !hasEdibleFood(bot)) {
     if (outOfFoodToHeal(bot.health ?? 20, bot.food ?? 20)) {

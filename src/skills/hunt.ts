@@ -8,7 +8,7 @@ import { HOSTILE, bestWeaponInHand, creeperFusing, lowerShield, shieldBetweenSwi
 import { lootTableItems } from '../knowledge/harvest.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
-import { dropJunk } from './junk.js';
+import { dropJunk, JUNK_KEEP } from './junk.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, goTo, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
 import { hasBowAndArrows, hasLineOfSight, hasLineOfSightAt, shootBowAt, meleeAimPoint } from '../reflexes/combat.js';
@@ -497,19 +497,22 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         const hpWatch = args.item ? setInterval(() => {
           if ((bot.health ?? 20) < HUNT_MIN_HEALTH) dropAc.abort();
         }, 200) : null;
+        const keep = [args.item, args.animal].filter((x): x is string => Boolean(x));
+        const wanted = args.item
+          ? (n: string) => keep.includes(n) || (!(n in JUNK_KEEP) && !/^(wooden|stone)_pickaxe$/.test(n))
+          : undefined;
         let r;
         try {
-          r = await pickUpDrops({ ...ctx, signal: dropAc.signal }, { radius: 6, around: at, windowMs: 5000 });
+          r = await pickUpDrops({ ...ctx, signal: dropAc.signal }, { radius: 6, around: at, windowMs: 5000, ...(wanted ? { wanted } : {}) });
         } finally {
           if (hpWatch) clearInterval(hpWatch);
           ctx.signal.removeEventListener('abort', onParentAbort);
         }
         if (r.stoppedBy === 'inventory_full' && !ctx.signal.aborted && (!args.item || (bot.health ?? 20) >= HUNT_MIN_HEALTH)) {
-          const keep = [args.item, args.animal].filter((x): x is string => Boolean(x));
           const dropped = await dropJunk(ctx.bot, 4, keep);
           if (Object.keys(dropped).length) {
             ctx.log(`[hunt] bag full: dropped ${Object.entries(dropped).map(([k, n]) => `${n} ${k}`).join(', ')}`);
-            r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000 });
+            r = await pickUpDrops(ctx, { radius: 6, around: at, windowMs: 5000, ...(wanted ? { wanted } : {}) });
           }
         }
         collected += r.pickedUp;
@@ -569,8 +572,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           canopyCenter &&
           isEndermanCanopyValid(bot, canopyCenter) &&
           e.name === 'enderman' &&
-          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= (gazePulled.has(e.id) ? 16 : 28) &&
-          Math.abs(e.position.y - canopyCenter.y) <= (gazePulled.has(e.id) ? 4 : 8),
+          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= 14 &&
+          Math.abs(e.position.y - canopyCenter.y) <= 3,
         );
         if (canopyHold && canopyCenter && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 1.8 && bot.entity.position.distanceTo(canopyCenter) <= 8) {
           await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
