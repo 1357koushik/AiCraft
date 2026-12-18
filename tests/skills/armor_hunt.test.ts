@@ -16,7 +16,9 @@ vi.mock('../../src/skills/hunt.js', async (orig) => {
       check: () => ({ ok: true }),
       run: async (_ctx: any, args: any) => {
         calls.push({ skill: 'hunt', args });
-        fake.give(args.item, 3);
+        const dropOf: Record<string, string> = { cow: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
+        if (args.item) fake.give(args.item, args.count ?? 3);
+        else if (args.animal) fake.give(dropOf[args.animal] ?? args.animal, args.count ?? 1);
         return { status: 'done', message: 'stub hunt', evidence: [] };
       },
     },
@@ -32,7 +34,7 @@ vi.mock('../../src/skills/use_station.js', () => ({
     run: async (_ctx: any, args: any) => {
       calls.push({ skill: 'use_station', args });
       fake.take(args.input, args.count);
-      fake.give('cooked_beef', args.count);
+      fake.give(`cooked_${args.input}`, args.count);
       return { status: 'done', message: 'stub smelt', evidence: [] };
     },
   },
@@ -249,6 +251,26 @@ describe('obtain goes through hunt for mob-only food', () => {
     const rods = await obtainSkill.run(ctx, obtainSkill.args.parse({ item: 'blaze_rod', count: 1 }));
     expect(rods.status).toBe('done');
     expect(calls.map((c) => c.skill)).toEqual(['hunt']);
+  });
+
+  it('batches animal hunts before cooking in obtain food instead of cooking species-by-species', async () => {
+    fake.bot.game = { dimension: 'minecraft:overworld' };
+    fake.bot.blockAt = () => ({ name: 'air', boundingBox: 'empty' });
+    fake.bot.entities = {
+      a1: { name: 'cow', position: new Vec3(5, 0, 0) },
+      a2: { name: 'cow', position: new Vec3(6, 0, 0) },
+      b1: { name: 'pig', position: new Vec3(-5, 0, 0) },
+      b2: { name: 'pig', position: new Vec3(-6, 0, 0) },
+      b3: { name: 'pig', position: new Vec3(-7, 0, 0) },
+    };
+    const ctx = { bot: fake.bot, signal: new AbortController().signal, log: () => undefined };
+    const out = await obtainSkill.run(ctx, obtainSkill.args.parse({ item: 'food', count: 5 }));
+    expect(out.status).toBe('done');
+    // Both animal hunts finish before use_station runs (no hunt -> cook -> hunt -> cook).
+    const firstCook = calls.findIndex((c) => c.skill === 'use_station');
+    expect(firstCook).toBeGreaterThanOrEqual(2);
+    expect(calls.slice(0, firstCook).every((c) => c.skill === 'hunt')).toBe(true);
+    expect(calls.slice(firstCook).every((c) => c.skill === 'use_station')).toBe(true);
   });
 });
 

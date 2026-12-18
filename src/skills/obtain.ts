@@ -337,6 +337,7 @@ export function foodFor(bot: any): string {
 const HUNT_RADIUS = 46;
 /** The raw meat each farm animal drops, and every cooked meat. */
 const RAW_FROM: Record<string, string> = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
+export const RAW_MEATS = [...new Set(Object.values(RAW_FROM))];
 export const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken'];
 /** What the food pseudo-item counts: cooked meat, or mushroom stew where there are no animals (the Nether). */
 export const MEALS = [...COOKED_MEATS, 'mushroom_stew'];
@@ -370,6 +371,11 @@ const FOOD_WALKS: Array<[number, number]> = [[64, 0], [0, 64], [-64, 0], [0, -64
 export function shouldSearchOverworldMushrooms(inNether: boolean, allMushroomsNear: boolean, anyMushroomNear: boolean, heldMeals: number, dayOverworld: boolean): boolean {
   if (inNether || allMushroomsNear) return true;
   return dayOverworld && (anyMushroomNear || heldMeals < 8);
+}
+
+/** Caps the second mushroom half by what is actually held of the first so mismatched biomes don't waste minutes roaming. */
+export function mushroomPairCap(short: number, firstHeld: number): number {
+  return Math.max(0, Math.min(short, firstHeld));
 }
 
 async function cookHeldRawMeats(job: Job, target: number): Promise<void> {
@@ -439,18 +445,19 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       job.evidence.push(`dug stairs up to the sky for animals: ${up.stop} after ${up.steps} steps, now at y ${feet().y}${up.detail ? ` (${up.detail})` : ''}`);
     }
   }
-  for (let round = 0; round < 12 && held(bot, MEALS) < target; round++) {
+  for (let round = 0; round < 12 && held(bot, MEALS) + held(bot, RAW_MEATS) < target; round++) {
     if (job.ctx.signal.aborted) throw new ObtainStop('Interrupted.', 'interrupted');
     // Night fell while gathering (eight meals take a while): shelter until morning before going on. Seed 42's stage 5
     // was shot by a skeleton walking out for animals after dark.
     const todNow = ((bot as any).time?.timeOfDay ?? 0) % 24000;
     if (round > 0 && String((bot as any).game?.dimension ?? '').includes('overworld') && todNow >= 13000 && todNow <= 23000) {
+      await cookHeldRawMeats(job, target);
+      if (held(bot, MEALS) >= target) break;
       const sh = await step(job, 'shelter until morning, night fell while gathering food', shelterSkill, { until: 'morning' });
       job.evidence.push(`night fell while gathering food (time ${todNow}): sheltered: ${sh.status}`);
       if (sh.status !== 'done' && held(bot, MEALS) > 0) break;
     }
-    await cookHeldRawMeats(job, target);
-    const left = target - held(bot, MEALS);
+    const left = target - held(bot, MEALS) - held(bot, RAW_MEATS);
     if (left <= 0) break;
     // Within hunt's own search radius: counted out to 64 the herd looked bigger than hunt would touch, and it refused.
     const spareable = () => Object.entries(herdsNear(bot, HUNT_RADIUS)).filter(([k, n]) => n > 0 && !exhausted.has(k)).sort((a, b) => b[1] - a[1]);
@@ -493,7 +500,11 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const dayOverworld = !inNether && String((bot as any).game?.dimension ?? '').includes('overworld') && (todF < 12500 || todF > 23500);
   if (short > 0 && !job.ctx.signal.aborted && shouldSearchOverworldMushrooms(inNether, mushroomsNear(), anyMushroomNear(), held(bot, MEALS), dayOverworld)) {
     try {
-      for (const m of ['brown_mushroom', 'red_mushroom']) if (held(bot, [m]) < short) await acquire(job, m, short - held(bot, [m]));
+      const firstM = held(bot, ['red_mushroom']) > held(bot, ['brown_mushroom']) ? 'red_mushroom' : 'brown_mushroom';
+      const secondM = firstM === 'brown_mushroom' ? 'red_mushroom' : 'brown_mushroom';
+      if (held(bot, [firstM]) < short) await acquire(job, firstM, short - held(bot, [firstM]));
+      const cap2 = mushroomPairCap(short, held(bot, [firstM]));
+      if (cap2 > held(bot, [secondM])) await acquire(job, secondM, cap2 - held(bot, [secondM]));
     } catch (err) {
       if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
       job.evidence.push(`mushroom foraging fell short: ${err.message}`);
@@ -696,15 +707,11 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   const station = way.station;
   const stationNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === station, maxDistance: 32 }));
   if (!stationNear && held(bot, [station]) === 0) await acquire(job, station, 1);
-  // Fuel: coal-like first, then wood. 1 coal smelts 8; 1 plank smelts 1.5.
-  const coal = held(bot, FUELS);
-  // What the wood held smelts: a stick only half an item (counted as 1.5, a stick and a log were taken for three, and
-  // the furnace ran out after two on seed 42).
-  // Counted by burn time (200 ticks an item): logs and planks 1.5, a stick 0.5, fences 1.5. Crimson and warped stems
-  // do not burn at all.
-  const wood = bot.inventory.items().filter((i) => !FUELS.includes(i.name) && !KEPT_BURNABLE.has(i.name)).reduce((a, i) => a + (i.count * burnTicks(i.name)) / 200, 0);
-  if (coal * 8 + wood < need) {
-    const coalNeeded = Math.ceil((need - wood) / 8);
+  const ensureSmeltFuel = async (wantItems: number): Promise<void> => {
+    const coal = held(bot, FUELS);
+    const wood = bot.inventory.items().filter((i) => !FUELS.includes(i.name) && !KEPT_BURNABLE.has(i.name)).reduce((a, i) => a + (i.count * burnTicks(i.name)) / 200, 0);
+    if (coal * 8 + wood >= wantItems) return;
+    const coalNeeded = Math.ceil((wantItems - wood) / 8);
     // No coal ore outside the overworld: the search for it in the Nether walked into lava. Burn wood there.
     const overworld = /overworld/.test(String((bot as any).game?.dimension ?? 'overworld'));
     try {
@@ -713,14 +720,24 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
     } catch (err) {
       if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
       // Logs burn whole, 1.5 items each.
-      await acquire(job, 'oak_log', Math.max(1, Math.ceil((need - wood) / 1.5)));
+      await acquire(job, 'oak_log', Math.max(1, Math.ceil((wantItems - wood) / 1.5)));
     }
-  }
+  };
+  // An adjacent lit furnace still holds remaining burn time from the previous batch (e.g. mixed raw meats).
+  const litNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === station && (b.getProperties?.()?.lit === true || b.getProperties?.()?.lit === 'true'), maxDistance: 12 }));
+  if (!litNear) await ensureSmeltFuel(need);
   const input = held(bot, [way.input]) >= need ? way.input : inputs.find((i) => held(bot, [i]) > 0) ?? way.input;
+  const outStart = held(bot, [item]);
   let r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
+  if (r.status === 'failed' && r.cause === 'missing_item' && litNear && !job.ctx.signal.aborted) {
+    const leftNeed = Math.max(1, outStart + need - held(bot, [item]));
+    await ensureSmeltFuel(leftNeed);
+    r = await step(job, `${leftNeed} ${item}`, useStationSkill, { station, input, count: leftNeed });
+  }
   // The station in sight is out of reach: make one to set down where the bot stands, and smelt there.
   // Any cause: the pathfinder giving up ("took too long to decide") came back as unknown (stage 2 on seed 7).
   if (r.status === 'failed' && /Could not reach/.test(r.message ?? '') && held(bot, [station]) === 0) {
+    await ensureSmeltFuel(need);
     await acquire(job, station, 1);
     r = await step(job, `${need} ${item}`, useStationSkill, { station, input, count: need });
   }

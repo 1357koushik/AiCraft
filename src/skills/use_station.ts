@@ -515,7 +515,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
       }
       startedWork = true;
       const added = await topUpFuel();
-      if (added <= 0 && !at(s.win, 1)) {
+      if (added <= 0 && !at(s.win, 1) && !isLit()) {
         outOfFuel = true;
         break;
       }

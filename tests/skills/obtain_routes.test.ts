@@ -235,4 +235,11 @@ describe('obtain routes', () => {
     expect(isCenteredInSpawnerCell({ x: -24.5, y: 77, z: 13.5 }, cell)).toBe(true);
     expect(isCenteredInSpawnerCell({ x: -24.1, y: 77, z: 13.5 }, cell)).toBe(false);
   });
+
+  it('caps the second mushroom half to what is already held of the first', async () => {
+    const { mushroomPairCap } = await import('../../src/skills/obtain.js');
+    expect(mushroomPairCap(16, 0)).toBe(0);
+    expect(mushroomPairCap(16, 3)).toBe(3);
+    expect(mushroomPairCap(4, 10)).toBe(4);
+  });
 });
