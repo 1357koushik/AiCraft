@@ -1748,8 +1748,13 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
   const deepY = descentTarget(way.blocks[0], Math.floor(bot.entity.position.y), oreY());
   if (deepY !== null) {
     const dropLevels = Math.floor(bot.entity.position.y) - deepY;
-    if (dropLevels > 24 && held(bot, ['stick']) < 8) {
-      await acquire(job, 'stick', 8 - held(bot, ['stick'])).catch(() => undefined);
+    if (dropLevels > 24) {
+      if (held(bot, ['stick']) < 8) {
+        await acquire(job, 'stick', 8 - held(bot, ['stick'])).catch(() => undefined);
+      }
+      if (held(bot, ['crafting_table']) < 1) {
+        await acquire(job, 'crafting_table', 1).catch(() => undefined);
+      }
     }
     const down = await step(job, `dig down to y ${deepY}`, descendSkill, { y: deepY });
     if (down.status !== 'done') throw new ObtainStop(`Could not dig down to ${way.blocks[0]} level: ${down.message}`, down.cause ?? 'unknown', down.fix);
