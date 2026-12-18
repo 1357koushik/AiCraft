@@ -781,6 +781,7 @@ function bestFood(bot: Bot): any | null {
  * a walk or dig that the reflex interrupted starts again afterwards. Skills never see the interruption.
  */
 const wrapped = new WeakSet<object>();
+let lastDrownAt = 0;
 function installPauseWrappers(bot: Bot): void {
   if (wrapped.has(bot)) return;
   wrapped.add(bot);
@@ -789,11 +790,13 @@ function installPauseWrappers(bot: Bot): void {
   if (pf && typeof pf.goto === 'function') {
     const goto = pf.goto.bind(pf);
     pf.goto = async (goal: any) => {
+      let drownInterrupts = 0;
       for (let attempt = 0; ; attempt++) {
         await body.waitForRelease();
         try {
           return await goto(goal);
         } catch (err) {
+          if (Date.now() - lastDrownAt < 3000 && ++drownInterrupts > 2) throw err;
           if (attempt < 30 && interruptedByReflex()) continue;
           throw err;
         }
@@ -1094,7 +1097,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
     const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
     if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 15) {
+      lastDrownAt = Date.now();
       void act('drowning', async () => {
+        lastDrownAt = Date.now();
         const until = Date.now() + 25000;
         let lastY = bot.entity.position.y;
         let stillSince = Date.now();
@@ -1151,6 +1156,38 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         while (Date.now() < breathe && ((bot as any).oxygenLevel ?? 20) < 20) {
           bot.setControlState('jump', true);
           await sleep(100);
+        }
+        lastDrownAt = Date.now();
+        // If still bobbing in water next to a dry shore block, hop onto the shore before releasing so skills do not dive back under the bank.
+        if (underWater(bot.blockAt(bot.entity.position))) {
+          const p = bot.entity.position;
+          const fx = Math.floor(p.x);
+          const fy = Math.floor(p.y);
+          const fz = Math.floor(p.z);
+          let shore: Vec3 | null = null;
+          let bestD = Infinity;
+          for (let dx = -3; dx <= 3; dx++) {
+            for (let dz = -3; dz <= 3; dz++) {
+              for (const y of [fy, fy - 1, fy + 1]) {
+                const fl = bot.blockAt(new Vec3(fx + dx, y, fz + dz));
+                const ft = bot.blockAt(new Vec3(fx + dx, y + 1, fz + dz));
+                const hd = bot.blockAt(new Vec3(fx + dx, y + 2, fz + dz));
+                if (fl?.boundingBox === 'block' && ft && !underWater(ft) && AIR_LIKE.test(ft.name) && hd && !underWater(hd) && AIR_LIKE.test(hd.name)) {
+                  const d = Math.hypot(fx + dx + 0.5 - p.x, fz + dz + 0.5 - p.z);
+                  if (d < bestD) { bestD = d; shore = new Vec3(fx + dx + 0.5, y + 1, fz + dz + 0.5); }
+                }
+              }
+            }
+          }
+          if (shore) {
+            const untilShore = Date.now() + 1200;
+            while (Date.now() < untilShore && underWater(bot.blockAt(bot.entity.position))) {
+              await bot.lookAt(shore.offset(0, 1, 0), true);
+              bot.setControlState('forward', true);
+              bot.setControlState('jump', true);
+              await sleep(100);
+            }
+          }
         }
       });
       return;
