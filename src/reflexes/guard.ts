@@ -278,6 +278,13 @@ export function findCeilingBlock(blockAt: (p: Vec3) => any, p: Vec3): any | null
  */
 /** True when the bot's 0.6x1.8 hitbox intersects any lava block (catches corner/edge clipping where center is air). */
 /** True when lava escape should place a block underfoot immediately instead of waiting while swimming against an unclimbable cliff. */
+/** Triggers drowning escape when underwater with low oxygen, or immediately if taking damage underwater despite stale oxygenLevel. */
+export function shouldTriggerDrowning(headWater: boolean, eyeWater: boolean, oxygenLevel: number | undefined, hurtRecently: boolean): boolean {
+  if (!headWater && !eyeWater) return false;
+  if (oxygenLevel !== undefined && oxygenLevel < 15) return true;
+  return eyeWater && hurtRecently;
+}
+
 export function shouldPlaceLavaPillar(safeY: number | undefined, botY: number, elapsedMs: number): boolean {
   if (safeY === undefined) return true;
   if (safeY > Math.floor(botY) + 1) return true;
@@ -1158,7 +1165,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
     const head = bot.blockAt(pos.offset(0, 1, 0));
     const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
-    if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 15) {
+    if (shouldTriggerDrowning(underWater(head), underWater(eyeIn()), (bot as any).oxygenLevel, Date.now() - lastHurtAt < 2500)) {
       lastDrownAt = Date.now();
       void act('drowning', async () => {
         lastDrownAt = Date.now();

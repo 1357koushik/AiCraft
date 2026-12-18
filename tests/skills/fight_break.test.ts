@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -205,5 +205,13 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldPlaceLavaPillar(39, 31.6, 100)).toBe(true);
     expect(shouldPlaceLavaPillar(32, 31.6, 200)).toBe(false);
     expect(shouldPlaceLavaPillar(32, 31.6, 1500)).toBe(true);
+  });
+
+  it('triggers drowning escape if taking damage underwater even when oxygenLevel is stale or undefined', () => {
+    expect(shouldTriggerDrowning(false, false, 0, true)).toBe(false);
+    expect(shouldTriggerDrowning(true, true, 14, false)).toBe(true);
+    expect(shouldTriggerDrowning(true, true, 20, true)).toBe(true);
+    expect(shouldTriggerDrowning(true, true, undefined, true)).toBe(true);
+    expect(shouldTriggerDrowning(true, true, 20, false)).toBe(false);
   });
 });
