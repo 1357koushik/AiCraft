@@ -1014,13 +1014,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'nether_bricks', 'stone', 'oak_planks'];
         while (Date.now() < until && isTouchingLava(bot)) {
           const fyNow = Math.floor(bot.entity.position.y);
-          const dryOpen = (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? '');
-          const noAdjacentLava = (b: any) => ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => /lava/.test(bot.blockAt(b.position.offset(dx, 1, dz))?.name ?? ''));
+          const dryOpen = (b: any) => Boolean(b?.position) && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? '');
+          const noAdjacentLava = (b: any) => Boolean(b?.position) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => /lava/.test(bot.blockAt(b.position.offset(dx, 1, dz))?.name ?? ''));
           const safe =
             bot.findBlock({
-              matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block' && b.position.y <= fyNow + 1,
+              matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
               maxDistance: 24,
-              useExtraInfo: (b: any) => dryOpen(b) && noAdjacentLava(b),
+              useExtraInfo: (b: any) => Boolean(b?.position) && b.position.y <= fyNow + 1 && dryOpen(b) && noAdjacentLava(b),
             }) ??
             bot.findBlock({
               matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
