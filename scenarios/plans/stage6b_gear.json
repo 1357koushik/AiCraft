@@ -1,0 +1,24 @@
+{
+  "id": "stage6b_gear",
+  "description": "audit2-f stage 6b, from the stage_pearls checkpoint: craft a bow, stockpile arrows, cobblestone, and food before entering the Stronghold and End. Saved as the stage_pearls_geared checkpoint for stage 6.",
+  "seed": "20261109",
+  "checkpoint": "stage_pearls/{seed}",
+  "timeoutSec": 3600,
+  "setup": [],
+  "plan": {
+    "notes": "Prepare bow, 128 arrows, 64 cobblestone, and 16 food safely in the overworld with zero deaths before Stronghold navigation and the dragon fight.",
+    "steps": [
+      { "skill": "sleep", "args": {}, "bestEffort": true, "onlyIf": { "night": true } },
+      { "skill": "shelter", "args": { "until": "morning" }, "bestEffort": true, "onlyIf": { "night": true } },
+      { "skill": "obtain", "args": { "item": "bow", "count": 1 } },
+      { "skill": "obtain", "args": { "item": "arrow", "count": 128 } },
+      { "skill": "obtain", "args": { "item": "cobblestone", "count": 64 } },
+      { "skill": "obtain", "args": { "item": "food", "count": 16 }, "onlyIf": { "mealsBelow": 16 } }
+    ]
+  },
+  "expect": {
+    "inventory": { "bow": ">=1", "arrow": ">=128" },
+    "maxDeaths": 0,
+    "dimension": "minecraft:overworld"
+  }
+}

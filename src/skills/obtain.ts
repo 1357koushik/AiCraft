@@ -379,6 +379,13 @@ export function mushroomPairCap(short: number, firstHeld: number): number {
   return Math.max(0, Math.min(short, firstHeld));
 }
 
+/** Endermen and spiders come out at overworld night: wait for dusk when none is already nearby. */
+export function shouldWaitOverworldDusk(item: string, dimension: string, targetMobVisible: boolean): boolean {
+  if (!dimension.includes('overworld')) return false;
+  if (item === 'ender_pearl') return true;
+  return item === 'string' && !targetMobVisible;
+}
+
 async function cookHeldRawMeats(job: Job, target: number): Promise<void> {
   const bot = job.ctx.bot;
   for (const [kind, rawName] of Object.entries(RAW_FROM)) {
@@ -1372,16 +1379,16 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       spawnerAt = p;
     }
   }
-  // Endermen come out at night in the overworld: in the day, wait for dusk (12 minutes at most). In the Nether there
-  // were none near seed 42's fortress, only hoglins.
-  if (item === 'ender_pearl' && String((bot as any).game?.dimension ?? '').includes('overworld')) {
+  // Endermen and spiders come out at night in the overworld: wait for dusk (12 min at most) when none is visible nearby.
+  const spiderVisible = Object.values(bot.entities ?? {}).some((e: any) => e?.isValid !== false && (e?.name === 'spider' || e?.name === 'cave_spider'));
+  if (shouldWaitOverworldDusk(item, String((bot as any).game?.dimension ?? ''), spiderVisible)) {
     const until = Date.now() + 12 * 60000;
     let waited = false;
     while (Date.now() < until && !job.ctx.signal.aborted && (((bot as any).time?.timeOfDay ?? 13000) % 24000) < 13000) {
       waited = true;
       await sleep(5000);
     }
-    if (waited) note(`waited for night to hunt endermen (time of day ${(bot as any).time?.timeOfDay})`);
+    if (waited) note(`waited for night to hunt ${item} (time of day ${(bot as any).time?.timeOfDay})`);
   }
   // In the Nether, endermen crowd the warped forests at any hour with nothing else hostile about (seed 42's portal sat in
   // crimson forest with hoglins, and the overworld nights killed the bot eight times): go to one first.

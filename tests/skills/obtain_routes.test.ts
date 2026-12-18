@@ -242,4 +242,12 @@ describe('obtain routes', () => {
     expect(mushroomPairCap(16, 3)).toBe(3);
     expect(mushroomPairCap(4, 10)).toBe(4);
   });
+
+  it('waits for overworld dusk for string when no spider is visible, and always for ender_pearl', async () => {
+    const { shouldWaitOverworldDusk } = await import('../../src/skills/obtain.js');
+    expect(shouldWaitOverworldDusk('ender_pearl', 'minecraft:overworld', true)).toBe(true);
+    expect(shouldWaitOverworldDusk('string', 'minecraft:overworld', false)).toBe(true);
+    expect(shouldWaitOverworldDusk('string', 'minecraft:overworld', true)).toBe(false);
+    expect(shouldWaitOverworldDusk('string', 'minecraft:the_nether', false)).toBe(false);
+  });
 });

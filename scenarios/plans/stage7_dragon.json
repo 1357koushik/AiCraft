@@ -1,0 +1,19 @@
+{
+  "id": "stage7_dragon",
+  "description": "audit2-f stage 7, from the stage_end checkpoint: destroy the End Crystals and kill the Ender Dragon with zero deaths using only earned gear.",
+  "seed": "20261109",
+  "checkpoint": "stage_end/{seed}",
+  "timeoutSec": 2400,
+  "setup": [],
+  "plan": {
+    "notes": "Invoke fight_dragon with an 1800s budget from the authentic stage_end checkpoint and verify dragon kill + end/kill_dragon advancement with 0 deaths.",
+    "steps": [
+      { "skill": "fight_dragon", "args": { "timeoutSec": 1800 } }
+    ]
+  },
+  "expect": {
+    "stats": { "killed:ender_dragon": ">=1" },
+    "advancements": ["end/kill_dragon"],
+    "maxDeaths": 0
+  }
+}
