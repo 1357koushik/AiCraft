@@ -13,6 +13,7 @@ import { shelterSkill } from './shelter.js';
 import { descendSkill } from './descend.js';
 import { getPlaces, hasActivePlaces } from '../memory/places.js';
 import { BRIDGE_BLOCKS, bridgeToward } from './void_bridge.js';
+import { techniquePillarUp } from '../actions/techniques.js';
 
 /**
  * portal: build and light a Nether portal (4x5 minimum-10 obsidian frame, verified by live `nether_portal`
@@ -499,7 +500,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       await sleep(1000);
       evidence.push(`stepped out of the portal first (${inPortal() ? 'still in it' : 'out'})`);
     }
-    const stepIntoPortal = async () => {
+    const stepIntoPortal = async (reentryAttempt = 0) => {
       await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5);
       // When the portal sits far below a cliff or ridge (e.g. y=81 under y=96 on seed 7), dig down to its floor first.
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.y > portal.position.y + 3) {
@@ -562,6 +563,26 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
             }
           }
         }
+        const postDist = bot.entity.position.distanceTo(portal.position);
+        const postHoriz = Math.hypot(bot.entity.position.x - portal.position.x, bot.entity.position.z - portal.position.z);
+        const stillHighAbove = Math.floor(bot.entity.position.y) > Math.floor(portal.position.y) + 4 && postHoriz < 8;
+        if (
+          reentryAttempt >= 1 &&
+          !inPortal() &&
+          !body.reflexActive &&
+          !ctx.signal.aborted &&
+          !stillHighAbove &&
+          postDist > 2 &&
+          postDist <= 24 &&
+          (bot.health ?? 20) >= 12 &&
+          BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0)
+        ) {
+          // Magma/ledge lips at floor height block horizontal pathing; rise 2 blocks and bridge across to the frame.
+          const up = await techniquePillarUp(bot, 2);
+          if (up.status === 'success' && !inPortal() && !body.reflexActive && !ctx.signal.aborted) {
+            await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 28, true);
+          }
+        }
       }
       // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
       // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
@@ -586,6 +607,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       let activeBudgetMs = 25000;
       let hardDeadline = Date.now() + 150000;
       let lastTick = Date.now();
+      let reentryAttempt = 0;
       while (activeBudgetMs > 0 && Date.now() < hardDeadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
         const now = Date.now();
         activeBudgetMs = advancePortalBudget(activeBudgetMs, now - lastTick, body.reflexActive);
@@ -596,7 +618,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           }
           if (needsPortalReentry(inPortal(), body.reflexActive)) {
             const beforeDist = bot.entity.position.distanceTo(portal.position);
-            await stepIntoPortal();
+            await stepIntoPortal(++reentryAttempt);
             const afterDist = bot.entity.position.distanceTo(portal.position);
             // Do not bill slow descend/tunnel travel against the stand-in budget, and reward real progress toward the frame.
             lastTick = Date.now();
