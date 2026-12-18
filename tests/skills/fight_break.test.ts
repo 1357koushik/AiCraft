@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, shouldSkipBlockedBomb, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -198,5 +198,12 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
       blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
     };
     expect(isTouchingLava(dryBot)).toBe(false);
+  });
+
+  it('places lava escape blocks immediately when no shore is at swim height', () => {
+    expect(shouldPlaceLavaPillar(undefined, 31, 0)).toBe(true);
+    expect(shouldPlaceLavaPillar(39, 31.6, 100)).toBe(true);
+    expect(shouldPlaceLavaPillar(32, 31.6, 200)).toBe(false);
+    expect(shouldPlaceLavaPillar(32, 31.6, 1500)).toBe(true);
   });
 });

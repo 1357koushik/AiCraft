@@ -277,6 +277,13 @@ export function findCeilingBlock(blockAt: (p: Vec3) => any, p: Vec3): any | null
  * creeps whose post-drag velocity stays below 0.03) is heading within [0.4, 0.8] blocks of a >3-block drop or lava.
  */
 /** True when the bot's 0.6x1.8 hitbox intersects any lava block (catches corner/edge clipping where center is air). */
+/** True when lava escape should place a block underfoot immediately instead of waiting while swimming against an unclimbable cliff. */
+export function shouldPlaceLavaPillar(safeY: number | undefined, botY: number, elapsedMs: number): boolean {
+  if (safeY === undefined) return true;
+  if (safeY > Math.floor(botY) + 1) return true;
+  return elapsedMs > 1200;
+}
+
 export function isTouchingLava(bot: Bot): boolean {
   if (!bot.entity?.position) return false;
   if ((bot.entity as any).isInLava === true) return true;
@@ -1006,21 +1013,29 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         const until = startedAt + 12000;
         const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'nether_bricks', 'stone', 'oak_planks'];
         while (Date.now() < until && isTouchingLava(bot)) {
+          const fyNow = Math.floor(bot.entity.position.y);
           const dryOpen = (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? '');
           const noAdjacentLava = (b: any) => ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => /lava/.test(bot.blockAt(b.position.offset(dx, 1, dz))?.name ?? ''));
-          const safe = bot.findBlock({
-            matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
-            maxDistance: 24,
-            useExtraInfo: (b: any) => dryOpen(b) && noAdjacentLava(b),
-          }) ?? bot.findBlock({
-            matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
-            maxDistance: 24,
-            useExtraInfo: dryOpen,
-          });
+          const safe =
+            bot.findBlock({
+              matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block' && b.position.y <= fyNow + 1,
+              maxDistance: 24,
+              useExtraInfo: (b: any) => dryOpen(b) && noAdjacentLava(b),
+            }) ??
+            bot.findBlock({
+              matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
+              maxDistance: 24,
+              useExtraInfo: (b: any) => dryOpen(b) && noAdjacentLava(b),
+            }) ??
+            bot.findBlock({
+              matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
+              maxDistance: 24,
+              useExtraInfo: dryOpen,
+            });
           if (safe) {
             await bot.lookAt(safe.position.offset(0.5, 1.6, 0.5), true);
           }
-          if (!safe || Date.now() - startedAt > 3500) {
+          if (shouldPlaceLavaPillar(safe?.position?.y, bot.entity.position.y, Date.now() - startedAt)) {
             const item = bot.inventory.items().find((it) => FILL_BLOCKS.includes(it.name));
             const anchor = item
               ? bot.findBlock({
