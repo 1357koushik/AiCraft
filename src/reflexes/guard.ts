@@ -1327,13 +1327,19 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         }
         setShield(bot, false);
         const r = await techniquePillarUp(bot, pillarHeight);
+        await bestWeaponInHand(bot);
         // Apply full 20s cooldown on success or ceiling obstruction so flee/fight runs instead of thumping overhead blocks every 2s.
         lastPillarAt =
           r.status === 'success' || /ceiling obstruction/i.test(String((r as any).reason ?? ''))
             ? Date.now()
             : Date.now() - 18000;
         onEvent({ reflex: 'pillar', detail: `${from!.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
-        if (r.status !== 'success' && from?.position && !hasShieldPillar) {
+        const endermanClose = Object.values(bot.entities ?? {}).some(
+          (e: any) => e !== bot.entity && e?.isValid !== false && e?.name === 'enderman' && e.position?.distanceTo(bot.entity.position) <= 8,
+        );
+        if (r.status !== 'success' && endermanClose && hasShieldPillar) {
+          setCornered(15000);
+        } else if (r.status !== 'success' && from?.position && !hasShieldPillar) {
           await moveAwayFrom(bot, from.position, 2500, () => from!.isValid === false || from!.position.distanceTo(bot.entity.position) > 12);
         }
       });
