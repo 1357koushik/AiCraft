@@ -276,6 +276,22 @@ export function findCeilingBlock(blockAt: (p: Vec3) => any, p: Vec3): any | null
  * True on Nether physics ticks when horizontal motion at any speed >= 0.008 b/tick (catching slow Soul Sand / sneaking
  * creeps whose post-drag velocity stays below 0.03) is heading within [0.4, 0.8] blocks of a >3-block drop or lava.
  */
+/** True when the bot's 0.6x1.8 hitbox intersects any lava block (catches corner/edge clipping where center is air). */
+export function isTouchingLava(bot: Bot): boolean {
+  if (!bot.entity?.position) return false;
+  if ((bot.entity as any).isInLava === true) return true;
+  const pos = bot.entity.position;
+  for (const oy of [0.05, 0.9, 1.6]) {
+    for (const ox of [-0.3, 0, 0.3]) {
+      for (const oz of [-0.3, 0, 0.3]) {
+        const name = bot.blockAt(pos.offset(ox, oy, oz))?.name ?? '';
+        if (/lava/.test(name)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function shouldStopAtNetherLedge(bot: Bot): boolean {
   if (!bot.entity || !String((bot as any).game?.dimension ?? '').includes('nether')) return false;
   if (bot.blockAt(bot.entity.position)?.name === 'lava') return false;
@@ -978,24 +994,28 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
     // eat reflex took over five times during one fall, swapping food in for the water bucket, and the clutch failed.
     const pos = bot.entity.position;
-    const feet = bot.blockAt(pos);
-    const head = bot.blockAt(pos.offset(0, 1, 0));
     // In lava, getting out comes before the fire reflex: seed 42 burned from 20 health to dead in five seconds in a lava
     // pool while the fire reflex held the body to pour water on itself, and this reflex stood aside for it.
-    const inLava = feet?.name === 'lava' || head?.name === 'lava';
+    const inLava = isTouchingLava(bot);
     if (body.reflexActive && ['fall', 'breath', 'void', 'fire'].includes(body.reason ?? '') && !(inLava && body.reason === 'fire')) return;
 
     // 1. Lava: swim to nearest dry shore within 24 blocks, or bridge/pillar off nearby submerged solid blocks.
-    if (feet?.name === 'lava' || head?.name === 'lava') {
+    if (inLava) {
       void act('lava', async () => {
         const startedAt = Date.now();
         const until = startedAt + 12000;
         const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'nether_bricks', 'stone', 'oak_planks'];
-        while (Date.now() < until && (bot.blockAt(bot.entity.position)?.name === 'lava' || bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name === 'lava')) {
+        while (Date.now() < until && isTouchingLava(bot)) {
+          const dryOpen = (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? '');
+          const noAdjacentLava = (b: any) => ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => /lava/.test(bot.blockAt(b.position.offset(dx, 1, dz))?.name ?? ''));
           const safe = bot.findBlock({
             matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
             maxDistance: 24,
-            useExtraInfo: (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? ''),
+            useExtraInfo: (b: any) => dryOpen(b) && noAdjacentLava(b),
+          }) ?? bot.findBlock({
+            matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
+            maxDistance: 24,
+            useExtraInfo: dryOpen,
           });
           if (safe) {
             await bot.lookAt(safe.position.offset(0.5, 1.6, 0.5), true);
@@ -1121,6 +1141,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // 2. Drowning: swim straight up until there is air.
     // Kelp, seagrass and waterlogged blocks are water too: the reflex let go each time the head rose into kelp, the task
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
+    const head = bot.blockAt(pos.offset(0, 1, 0));
     const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
     if ((underWater(head) || underWater(eyeIn())) && (bot as any).oxygenLevel !== undefined && (bot as any).oxygenLevel < 15) {
       lastDrownAt = Date.now();

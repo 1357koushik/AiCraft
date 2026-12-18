@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, shouldSkipBlockedBomb, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldShieldApproaching, shouldSkipBlockedBomb, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -180,5 +180,23 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldSkipBlockedBomb(true, 5, true, 1000, 9000)).toBe(false);
     expect(shouldSkipBlockedBomb(false, 2.5, true, 1000, 9000)).toBe(false);
     expect(shouldSkipBlockedBomb(false, 5, true, 9500, 9000)).toBe(false);
+  });
+
+  it('detects edge-clipped lava and isInLava even when center block at pos is dry', () => {
+    const edgeBot: any = {
+      entity: { position: new Vec3(10.47, 32.875, -54.95), isInLava: false },
+      blockAt: (p: Vec3) => (Math.floor(p.z) === -56 && Math.floor(p.y) === 32 ? { name: 'lava', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' }),
+    };
+    expect(isTouchingLava(edgeBot)).toBe(true);
+    const flagBot: any = {
+      entity: { position: new Vec3(0, 64, 0), isInLava: true },
+      blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
+    };
+    expect(isTouchingLava(flagBot)).toBe(true);
+    const dryBot: any = {
+      entity: { position: new Vec3(0.5, 64, 0.5), isInLava: false },
+      blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
+    };
+    expect(isTouchingLava(dryBot)).toBe(false);
   });
 });

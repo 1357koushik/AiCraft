@@ -1441,7 +1441,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
         await healIfLow(job, 16, 'before bridging toward the warped forest');
         const bridgeDest = { x: Math.floor(target.x), y: Math.max(NETHER_SAFE_Y, Math.floor(bot.entity.position.y)), z: Math.floor(target.z) };
-        const br = await withHealthAbort(15, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, wantBlocks, true));
+        const br = await withHealthAbort(9, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, wantBlocks, true));
         note(`bridged toward the warped forest: placed ${br.placed} (${br.stop})`);
       };
       if (farNylium) {
