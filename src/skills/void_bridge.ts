@@ -61,12 +61,27 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
   let placed = 0;
   let drops = 0;
   let nudged = 0;
+  let walkSteps = 0;
+  const maxWalkSteps = Math.max(48, maxBlocks * 2);
+  let bestDist = Math.hypot(bot.entity.position.x - target.x, bot.entity.position.z - target.z);
+  let lastProgressAt = Date.now();
+  let lastPlaced = 0;
   body.bridging = true;
   try {
     while (!ctx.signal.aborted) {
       const pos = bot.entity.position;
+      const curDist = Math.hypot(pos.x - target.x, pos.z - target.z);
+      if (curDist < bestDist - 1.5 || placed > lastPlaced) {
+        bestDist = Math.min(bestDist, curDist);
+        lastPlaced = placed;
+        lastProgressAt = Date.now();
+      } else if (Date.now() - lastProgressAt > 15000) {
+        ctx.log(`[bridge] no progress toward ${target.x} ${target.z} for 15 s at ${pos.floored()}; stopping`);
+        return { placed, drops, stop: 'blocked' };
+      }
       const step = endStep(blockAt, pos, target, bot.health);
       if (step.kind === 'walk') {
+        if (++walkSteps > maxWalkSteps) return { placed, drops, stop: 'limit' };
         // A gap a few cells on: the pathfinder will not plan across it, so walk the cells up to it here.
         // walkLine: the pathfinder already gave up, so walk the straight line to the gap however far it is.
         const ahead = crossingAhead(blockAt, pos, target, bot.health);
