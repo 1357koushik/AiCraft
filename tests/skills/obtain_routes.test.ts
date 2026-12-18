@@ -250,4 +250,16 @@ describe('obtain routes', () => {
     expect(shouldWaitOverworldDusk('string', 'minecraft:overworld', true)).toBe(false);
     expect(shouldWaitOverworldDusk('string', 'minecraft:the_nether', false)).toBe(false);
   });
+
+  it('finds the nearest lower-shelf Enderman floor Y above NETHER_SAFE_Y when stuck on a high canopy shelf', async () => {
+    const { nearestEndermanFloorY } = await import('../../src/skills/obtain.js');
+    const botPos = { x: 118, y: 65, z: -129 };
+    const mobs = [
+      { name: 'enderman', isValid: true, position: { x: 120, y: 35, z: -130 } }, // below NETHER_SAFE_Y (40)
+      { name: 'enderman', isValid: true, position: { x: 122, y: 64, z: -129 } }, // same level
+      { name: 'enderman', isValid: true, position: { x: 130, y: 49, z: -132 } }, // closest valid lower shelf
+      { name: 'enderman', isValid: true, position: { x: 140, y: 55, z: -140 } }, // farther
+    ];
+    expect(nearestEndermanFloorY(mobs, botPos)).toBe(49);
+  });
 });

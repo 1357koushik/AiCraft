@@ -379,6 +379,30 @@ export function mushroomPairCap(short: number, firstHeld: number): number {
   return Math.max(0, Math.min(short, firstHeld));
 }
 
+/**
+ * Returns the floor Y of the nearest valid Enderman on a lower Nether shelf (>= minY) when the bot is stuck
+ * on an empty upper shelf with endermen 5+ blocks below (seed 42 stage 5 built 4 canopies at y=65 above y=42-56 mobs).
+ */
+export function nearestEndermanFloorY(
+  entities: Iterable<any>,
+  botPos: { x: number; y: number; z: number },
+  minY = NETHER_SAFE_Y,
+  maxHoriz = 36,
+): number | null {
+  let bestD = Infinity;
+  let bestY: number | null = null;
+  for (const e of entities) {
+    if (e?.name !== 'enderman' || e.isValid === false || !e.position) continue;
+    const ey = Math.floor(e.position.y);
+    if (ey < minY || ey > Math.floor(botPos.y) - 5) continue;
+    const hd = Math.hypot(e.position.x - botPos.x, e.position.z - botPos.z);
+    if (hd > maxHoriz || hd >= bestD) continue;
+    bestD = hd;
+    bestY = ey;
+  }
+  return bestY;
+}
+
 /** Endermen and spiders come out at overworld night: wait for dusk when none is already nearby. */
 export function shouldWaitOverworldDusk(item: string, dimension: string, targetMobVisible: boolean): boolean {
   if (!dimension.includes('overworld')) return false;
@@ -1762,7 +1786,11 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       let tunnelSteps = 0;
       const goalX = bot.entity.position.x + dx;
       const goalZ = bot.entity.position.z + dz;
-      const floorY = inNether ? forestFloorY(bot, goalX, goalZ, 16) : null;
+      const nyliumFloorY = inNether ? forestFloorY(bot, goalX, goalZ, 16) : null;
+      const mobFloorY = inNether && (nyliumFloorY === null || bot.entity.position.y <= nyliumFloorY + 4)
+        ? nearestEndermanFloorY(Object.values(bot.entities ?? {}), bot.entity.position)
+        : null;
+      const floorY = mobFloorY ?? nyliumFloorY;
       const offFloor = floorY !== null && Math.abs(bot.entity.position.y - floorY) > 4;
       if (offFloor && floorY !== null && bot.entity.position.y > floorY + 4 && !job.ctx.signal.aborted) {
         if (await stepDownToWarpedFloor(goalX, goalZ)) tunnelSteps = Math.max(tunnelSteps, 4);
