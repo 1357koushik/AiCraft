@@ -103,6 +103,10 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
         while (Date.now() < until && !ctx.signal.aborted && bot.entity.position.y > startY - 1) await sleep(50);
         bot.setControlState('forward', false);
         for (let i = 0; i < 60 && !(bot.entity as any).onGround && !ctx.signal.aborted; i++) await sleep(50);
+        if (bot.entity.position.y >= startY - 0.5) {
+          ctx.log(`[bridge] drop toward ${step.cell.x} ${step.cell.z} stayed at y ${Math.floor(bot.entity.position.y)}; blocked`);
+          return { placed, drops, stop: 'blocked' };
+        }
         ctx.log(`[bridge] dropped ${step.drop} blocks toward the target, now at y ${Math.floor(bot.entity.position.y)}`);
         drops++;
         continue;

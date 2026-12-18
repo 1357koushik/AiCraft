@@ -466,7 +466,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off${t.detail ? ` (${t.detail})` : ''}`);
         const stillLeft = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
         const hasBlocks = BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0);
-        if (stillLeft > 12 && hasBlocks && !ctx.signal.aborted) {
+        if (stillLeft > 2 && hasBlocks && !ctx.signal.aborted) {
           const br = await bridgeToward(ctx, back, Math.min(80, Math.ceil(stillLeft) + 8), true);
           evidence.push(`bridged toward the portal: placed ${br.placed} (${br.stop}); ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
         }
@@ -530,9 +530,14 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         const steps = Math.max(48, Math.ceil(bot.entity.position.distanceTo(portal.position) * 2));
         await tunnelToward(ctx, { x: portal.position.x, y: portal.position.y, z: portal.position.z }, 1, steps);
       }
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2) {
+        if (BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0)) {
+          await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 32, true);
+        }
+      }
       // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
       // 15 s, and the dimension never changed. Walk to the middle of the cell by hand when the walk stops short.
-      if (!inPortal() && !body.reflexActive) {
+      if (!inPortal() && !body.reflexActive && bot.entity.position.distanceTo(portal.position) <= 4) {
         const mid = portal.position.offset(0.5, 0, 0.5);
         await bot.lookAt(mid.offset(0, 1.6, 0), true);
         bot.setControlState('forward', true);
