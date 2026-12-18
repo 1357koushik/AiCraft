@@ -272,6 +272,14 @@ describe('obtain goes through hunt for mob-only food', () => {
     expect(calls.slice(0, firstCook).every((c) => c.skill === 'hunt')).toBe(true);
     expect(calls.slice(firstCook).every((c) => c.skill === 'use_station')).toBe(true);
   });
+
+  it('prefers dry-land targets over closer animals swimming in water', () => {
+    const swimmer = animal(1, 'pig', 5, 0);
+    const dry = animal(2, 'pig', 20, 0);
+    const bot: any = { blockAt: (p: Vec3) => ({ name: p.x <= 8 ? 'water' : 'air' }) };
+    const picked = pickTargets([swimmer, dry], ['pig'], new Vec3(0, 0, 0), new Vec3(0, 0, 0), 0, new Map(), 0, new Set(), bot);
+    expect(picked.targets.map((t) => t.id)).toEqual([2, 1]);
+  });
 });
 
 describe('equipment expectation', () => {

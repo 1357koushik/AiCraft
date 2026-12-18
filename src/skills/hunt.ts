@@ -186,7 +186,8 @@ export function pickTargets(entities: Iterable<any>, species: readonly string[],
   // five seconds. An enderman with others within 8 blocks counts 24 blocks further off for each; already gaze-pulled
   // targets keep focus first so hunt finishes them before exiting (seed 42 pulled 7416 then abandoned hunt 3 s later).
   const crowd = (e: any) => (e.name === 'enderman' ? all.filter((o) => o !== e && o.name === 'enderman' && o.position.distanceTo(e.position) <= 8).length * 24 : 0);
-  const score = (e: any) => e.position.distanceTo(me) + crowd(e) - (pulled?.has(e.id) ? 32 : 0);
+  const inWater = (e: any) => Boolean(e.isInWater) || (typeof (bot as any)?.blockAt === 'function' && /water/.test((bot as any).blockAt(e.position.floored())?.name ?? ''));
+  const score = (e: any) => e.position.distanceTo(me) + crowd(e) + (inWater(e) ? 40 : 0) - (pulled?.has(e.id) ? 32 : 0);
   const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => score(a) - score(b));
   return { targets, alive, spared: all.length - targets.length };
 }

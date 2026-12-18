@@ -641,7 +641,7 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
   // from it, and craft then made a new table out of the very planks the shield needed (stage 2 on seed 7).
   const ensureTable = async () => {
     if (way.station !== 'crafting_table') return;
-    const tableNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 6 }));
+    const tableNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 24 }));
     if (!tableNear && held(bot, ['crafting_table']) === 0) await acquire(job, 'crafting_table', 1);
   };
   await ensureTable();
