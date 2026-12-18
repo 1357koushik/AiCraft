@@ -1049,13 +1049,34 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             }
           }
         }
+        const pathWalkable = (p: Vec3) => {
+          const dx = p.x + 0.5 - pos.x;
+          const dz = p.z + 0.5 - pos.z;
+          const dist = Math.hypot(dx, dz);
+          const steps = Math.max(1, Math.ceil(dist));
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const cx = Math.floor(pos.x + dx * t);
+            const cz = Math.floor(pos.z + dz * t);
+            const ceiling = bot.blockAt(new Vec3(cx, fy + 1, cz));
+            if (ceiling?.boundingBox === 'block') return false;
+            const feetB = bot.blockAt(new Vec3(cx, fy, cz));
+            if (feetB?.boundingBox === 'block' && !headClear) return false;
+            if (s < steps) {
+              const hasStep = [fy - 1, fy - 2, fy - 3, fy].some((sy) => bot.blockAt(new Vec3(cx, sy, cz))?.boundingBox === 'block');
+              if (!hasStep) return false;
+            }
+          }
+          return true;
+        };
         const candidates = raw
           .filter((p) => {
+            if (!pathWalkable(p)) return false;
             const dist = Math.hypot(p.x + 0.5 - pos.x, p.z + 0.5 - pos.z);
             if (dist <= 1.7) return true;
             return !dropAhead(bot, p.x + 0.5 - pos.x, p.z + 0.5 - pos.z, [0.5, 1, 1.5]);
           })
-          .sort((a, b) => Math.abs((a.y + 1) - fy) - Math.abs((b.y + 1) - fy) || a.distanceTo(pos) - b.distanceTo(pos));
+          .sort((a, b) => (Math.abs((a.y + 1) - fy) > 0 ? 10 : 0) + a.distanceTo(pos) - ((Math.abs((b.y + 1) - fy) > 0 ? 10 : 0) + b.distanceTo(pos)));
         bot.setControlState('sneak', true);
         if (!candidates.length) {
           // Completely boxed in by magma/walls: place a held safe block underfoot or stay crouched until safe.
@@ -1078,13 +1099,16 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         for (const p of candidates.slice(0, 4)) {
           if (bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name !== 'magma_block') break;
           onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${p.x} ${p.y + 1} ${p.z}` });
-          const until = Date.now() + 2000;
+          const stepStart = bot.entity.position.clone();
+          const stepAt = Date.now();
+          const until = stepAt + 2000;
           while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
             await bot.lookAt(p.offset(0.5, 1.6, 0.5), true);
             bot.setControlState('sneak', true);
             bot.setControlState('forward', true);
             bot.setControlState('jump', p.y + 1 > Math.floor(bot.entity.position.y) && headClear && (bot.entity as any).isCollidedHorizontally === true);
             await sleep(100);
+            if (Date.now() - stepAt > 550 && bot.entity.position.distanceTo(stepStart) < 0.15) break;
           }
           bot.setControlState('jump', false);
         }

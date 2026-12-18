@@ -822,8 +822,8 @@ async function tryEmergencyFood(job: Job): Promise<void> {
   for (const m of ['brown_mushroom', 'red_mushroom'] as const) {
     if (held(bot, [m]) >= 1 || job.ctx.signal.aborted) continue;
     const mId = (bot.registry as any).blocksByName?.[m]?.id;
-    if (mId !== undefined && bot.findBlock({ matching: mId, maxDistance: 32 })) {
-      await step(job, `2 ${m}`, mineSkill, { block: m, count: 2, maxDistance: 32 }).catch(() => undefined);
+    if (mId !== undefined && bot.findBlock({ matching: mId, maxDistance: 64 })) {
+      await step(job, `2 ${m}`, mineSkill, { block: m, count: 2, maxDistance: 64 }).catch(() => undefined);
     }
   }
   if (held(bot, ['brown_mushroom']) >= 1 && held(bot, ['red_mushroom']) >= 1) {
@@ -1608,11 +1608,23 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     note(`hurt before starting blaze hunt (health ${Math.round(bot.health ?? 0)}); sealing to heal first`);
     await healNearSpawner(spawnerAt, 'pre-hunt spawner');
   }
+  const ensurePickaxeIfArmedWithWood = async () => {
+    if (bot.inventory.items().some((i: any) => /_pickaxe$/.test(i.name)) || job.ctx.signal.aborted) return;
+    const hasWood = bot.inventory.items().some((i: any) => /(_log|_stem|_planks|stick)$/.test(i.name));
+    if (!hasWood) return;
+    const stoneKind = ['cobblestone', 'cobbled_deepslate', 'blackstone'].find((s) => held(bot, [s]) >= 3);
+    try {
+      await acquire(job, stoneKind ? 'stone_pickaxe' : 'wooden_pickaxe', 1);
+    } catch {
+      // keep going without blocking
+    }
+  };
   const stepDownToWarpedFloor = async (tx: number, tz: number): Promise<boolean> => {
     if (!inNether || job.ctx.signal.aborted) return false;
     // Only dig down when open warped_nylium is right underfoot/nearby (<=16m), not across a 45m cliff valley.
     const floorY = forestFloorY(bot, tx, tz, 16);
     if (floorY === null || bot.entity.position.y <= floorY + 4) return false;
+    await ensurePickaxeIfArmedWithWood();
     const targetY = Math.max(NETHER_SAFE_Y, floorY);
     await healIfLow(job, 18, 'before stepping down onto the warped floor');
     const d = await withHealthAbort(
