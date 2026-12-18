@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Vec3 } from 'vec3';
 import { buildRegistry } from '../../src/skills/registry.js';
-import { classifyBedMessage, findBedSpot, isMorning, isNightTime, isRespawnSetMessage, sleepSkill, yawFor, Cell as BedCell } from '../../src/skills/sleep.js';
+import { classifyBedMessage, craftableBedColor, findBedSpot, isMorning, isNightTime, isRespawnSetMessage, sleepSkill, yawFor, Cell as BedCell } from '../../src/skills/sleep.js';
 import { chooseAdjacentResponse, chooseMethod, enclosureCells, openCells, pickShelterBlocks, planDigDown, planEnclosure, planPillarShelter, shelterRank, shelterSkill, shouldWaitOutNearbyMobs, DigView } from '../../src/skills/shelter.js';
 
 describe('sleep: time and refusals', () => {
@@ -34,6 +34,14 @@ describe('sleep: time and refusals', () => {
   it('yaw faces the bed direction', () => {
     expect(yawFor(0, -1)).toBeCloseTo(0);
     expect(yawFor(1, 0)).toBeCloseTo(-Math.PI / 2);
+  });
+
+  it('detects craftable bed from matching wool and planks or logs unless a bed is already held', () => {
+    expect(craftableBedColor({ white_wool: 3, oak_planks: 3 })).toBe('white');
+    expect(craftableBedColor({ gray_wool: 3, oak_log: 1 })).toBe('gray');
+    expect(craftableBedColor({ white_wool: 2, gray_wool: 1, oak_planks: 4 })).toBeNull();
+    expect(craftableBedColor({ white_wool: 3, oak_planks: 2 })).toBeNull();
+    expect(craftableBedColor({ white_bed: 1, white_wool: 3, oak_planks: 3 })).toBeNull();
   });
 });
 

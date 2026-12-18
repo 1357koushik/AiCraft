@@ -10,6 +10,7 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { setAllowPortal, sleep } from './world.js';
 import { shelterSkill } from './shelter.js';
+import { trySleepThroughNight } from './sleep.js';
 import { descendSkill } from './descend.js';
 import { getPlaces, hasActivePlaces } from '../memory/places.js';
 import { BRIDGE_BLOCKS, bridgeToward } from './void_bridge.js';
@@ -413,6 +414,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       if (!/overworld/.test(dimOf(bot)) || dist <= 32 || ctx.signal.aborted) return;
       const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
       if (tod < 13000 || tod > 23000) return;
+      if (await trySleepThroughNight(ctx, evidence)) return;
       const sh = await runSkill(shelterSkill, ctx, { until: 'morning' });
       evidence.push(`sheltered until morning before portal return walk (${Math.round(dist)}m off, time ${tod}): ${sh.status}`);
     };

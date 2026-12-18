@@ -25,6 +25,7 @@ import { BRIDGE_BLOCKS, bridgeToward, pickBridgeBlock } from './void_bridge.js';
 import { dropJunk, JUNK_KEEP } from './junk.js';
 import { pickUpDrops } from './collect_drops.js';
 import { shelterSkill } from './shelter.js';
+import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 import { eatSkill } from './eat.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
@@ -401,12 +402,14 @@ async function acquireFood(job: Job, count: number): Promise<void> {
   const exhausted = new Set<string>();
   // Animals are hunted by day: at night stage 5 on seed 42 went out for food and was killed by a witch, then a spider.
   // Shelter until morning first.
-  const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
-  if (String((bot as any).game?.dimension ?? '').includes('overworld') && tod >= 13000 && tod <= 23000) {
-    let sh = await step(job, 'shelter until morning before hunting', shelterSkill, { until: 'morning' });
-    // Beside the portal it came through no shelter can be built (a portal block is no wall, obsidian will not dig):
-    // seed 7 came out at night every time and was shot by a skeleton. Step a few blocks off and try once more.
-    if (sh.status !== 'done' && !job.ctx.signal.aborted) {
+  const waitOverworldMorning = async (reason: string): Promise<'slept' | 'done' | 'failed' | 'partial' | 'interrupted'> => {
+    const color = craftableBedColor(bagCounts(bot));
+    if (color && !job.ctx.signal.aborted) {
+      await acquire(job, `${color}_bed`, 1).catch(() => undefined);
+    }
+    if (await trySleepThroughNight(job.ctx, job.evidence)) return 'slept';
+    let sh = await step(job, reason, shelterSkill, { until: 'morning' });
+    if (reason.startsWith('shelter until morning before hunting') && sh.status !== 'done' && !job.ctx.signal.aborted) {
       const me = bot.entity.position;
       for (const [dx, dz] of [[5, 0], [-5, 0], [0, 5], [0, -5]]) {
         const g = await goTo(job.ctx, new goals.GoalNear(Math.floor(me.x) + dx, Math.floor(me.y), Math.floor(me.z) + dz, 1), () => 0, 8000, true);
@@ -414,12 +417,15 @@ async function acquireFood(job: Job, count: number): Promise<void> {
       }
       sh = await step(job, 'shelter until morning, a few blocks off', shelterSkill, { until: 'morning' });
     }
-    job.evidence.push(`night (time ${tod}): sheltered until morning: ${sh.status}${sh.status === 'done' ? '' : ` (${sh.message})`}`);
-    // No shelter and food in the bag: do not hunt in the dark. Seed 42's stage 3 went after pigs at night when its
-    // shelter failed and a creeper blew it up with its whole kit.
+    return sh.status === 'done' ? 'done' : sh.status === 'interrupted' ? 'interrupted' : sh.status === 'partial' ? 'partial' : 'failed';
+  };
+  const tod = ((bot as any).time?.timeOfDay ?? 0) % 24000;
+  if (String((bot as any).game?.dimension ?? '').includes('overworld') && tod >= 13000 && tod <= 23000) {
+    const st = await waitOverworldMorning('shelter until morning before hunting');
+    job.evidence.push(`night (time ${tod}): rested until morning: ${st}`);
     const night = ((bot as any).time?.timeOfDay ?? 0) % 24000;
-    if (sh.status !== 'done' && night >= 13000 && night <= 23000 && held(bot, MEALS) > 0) {
-      throw new ObtainStop(`It is night, the shelter failed (${sh.message}), and the bot has ${held(bot, MEALS)} meal(s): not hunting in the dark.`, 'too_dangerous', 'hunt by day');
+    if (st !== 'done' && st !== 'slept' && night >= 13000 && night <= 23000 && held(bot, MEALS) > 0) {
+      throw new ObtainStop(`It is night, the shelter failed (${st}), and the bot has ${held(bot, MEALS)} meal(s): not hunting in the dark.`, 'too_dangerous', 'hunt by day');
     }
   }
   // Animals are on the surface: from a hole at y 49 the chase found no path, and seed 7 stood still through six
@@ -453,9 +459,9 @@ async function acquireFood(job: Job, count: number): Promise<void> {
     if (round > 0 && String((bot as any).game?.dimension ?? '').includes('overworld') && todNow >= 13000 && todNow <= 23000) {
       await cookHeldRawMeats(job, target);
       if (held(bot, MEALS) >= target) break;
-      const sh = await step(job, 'shelter until morning, night fell while gathering food', shelterSkill, { until: 'morning' });
-      job.evidence.push(`night fell while gathering food (time ${todNow}): sheltered: ${sh.status}`);
-      if (sh.status !== 'done' && held(bot, MEALS) > 0) break;
+      const st = await waitOverworldMorning('shelter until morning, night fell while gathering food');
+      job.evidence.push(`night fell while gathering food (time ${todNow}): rested: ${st}`);
+      if (st !== 'done' && st !== 'slept' && held(bot, MEALS) > 0) break;
     }
     const left = target - held(bot, MEALS) - held(bot, RAW_MEATS);
     if (left <= 0) break;

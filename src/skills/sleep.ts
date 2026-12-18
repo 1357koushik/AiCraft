@@ -3,7 +3,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { body } from '../reflexes/body.js';
 import { HOSTILE } from '../reflexes/guard.js';
-import { FailureCause, Precondition, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
+import { FailureCause, Precondition, runSkill, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
 import { equipItem } from './equip.js';
 import { travel } from './go_to.js';
 import { sleep } from './world.js';
@@ -491,4 +491,48 @@ async function runSleep(
     return out('partial', `Woken before morning (time of day ${tod})${hurt ? ' after taking damage' : ''}${mobs.length ? `; ${mobs.length} hostile mob(s) nearby` : ''}.${respawnSet() ? ' The respawn point is set to this bed.' : ''}`, 'too_dangerous', 'deal with the mobs (guard), then sleep again or shelter');
   }
   return out('partial', `The bot got up before the night ended (time of day ${tod}).`, 'interrupted', 'try sleeping again');
+}
+
+/** Wool color (e.g. 'white') if held counts can craft a bed (3 matching wool + 3 planks/logs); null otherwise. */
+export function craftableBedColor(counts: Record<string, number>): string | null {
+  if (Object.entries(counts).some(([k, n]) => BED_RE.test(k) && n > 0)) return null;
+  let woodUnits = 0;
+  for (const [k, n] of Object.entries(counts)) {
+    if (n <= 0) continue;
+    if (/_planks$/.test(k)) woodUnits += n;
+    else if (/_(log|stem)$/.test(k)) woodUnits += n * 4;
+  }
+  if (woodUnits < 3) return null;
+  for (const [k, n] of Object.entries(counts)) {
+    if (n >= 3 && k.endsWith('_wool')) return k.slice(0, -'_wool'.length);
+  }
+  return null;
+}
+
+/**
+ * Tries to skip an overworld night in a few seconds with a nearby or held bed, breaking and reclaiming a placed bed at dawn.
+ * Returns true if night became morning; returns false cleanly so callers can fall back to `shelter`.
+ */
+export async function trySleepThroughNight(ctx: SkillContext, evidence: string[]): Promise<boolean> {
+  const bot = ctx.bot;
+  if (dimensionOf(bot) !== 'overworld' || !isNightTime(bot.time?.timeOfDay, thunder(bot))) return false;
+  const nearBefore = nearbyBeds(bot, 24);
+  const heldBefore = heldBedItem(bot);
+  if (!nearBefore.length && !heldBefore) return false;
+
+  const r = await runSkill(sleepSkill, ctx, {});
+  if (r.status !== 'done') {
+    evidence.push(`bed sleep skipped (${r.message}); falling back to shelter`);
+    return false;
+  }
+  evidence.push(`slept through night in ${heldBefore ?? 'nearby bed'}`);
+  if (!nearBefore.length && heldBefore && !ctx.signal.aborted) {
+    const placed = nearbyBeds(bot, 8)[0];
+    const b: any = placed ? bot.blockAt(placed.pos) : null;
+    if (b && BED_RE.test(b.name)) {
+      await bot.dig(b, true).catch(() => undefined);
+      await sleep(250);
+    }
+  }
+  return true;
 }
