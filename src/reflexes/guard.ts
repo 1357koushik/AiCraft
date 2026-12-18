@@ -550,8 +550,9 @@ export function fightBreakHealth(bot: Bot, target: Entity): number {
  * 'out of reach', had line 924 clear outOfReach at < 3.5 blocks, and thrashed every 250 ms until it died.
  */
 export function effectiveFightBreakHealth(bot: Bot, target: Entity): number {
+  if (isCornered()) return 0;
   const hasShield = (bot.inventory?.slots as any[])?.[45]?.name === 'shield';
-  if (hasShield && (target.name === 'wither_skeleton' || target.name === 'enderman' || target.name === 'piglin') && !isCornered()) {
+  if (hasShield && (target.name === 'wither_skeleton' || target.name === 'enderman' || target.name === 'piglin')) {
     const closeHard = Object.values(bot.entities ?? {}).some(
       (e) => e !== bot.entity && e !== target && e?.position && (e as any).isValid !== false && HARD_HITTERS.test(e.name ?? '') && e.position.distanceTo(bot.entity.position) <= 6,
     );
@@ -887,6 +888,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let busy = false;
   const outOfReach = new Map<number, number>();
   let lastCoverAt = 0;
+  let lastCoverPlaceFailAt = 0;
   let lastHurtBy: Entity | null = null;
   let lastHurtAt = 0;
   let zombifiedPiglinAggroUntil = 0;
@@ -1253,9 +1255,17 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (shouldPillarHoglin(from?.name, bot.health, pillarBlocks, Date.now() - lastPillarAt, bot.entity.onGround, bot.entity.velocity?.y)) {
       lastPillarAt = Date.now();
       const pillarHeight = pillarBlocks >= 4 ? 4 : 3;
+      const hasShieldPillar = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
       void act('pillar', async () => {
-        const settleUntil = Date.now() + 600;
-        while (!bot.entity.onGround && Date.now() < settleUntil) await sleep(50);
+        if (hasShieldPillar && from?.position) {
+          await bot.lookAt(from.position.offset(0, 1.2, 0), true).catch(() => undefined);
+          setShield(bot, true);
+        }
+        const settleUntil = Date.now() + 800;
+        while (Date.now() < settleUntil && (!bot.entity.onGround || (bot.blockAt(bot.entity.position.floored().offset(0, -1, 0)) as any)?.boundingBox !== 'block')) {
+          await sleep(50);
+        }
+        setShield(bot, false);
         const r = await techniquePillarUp(bot, pillarHeight);
         // Apply full 20s cooldown on success or ceiling obstruction so flee/fight runs instead of thumping overhead blocks every 2s.
         lastPillarAt =
@@ -1263,7 +1273,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             ? Date.now()
             : Date.now() - 18000;
         onEvent({ reflex: 'pillar', detail: `${from!.name} too close at ${Math.round(bot.health)} health: ${r.status === 'success' ? 'pillared up out of its reach' : `pillar ${r.status}${(r as any).reason ? ` (${(r as any).reason})` : ''}`}` });
-        if (r.status !== 'success' && from?.position) {
+        if (r.status !== 'success' && from?.position && !hasShieldPillar) {
           await moveAwayFrom(bot, from.position, 2500, () => from!.isValid === false || from!.position.distanceTo(bot.entity.position) > 12);
         }
       });
@@ -1285,23 +1295,35 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         (e.name !== 'zombified_piglin' || Date.now() < zombifiedPiglinAggroUntil) &&
         e.position.distanceTo(pos) < 4,
     );
+    const meleeCanFinish = (e: Entity | null) =>
+      Boolean(
+        e &&
+          e.name !== 'blaze' &&
+          (outOfReach.get(e.id) ?? 0) <= Date.now() &&
+          e.position.distanceTo(pos) < 5 &&
+          worthBrawling(hasFightingItem(bot), e) &&
+          bot.health > effectiveFightBreakHealth(bot, e),
+      );
     const coverTarget =
-      recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6 || bot.health <= fleeAt) && hasLineOfSight(bot, recentAttacker)
+      recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && !meleeCanFinish(recentAttacker) && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6 || bot.health <= fleeAt) && hasLineOfSight(bot, recentAttacker)
         ? recentAttacker
         : rangedShooterLoS &&
             COVER_FROM.has(rangedShooterLoS.name ?? '') &&
+            !meleeCanFinish(rangedShooterLoS) &&
             bot.health <= Math.max(fleeAt, EMERGENCY_EAT_HEALTH, rangedShooterLoS.name === 'blaze' ? 14 : 0) &&
             !closeNonShooterMelee
           ? rangedShooterLoS
           : null;
     if (!body.holdCover && coverTarget && bot.entity.onGround && Date.now() - lastCoverAt > 4000) {
-      const canCover = hasCoverSupport((p) => bot.blockAt(p), pos.floored(), coverTarget.position);
+      const canPlace = Date.now() - lastCoverPlaceFailAt > 10000;
+      const canCover = canPlace && hasCoverSupport((p) => bot.blockAt(p), pos.floored(), coverTarget.position);
       const hasShield = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
       if (canCover || hasShield) {
         lastCoverAt = Date.now();
         const archer = coverTarget;
         void act('cover', async () => {
           const placed = canCover ? await takeCover(bot, archer) : 0;
+          if (canCover && placed === 0) lastCoverPlaceFailAt = Date.now();
           if (placed > 0) {
             onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${placed} block(s) of cover` });
             await bestWeaponInHand(bot);
@@ -1317,8 +1339,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
               await sleep(100);
             }
             setShield(bot, false);
-            // Only throttle cover placement by 4s; re-raise shield quickly (~800ms) if the shooter still has LoS.
-            lastCoverAt = Date.now() - 3200;
+            // Re-raise shield quickly (~300ms) when blocked with shield only, skipping failed placement attempts.
+            lastCoverAt = Date.now() - 3700;
           } else {
             onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed 0 block(s) of cover` });
             await bestWeaponInHand(bot);
