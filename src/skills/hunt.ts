@@ -450,8 +450,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       }
       const after = e.position.distanceTo(bot.entity.position);
       ctx.log(`[hunt] gaze-pulled enderman ${e.id} (${before.toFixed(1)}m -> ${after.toFixed(1)}m)`);
-      // Only keep chasing this enderman if staring actually pulled it meaningfully closer or close by.
-      if (after > before - 1.5 && after > SWING_REACH + 4) return 'no_progress';
+      // Only keep chasing this enderman if staring actually pulled it meaningfully closer or within melee reach.
+      if (after > before - 1.0 && after > SWING_REACH + 0.5) return 'no_progress';
       engagedSince.set(e.id, Date.now());
       return 'pulled';
     };
@@ -582,7 +582,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (e.name === 'enderman' && !gazePulled.has(e.id) && (canopyHold || now - engagedSince.get(e.id)! > 2500)) {
           const pull = await tryGazePull(e);
           if (pull === 'pulled') continue;
-          if (pull === 'no_progress' && e.position.distanceTo(bot.entity.position) > 12) {
+          const inNetherCliff = String(bot.game?.dimension ?? '').includes('nether') && (Boolean(canopyCenter && isEndermanCanopyValid(bot, canopyCenter)) || Math.abs(e.position.y - bot.entity.position.y) > 2.5);
+          if (pull === 'no_progress' && (e.position.distanceTo(bot.entity.position) > 12 || inNetherCliff)) {
             ignored.set(e.id, now + IGNORE_MS);
             engagedSince.delete(e.id);
             giveUpsSinceKill++;
@@ -646,6 +647,25 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
               }
             }
             await bot.lookAt(endermanEyePoint(e, bot.entity.position), true).catch(() => undefined);
+            await sleep(180);
+            continue;
+          }
+          // In the Nether, never chase an Enderman across shelves/cliffs when protected under a canopy or when vertically offset.
+          const hasValidCanopy = Boolean(canopyCenter && isEndermanCanopyValid(bot, canopyCenter));
+          if (e.name === 'enderman' && String(bot.game?.dimension ?? '').includes('nether') && (hasValidCanopy || Math.abs(e.position.y - me.y) > 2.5)) {
+            stopPathfinder(ctx.bot);
+            goalFor = null;
+            if (hasValidCanopy && canopyCenter && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 1.8 && bot.entity.position.distanceTo(canopyCenter) <= 10) {
+              await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
+            }
+            const pull = await tryGazePull(e);
+            if (pull === 'no_progress' || now - engagedSince.get(e.id)! > 8000) {
+              ignored.set(e.id, Date.now() + IGNORE_MS);
+              engagedSince.delete(e.id);
+              giveUpsSinceKill++;
+              ctx.log(`[hunt] ignoring out-of-reach Nether enderman ${e.id} (dy=${(e.position.y - me.y).toFixed(1)})`);
+              if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
+            }
             await sleep(180);
             continue;
           }

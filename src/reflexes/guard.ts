@@ -1579,7 +1579,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       ledgeHitCount = 1;
     }
     ledgeHitAt = now;
-    if (ledgeHitCount >= 5) {
+    if (ledgeHitCount >= 2) {
       try { (bot as any).pathfinder?.setGoal?.(null); } catch { /* ignore */ }
       ledgeHitCount = 0;
     }
