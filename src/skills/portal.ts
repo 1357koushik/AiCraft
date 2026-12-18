@@ -530,7 +530,10 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         const steps = Math.max(48, Math.ceil(bot.entity.position.distanceTo(portal.position) * 2));
         await tunnelToward(ctx, { x: portal.position.x, y: portal.position.y, z: portal.position.z }, 1, steps);
       }
-      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2) {
+      const portalDist = bot.entity.position.distanceTo(portal.position);
+      const horizPortalDist = Math.hypot(bot.entity.position.x - portal.position.x, bot.entity.position.z - portal.position.z);
+      const highAbovePortal = Math.floor(bot.entity.position.y) > Math.floor(portal.position.y) + 4 && horizPortalDist < 8;
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && portalDist > 2 && !highAbovePortal) {
         if (BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0)) {
           await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 32, true);
         }
