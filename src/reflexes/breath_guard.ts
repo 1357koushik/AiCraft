@@ -602,7 +602,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       } catch {
         // no pathfinder
       }
-      await Promise.race([bot.dig(b, true).catch(() => undefined), new Promise((r) => setTimeout(r, 600))]);
+      await Promise.race([body.runAsReflex(() => bot.dig(b, true)).catch(() => undefined), new Promise((r) => setTimeout(r, 600))]);
     } finally {
       body.release('fire');
       running = false;
@@ -710,7 +710,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       bot.clearControlStates();
       if (bot.entity.position.distanceTo(from) < 0.8 && h.kind === 'cloud' && hazardAt(bot.entity.position, hazardsOf(bot))) {
         onEvent({ reflex: 'breath', detail: 'could not walk out of the breath: pillaring up out of it' });
-        await techniquePillarUp(bot, 2).catch(() => undefined);
+        await body.runAsReflex(() => techniquePillarUp(bot, 2)).catch(() => undefined);
       }
     } finally {
       bot.clearControlStates();

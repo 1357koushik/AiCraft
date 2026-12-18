@@ -1368,11 +1368,28 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       if (w === 'arrived' || nyliumNear(12)) break;
       await healIfLow(job, 16, 'before tunnelling toward the warped forest');
       const me = bot.entity.position;
-      const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
-      const step = Math.min(24, len);
-      const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40, 15);
-      note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
+      const farNylium = bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: 64 });
+      if (farNylium) {
+        const dest = farNylium.position.offset(0, 1, 0);
+        const wN = await walkXZ(job.ctx, { walked: 0, last: null }, dest.x, dest.z, 4, () => nyliumNear(12) || (bot.health ?? 20) < 15);
+        note(`walked toward warped_nylium at ${dest.x} ${dest.y} ${dest.z}: ${wN}`);
+        if (!nyliumNear(12) && !job.ctx.signal.aborted) {
+          const tN = await tunnelWhileHealthy(dest, 2, 48, 15);
+          note(`tunnelled to warped_nylium at ${dest.x} ${dest.y} ${dest.z}: ${tN.stop} after ${tN.steps} steps`);
+        }
+      } else {
+        const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
+        const step = Math.min(24, len);
+        const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40, 15);
+        note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
+      }
     }
+  }
+  const farNylium = item === 'ender_pearl' && inNether && !nyliumNear(24) ? bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: 64 }) : null;
+  if (farNylium) {
+    const dest = farNylium.position.offset(0, 1, 0);
+    await tunnelWhileHealthy(dest, 2, 48, 15);
+    note(`dropped down toward nearby warped_nylium at ${dest.x} ${dest.y} ${dest.z} (within 64 blocks)`);
   }
   if (item === 'ender_pearl' && inNether && !nyliumNear(24)) {
     const dir = probe ? compass(probe.x - bot.entity.position.x, probe.z - bot.entity.position.z) : undefined;

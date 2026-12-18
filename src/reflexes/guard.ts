@@ -924,7 +924,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       // out and the bot standing still until it was killed.
       let timer: NodeJS.Timeout | undefined;
       const timedOut = await Promise.race([
-        fn().then(() => false),
+        body.runAsReflex(fn).then(() => false),
         new Promise<boolean>((r) => {
           timer = setTimeout(() => r(true), REFLEX_ACT_MAX_MS);
         }),

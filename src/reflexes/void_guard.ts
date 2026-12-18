@@ -114,7 +114,7 @@ export function installVoidGuard(bot: Bot, onEvent: (e: { reflex: string; detail
       bot.setControlState('sprint', false);
       if (bot.heldItem?.name !== item.name) await bot.equip(item, 'hand');
       const ref = bot.blockAt(new Vec3(p.ref.x, p.ref.y, p.ref.z));
-      if (ref) await bot.placeBlock(ref, new Vec3(p.face.x, p.face.y, p.face.z)).catch(() => undefined);
+      if (ref) await body.runAsReflex(() => bot.placeBlock(ref, new Vec3(p.face.x, p.face.y, p.face.z))).catch(() => undefined);
       const filled = bot.blockAt(new Vec3(p.cell.x, p.cell.y, p.cell.z));
       onEvent({ reflex: 'void', detail: filled && (filled as any).boundingBox === 'block' ? 'block placed under the feet' : 'the block did not go in' });
     } catch (err) {

@@ -219,6 +219,21 @@ describe('eating under pressure', () => {
     expect(shouldEatUnderPressure(6, 13, null)).toBe(true);
     expect(shouldEatUnderPressure(6, 13, 8, true)).toBe(false); // do not drop shield to eat in open view of a shooter
   });
+
+  it('does not self-deadlock waitForRelease inside body.runAsReflex', async () => {
+    const { body } = await import('../../src/reflexes/body.js');
+    body.takeover('cover');
+    try {
+      let insideResolved = false;
+      await body.runAsReflex(async () => {
+        await body.waitForRelease();
+        insideResolved = true;
+      });
+      expect(insideResolved).toBe(true);
+    } finally {
+      body.release('cover');
+    }
+  });
 });
 
 describe('bare-handed fights', () => {

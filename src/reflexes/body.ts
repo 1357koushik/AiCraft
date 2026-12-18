@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
  * Who is driving the body right now: a skill, or a reflex that took over to keep the bot alive.
@@ -15,6 +16,8 @@ class BodyControl extends EventEmitter {
   private holders: string[] = [];
   /** When each hold was taken, in step with `holders`. */
   private since: number[] = [];
+  /** Tracks calls running inside an active reflex so place/dig wrappers only pause skills, never the reflex itself. */
+  private reflexScope = new AsyncLocalStorage<boolean>();
   /** Holds that outlived MAX_HOLD_MS and were dropped, for the log. */
   dropped: Array<{ reason: string; heldMs: number }> = [];
   private releasedAt = 0;
@@ -83,9 +86,19 @@ class BodyControl extends EventEmitter {
     this.emit('release');
   }
 
+  /** True when the current async call chain runs inside a reflex (`runAsReflex`). */
+  get insideReflex(): boolean {
+    return this.reflexScope.getStore() === true;
+  }
+
+  /** Marks an async reflex handler so skill pause wrappers inside `fn` do not wait on `waitForRelease()`. */
+  runAsReflex<T>(fn: () => Promise<T>): Promise<T> {
+    return this.reflexScope.run(true, fn);
+  }
+
   /** Resolves when no reflex holds the body (immediately if none does), or when `signal` aborts. */
   waitForRelease(signal?: AbortSignal): Promise<void> {
-    if (!this.holders.length) return Promise.resolve();
+    if (!this.holders.length || this.insideReflex) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
         this.off('release', done);
