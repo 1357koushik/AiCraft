@@ -1007,23 +1007,39 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     const under = bot.blockAt(pos.offset(0, -0.2, 0));
     if (under?.name === 'magma_block' && bot.entity.onGround) {
       void act('lava', async () => {
-        const off = bot.findBlock({
+        const fy = Math.floor(bot.entity.position.y);
+        const air2 = (p: Vec3) => AIR_LIKE.test(bot.blockAt(p.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(p.offset(0, 2, 0))?.name ?? '');
+        const headClear = AIR_LIKE.test(bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))?.name ?? '');
+        const raw = ((bot.findBlocks({
           matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
           maxDistance: 3,
-          useExtraInfo: (b: any) => AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? ''),
-        });
+          count: 24,
+        }) as Vec3[]) ?? []);
+        const candidates = raw
+          .filter((p) => {
+            const topY = p.y + 1;
+            if (topY > fy + (headClear ? 1 : 0) || topY < fy - 2) return false;
+            if (!air2(p)) return false;
+            return !dropAhead(bot, p.x + 0.5 - pos.x, p.z + 0.5 - pos.z, [0.5, 1]);
+          })
+          .sort((a, b) => Math.abs((a.y + 1) - fy) - Math.abs((b.y + 1) - fy) || a.distanceTo(pos) - b.distanceTo(pos));
         bot.setControlState('sneak', true);
-        if (!off) {
+        if (!candidates.length) {
           await sleep(1500);
           return;
         }
-        onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${off.position.x} ${off.position.y + 1} ${off.position.z}` });
-        const until = Date.now() + 2500;
-        while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
-          await bot.lookAt(off.position.offset(0.5, 1.6, 0.5), true);
-          bot.setControlState('forward', true);
-          bot.setControlState('jump', off.position.y + 1 > Math.floor(bot.entity.position.y) && (bot.entity as any).isCollidedHorizontally === true);
-          await sleep(100);
+        for (const p of candidates.slice(0, 4)) {
+          if (bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name !== 'magma_block') break;
+          onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${p.x} ${p.y + 1} ${p.z}` });
+          const until = Date.now() + 1800;
+          while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
+            await bot.lookAt(p.offset(0.5, 1.6, 0.5), true);
+            bot.setControlState('sneak', true);
+            bot.setControlState('forward', true);
+            bot.setControlState('jump', p.y + 1 > Math.floor(bot.entity.position.y) && headClear && (bot.entity as any).isCollidedHorizontally === true);
+            await sleep(100);
+          }
+          bot.setControlState('jump', false);
         }
       });
       return;
@@ -1434,7 +1450,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let ledgeHitCount = 0;
   let ledgeHitAt = 0;
   const ledge = () => {
-    if (Date.now() < ledgeStopOffUntil || body.bridging || !shouldStopAtNetherLedge(bot)) return;
+    const onMagmaEscape = body.reflexActive && bot.entity && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block';
+    if (Date.now() < ledgeStopOffUntil || body.bridging || onMagmaEscape || !shouldStopAtNetherLedge(bot)) return;
     for (const c of ['forward', 'back', 'left', 'right', 'sprint', 'jump'] as const) {
       bot.setControlState(c, false);
     }
