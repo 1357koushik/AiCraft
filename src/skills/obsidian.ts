@@ -167,6 +167,19 @@ async function useBucketOn(bot: any, item: string, at: Vec3): Promise<boolean> {
   return true;
 }
 
+async function waitForNoReflex(ctx: SkillContext, maxWaitMs = 4000): Promise<void> {
+  const deadline = Date.now() + maxWaitMs;
+  while (body.reflexActive && !ctx.signal.aborted && Date.now() < deadline) {
+    await sleep(100);
+  }
+}
+
+async function reclaimWaterBucket(bot: any): Promise<void> {
+  if (count(bot, 'water_bucket')) return;
+  const w = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 4 }) as Vec3[])[0];
+  if (w) await useBucketOn(bot, 'bucket', w.offset(0.5, 0.85, 0.5));
+}
+
 export interface CastResult {
   made: number;
   stop: 'done' | 'no_lava' | 'no_pit' | 'no_tools' | 'failed' | 'aborted';
@@ -178,6 +191,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
   const bot: any = ctx.bot;
   const start = count(bot, 'obsidian');
   const made = () => count(bot, 'obsidian') - start;
+  let consecutiveCastFails = 0;
   for (let round = 0; made() < want && round < want * 3; round++) {
     if (ctx.signal.aborted) return { made: made(), stop: 'aborted' };
     if (!count(bot, 'water_bucket') || (!count(bot, 'bucket') && !count(bot, 'lava_bucket'))) return { made: made(), stop: 'no_tools', detail: 'needs a water bucket and an empty bucket' };
@@ -288,9 +302,9 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     } catch (err) {
       return { made: made(), stop: 'failed', detail: `could not dig the pit at ${pit}: ${(err as Error).message}` };
     }
-    await pickUpDrops(ctx, { radius: 3, around: pit.offset(0.5, 0.5, 0.5), windowMs: 1500 }).catch(() => undefined);
 
-    // 3. Lava into the pit: aim at the top of its floor.
+    // 3. Lava into the pit: aim at the top of its floor (after any active lava/fire reflex settles).
+    await waitForNoReflex(ctx);
     // Aim at the top of the pit's floor; a pour that missed (the bucket still full) aims again at other points of it,
     // and the pit is watched a while before it is judged (seed 42's first pour was judged empty after 300 ms).
     const pitHasLava = () => Boolean(bot.blockAt(pit)?.name?.includes('lava'));
@@ -314,21 +328,36 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     }
     if (!pitHasLava()) return { made: made(), stop: 'failed', detail: `the lava did not go into the pit at ${pit}${count(bot, 'lava_bucket') ? ' (the bucket is still full)' : ' (the bucket was emptied elsewhere)'}` };
 
-    // 4. Water on the ground beside the pit (the side away from the bot): it runs into the pit and the lava hardens.
+    // 4. Water on the ground beside the pit (the side away from the bot): try valid sides until the lava hardens.
     const me = bot.entity.position;
     const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => pit.offset(dx, 0, dz)).sort((a, b) => b.distanceTo(me) - a.distanceTo(me));
-    const side = sides.find((c) => isSolid(bot.blockAt(c)) && AIR_LIKE.test(bot.blockAt(c.offset(0, 1, 0))?.name ?? '')) ?? sides[0];
-    await useBucketOn(bot, 'water_bucket', side.offset(0.5, 1.0, 0.5));
-    // Water runs a block every quarter second: the lava beside it hardens quickly; take the water back before it spreads.
-    for (let i = 0; i < 8 && bot.blockAt(pit)?.name !== 'obsidian'; i++) await sleep(150);
-    const hardened = bot.blockAt(pit)?.name === 'obsidian';
-    // Take the water back (its source sits on top of that side block).
-    await useBucketOn(bot, 'bucket', side.offset(0.5, 1.85, 0.5));
-    if (!count(bot, 'water_bucket')) {
-      const w = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 4 }) as Vec3[])[0];
-      if (w) await useBucketOn(bot, 'bucket', w.offset(0.5, 0.85, 0.5));
+    const filteredSides = sides.filter((c) => isSolid(bot.blockAt(c)) && AIR_LIKE.test(bot.blockAt(c.offset(0, 1, 0))?.name ?? ''));
+    const candidateSides = filteredSides.length ? filteredSides : sides.slice(0, 2);
+    let hardened = bot.blockAt(pit)?.name === 'obsidian';
+    for (const side of candidateSides) {
+      if (hardened || ctx.signal.aborted) break;
+      await waitForNoReflex(ctx);
+      await reclaimWaterBucket(bot);
+      if (!count(bot, 'water_bucket')) break;
+      await useBucketOn(bot, 'water_bucket', side.offset(0.5, 1.0, 0.5));
+      // Water runs a block every quarter second: the lava beside it hardens quickly; take the water back before it spreads.
+      for (let i = 0; i < 8 && bot.blockAt(pit)?.name !== 'obsidian'; i++) await sleep(150);
+      hardened = bot.blockAt(pit)?.name === 'obsidian';
+      // Take the water back (its source sits on top of that side block).
+      await useBucketOn(bot, 'bucket', side.offset(0.5, 1.85, 0.5));
+      await reclaimWaterBucket(bot);
     }
-    if (!hardened) return { made: made(), stop: 'failed', detail: `the water did not turn the lava in the pit at ${pit} to obsidian` };
+    if (!hardened) {
+      consecutiveCastFails++;
+      evidence.push(`water did not harden the pit at ${pit} (attempt ${consecutiveCastFails}/3)`);
+      if (consecutiveCastFails < 3 && round + 1 < want * 3 && !ctx.signal.aborted) {
+        const [ox, oz] = [[3, 0], [-3, 0], [0, 3], [0, -3]][consecutiveCastFails % 4];
+        await goTo(ctx, new goals.GoalNear(Math.floor(bot.entity.position.x) + ox, Math.floor(bot.entity.position.y), Math.floor(bot.entity.position.z) + oz, 1), () => 0, 5000, true).catch(() => undefined);
+        continue;
+      }
+      return { made: made(), stop: 'failed', detail: `the water did not turn the lava in the pit at ${pit} to obsidian` };
+    }
+    consecutiveCastFails = 0;
     evidence.push(`cast obsidian at ${pit}`);
 
     // 5. Mine it and pick it up.
