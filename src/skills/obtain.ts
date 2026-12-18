@@ -380,21 +380,23 @@ export function mushroomPairCap(short: number, firstHeld: number): number {
 }
 
 /**
- * Returns the floor Y of the nearest valid Enderman on a lower Nether shelf (>= minY) when the bot is stuck
- * on an empty upper shelf with endermen 5+ blocks below (seed 42 stage 5 built 4 canopies at y=65 above y=42-56 mobs).
+ * Returns the floor Y of the nearest valid Enderman on a different Nether shelf (>= minY and <= maxY) when the bot is
+ * stuck on an empty shelf with endermen 5+ blocks below (seed 42 y=65 above y=42-56) or above (seed 20261109 y=34 below y=46-69).
  */
 export function nearestEndermanFloorY(
   entities: Iterable<any>,
   botPos: { x: number; y: number; z: number },
   minY = NETHER_SAFE_Y,
-  maxHoriz = 36,
+  maxHoriz = 48,
+  maxY = 105,
 ): number | null {
   let bestD = Infinity;
   let bestY: number | null = null;
+  const by = Math.floor(botPos.y);
   for (const e of entities) {
     if (e?.name !== 'enderman' || e.isValid === false || !e.position) continue;
     const ey = Math.floor(e.position.y);
-    if (ey < minY || ey > Math.floor(botPos.y) - 5) continue;
+    if (ey < minY || ey > maxY || Math.abs(ey - by) < 5) continue;
     const hd = Math.hypot(e.position.x - botPos.x, e.position.z - botPos.z);
     if (hd > maxHoriz || hd >= bestD) continue;
     bestD = hd;
@@ -1794,6 +1796,10 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const offFloor = floorY !== null && Math.abs(bot.entity.position.y - floorY) > 4;
       if (offFloor && floorY !== null && bot.entity.position.y > floorY + 4 && !job.ctx.signal.aborted) {
         if (await stepDownToWarpedFloor(goalX, goalZ)) tunnelSteps = Math.max(tunnelSteps, 4);
+      } else if (offFloor && floorY !== null && floorY > bot.entity.position.y + 4 && !job.ctx.signal.aborted) {
+        const up = await digStairsUp(job.ctx, { x: goalX, z: goalZ }, 96, true);
+        tunnelSteps = Math.max(tunnelSteps, up.steps);
+        note(`dug stairs up toward warped floor y=${floorY}: ${up.stop} after ${up.steps} steps, now at y ${Math.floor(bot.entity.position.y)}`);
       }
       if (((w !== 'arrived' && walkState.walked < 16) || offFloor) && !job.ctx.signal.aborted) {
         await healIfLow(job, 18, 'before tunnelling for endermen');
