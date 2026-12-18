@@ -988,7 +988,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       void act('lava', async () => {
         const startedAt = Date.now();
         const until = startedAt + 12000;
-        const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'stone', 'oak_planks'];
+        const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'nether_bricks', 'stone', 'oak_planks'];
         while (Date.now() < until && (bot.blockAt(bot.entity.position)?.name === 'lava' || bot.blockAt(bot.entity.position.offset(0, 1, 0))?.name === 'lava')) {
           const safe = bot.findBlock({
             matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',

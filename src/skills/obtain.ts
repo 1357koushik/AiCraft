@@ -1397,18 +1397,21 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const me = bot.entity.position;
       const farNylium = bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: 64 });
       const bridgeGapToward = async (target: { x: number; y?: number; z: number }) => {
-        if (held(bot, BRIDGE_BLOCKS) < 48) {
+        const horiz = Math.hypot(target.x - bot.entity.position.x, target.z - bot.entity.position.z);
+        const wantBlocks = Math.min(128, Math.max(48, Math.ceil(horiz) + 16));
+        if (held(bot, BRIDGE_BLOCKS) < wantBlocks) {
           await dropJunk(bot, 2, ['netherrack', 'cobblestone', 'cobbled_deepslate']).catch(() => undefined);
           const rackId = (bot.registry as any).blocksByName?.netherrack?.id;
           if (rackId !== undefined && bot.findBlock({ matching: rackId, maxDistance: 32 })) {
-            await step(job, '48 netherrack', mineSkill, { block: 'netherrack', count: 48, maxDistance: 32 }).catch((err: any) => {
+            const needMore = Math.max(32, wantBlocks - held(bot, BRIDGE_BLOCKS));
+            await step(job, `${needMore} netherrack`, mineSkill, { block: 'netherrack', count: needMore, maxDistance: 32 }).catch((err: any) => {
               note(`could not mine netherrack before bridging: ${err?.message ?? err}`);
             });
           }
         }
         await healIfLow(job, 16, 'before bridging toward the warped forest');
         const bridgeDest = { x: Math.floor(target.x), y: Math.max(NETHER_SAFE_Y, Math.floor(bot.entity.position.y)), z: Math.floor(target.z) };
-        const br = await withHealthAbort(15, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, 64, true));
+        const br = await withHealthAbort(15, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, wantBlocks, true));
         note(`bridged toward the warped forest: placed ${br.placed} (${br.stop})`);
       };
       if (farNylium) {
