@@ -1030,19 +1030,22 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       bot.setControlState('sneak', true);
       void act('lava', async () => {
         const fy = Math.floor(bot.entity.position.y);
+        const fx = Math.floor(bot.entity.position.x);
+        const fz = Math.floor(bot.entity.position.z);
         const air2 = (p: Vec3) => AIR_LIKE.test(bot.blockAt(p.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(p.offset(0, 2, 0))?.name ?? '');
         const headClear = AIR_LIKE.test(bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))?.name ?? '');
-        // Filter for walkable surface inside `matching` so buried solid blocks do not exhaust `count`.
-        const raw = ((bot.findBlocks({
-          matching: (b: any) => {
-            if (b.boundingBox !== 'block' || b.name === 'magma_block') return false;
-            const topY = b.position.y + 1;
-            if (topY > fy + (headClear ? 1 : 0) || topY < fy - 2) return false;
-            return air2(b.position);
-          },
-          maxDistance: 6,
-          count: 32,
-        }) as Vec3[]) ?? []);
+        const raw: Vec3[] = [];
+        const maxTopY = fy + (headClear ? 1 : 0);
+        for (let dx = -5; dx <= 5; dx++) {
+          for (let dz = -5; dz <= 5; dz++) {
+            for (let y = fy - 3; y < maxTopY; y++) {
+              const p = new Vec3(fx + dx, y, fz + dz);
+              const b = bot.blockAt(p);
+              if (!b || b.boundingBox !== 'block' || b.name === 'magma_block') continue;
+              if (air2(p)) raw.push(p);
+            }
+          }
+        }
         const candidates = raw
           .filter((p) => {
             const dist = Math.hypot(p.x + 0.5 - pos.x, p.z + 0.5 - pos.z);
