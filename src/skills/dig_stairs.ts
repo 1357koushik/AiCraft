@@ -145,6 +145,11 @@ export function atSurface(blockAt: BlockAtFn, at: Cell, top = 320): boolean {
  * Digs a staircase up toward `toward` until open air is above the head (`sky`: open surface, not just a cave or deep
  * vertical shaft), at most `maxSteps` steps.
  */
+/** True when `c` overlaps the bot's cantilevered foot hitbox (e.g. a 0.875-high soul sand edge). */
+function isFootSupportCell(pos: { x: number; y: number; z: number }, c: Cell): boolean {
+  return c.y === Math.floor(pos.y - 0.05) && pos.x + 0.32 >= c.x && pos.x - 0.32 <= c.x + 1 && pos.z + 0.32 >= c.z && pos.z - 0.32 <= c.z + 1;
+}
+
 export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false, allowWater = false): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
@@ -157,6 +162,9 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
     const plan = turningStairStep(blockAt, at, stepToward(at, toward), allowWater);
     if ('unsafe' in plan) return { steps, stop: 'unsafe', detail: plan.unsafe };
     for (const c of plan.clear) {
+      if (isFootSupportCell(bot.entity.position, c)) {
+        return { steps, stop: 'unsafe', detail: `refusing to dig support block at ${c.x} ${c.y} ${c.z}` };
+      }
       const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
       if (!b || !isSolid(b as any)) continue;
       try {
@@ -316,6 +324,9 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     }
     if (!plan) return { steps, stop: blocked.size ? 'stuck' : 'unsafe', detail: blocked.size ? `${lastStuck}; no other way round` : lastUnsafe };
     for (const c of plan.clear) {
+      if (isFootSupportCell(bot.entity.position, c)) {
+        return { steps, stop: 'unsafe', detail: `refusing to dig support block at ${c.x} ${c.y} ${c.z}` };
+      }
       const b = bot.blockAt(new Vec3(c.x, c.y, c.z));
       if (!b || !isSolid(b as any)) continue;
       try {

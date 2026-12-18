@@ -12,6 +12,7 @@ import { setAllowPortal, sleep } from './world.js';
 import { shelterSkill } from './shelter.js';
 import { descendSkill } from './descend.js';
 import { getPlaces, hasActivePlaces } from '../memory/places.js';
+import { BRIDGE_BLOCKS, bridgeToward } from './void_bridge.js';
 
 /**
  * portal: build and light a Nether portal (4x5 minimum-10 obsidian frame, verified by live `nether_portal`
@@ -463,6 +464,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         const distLeft = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
         const t = await tunnelToward(ctx, { x: back.x, y: back.y, z: back.z }, 2, Math.max(120, Math.ceil(distLeft * 3)));
         evidence.push(`tunnelled toward the portal: ${t.stop} after ${t.steps} steps; ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off${t.detail ? ` (${t.detail})` : ''}`);
+        const stillLeft = bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z));
+        const hasBlocks = BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0);
+        if (stillLeft > 12 && hasBlocks && !ctx.signal.aborted) {
+          const br = await bridgeToward(ctx, back, Math.min(80, Math.ceil(stillLeft) + 8), true);
+          evidence.push(`bridged toward the portal: placed ${br.placed} (${br.stop}); ${bot.entity.position.distanceTo(new Vec3(back.x, back.y, back.z)).toFixed(0)} blocks off`);
+        }
       }
     }
     // Back where it came out and the portal is gone: a creeper blew up beside seed 20261109's portal while it hunted
@@ -517,7 +524,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         }
       }
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
-        await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, true);
+        await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, !String(bot.game?.dimension ?? '').includes('nether'));
       }
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
         const steps = Math.max(48, Math.ceil(bot.entity.position.distanceTo(portal.position) * 2));

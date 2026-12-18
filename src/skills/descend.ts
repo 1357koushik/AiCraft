@@ -447,7 +447,8 @@ export const descendSkill: SkillDefinition<DescendArgs> = {
           if (moved || ctx.signal.aborted) break;
         }
         if (ctx.signal.aborted) break;
-        if (!moved && sawUnsafe && pathfinderLegs < MAX_PATHFINDER_LEGS) {
+        const inNether = String((bot as any).game?.dimension ?? '').includes('nether');
+        if (!moved && sawUnsafe && !inNether && pathfinderLegs < MAX_PATHFINDER_LEGS) {
           // Every staircase step is over an open cave: let the pathfinder (which keeps away from liquids) take the bot a
           // few blocks down into it, then carry on with the staircase from there.
           pathfinderLegs++;

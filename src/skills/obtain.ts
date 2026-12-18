@@ -1382,7 +1382,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const step = Math.min(24, len);
         const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40, 15);
         note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
-        if (t.stop === 'unsafe' && !nyliumNear(12) && !job.ctx.signal.aborted) {
+        if ((t.stop === 'unsafe' || t.stop === 'stuck') && !nyliumNear(12) && !job.ctx.signal.aborted) {
           if (held(bot, BRIDGE_BLOCKS) < 40) {
             await acquire(job, 'netherrack', 32).catch(() => undefined);
           }
