@@ -9,6 +9,7 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { pickBridgeBlock } from './void_bridge.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
+import { tunnelToward } from './dig_stairs.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
@@ -201,6 +202,13 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
           continue;
         }
         await goTo(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), () => bot.entity.position.distanceTo(stand.offset(0.5, 0, 0.5)), 15000, true);
+        if (eye().distanceTo(centre) > 4.4 && stand.distanceTo(bot.entity.position) > 4.5 && !ctx.signal.aborted) {
+          const steps = Math.min(96, Math.ceil(stand.distanceTo(bot.entity.position) * 2) + 8);
+          await tunnelToward(ctx, { x: stand.x, y: stand.y, z: stand.z }, 2, steps);
+          if (eye().distanceTo(centre) > 4.4 && !ctx.signal.aborted) {
+            await goTo(ctx, new goals.GoalBlock(stand.x, stand.y, stand.z), () => bot.entity.position.distanceTo(stand.offset(0.5, 0, 0.5)), 15000, true);
+          }
+        }
         if (eye().distanceTo(centre) > 4.4) {
           evidence.push(`could not get within reach of the lava at ${cand}`);
           continue;
