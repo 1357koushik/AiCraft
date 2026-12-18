@@ -93,6 +93,10 @@ describe('crossing the End: walk, bridge or drop', () => {
     // Never drop to a level below the target: the island's underside right under the edge is the wrong place.
     const ledge: BlockAt = (x, y) => (x <= 72 && y <= 59 && y >= 40) || (x >= 73 && x <= 75 && y === 46) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
     expect(endStep(ledge, { x: 72.5, y: 60, z: 0.5 }, platform, 20).kind).toBe('bridge');
+    // Never step off over lava even when a shallow floor lies beneath the surface.
+    const lavaPool: BlockAt = (x, y) =>
+      x <= 72 && y <= 59 ? { name: 'netherrack', boundingBox: 'block' } : y <= 56 ? { name: 'lava', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' };
+    expect(endStep(lavaPool, { x: 72.5, y: 60, z: 0.5 }, { x: 100, y: 55, z: 0 }, 20)).toEqual({ kind: 'bridge', cell: { x: 73, z: 0 } });
   });
 
   it('drops only when the fall leaves health to spare', async () => {

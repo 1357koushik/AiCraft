@@ -166,7 +166,9 @@ export function endStep(blockAt: BlockAt, from: { x: number; y: number; z: numbe
   if (solid(blockAt(next.x, fy, next.z)) || solid(blockAt(next.x, fy + 1, next.z))) return { kind: 'walk' };
   let drop: number | null = null;
   for (let d = 1; d <= VOID_SCAN; d++) {
-    if (solid(blockAt(next.x, fy - d, next.z))) {
+    const b = blockAt(next.x, fy - d, next.z);
+    if (b && /lava/.test(b.name ?? '')) return { kind: 'bridge', cell: next };
+    if (solid(b)) {
       drop = d - 1;
       break;
     }

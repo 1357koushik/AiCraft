@@ -21,7 +21,7 @@ import { bestWeaponInHand, HOSTILE, suspendLedgeStop } from '../reflexes/guard.j
 import { body } from '../reflexes/body.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
-import { pickBridgeBlock } from './void_bridge.js';
+import { BRIDGE_BLOCKS, bridgeToward, pickBridgeBlock } from './void_bridge.js';
 import { dropJunk } from './junk.js';
 import { shelterSkill } from './shelter.js';
 import { eatSkill } from './eat.js';
@@ -1359,9 +1359,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   }
   if (probe) {
     const forest = probe;
-    // Keep heading for it, tunnelling a stretch when the walk sticks: falling back to the open spiral, seed 42's stage 5
-    // went the other way from the forest it had found and was knocked into the lava sea.
-    for (let tries = 0; tries < 7 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
+    // Keep heading for it, tunnelling or bridging across chasms when walks stick: falling back to the open spiral
+    // leaves chasm-locked portals (such as seed 20261109 over the lava sea) unable to reach the warped forest.
+    for (let tries = 0; tries < 10 && !nyliumNear(12) && !job.ctx.signal.aborted; tries++) {
       await healIfLow(job, 16, 'on the way to the warped forest');
       const w = await walkXZ(job.ctx, { walked: 0, last: null }, forest.x, forest.z, 6, () => nyliumNear(12) || (bot.health ?? 20) < 15);
       note(`walked toward the warped forest at ${Math.floor(forest.x)} ${Math.floor(forest.z)}: ${w}`);
@@ -1382,6 +1382,15 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const step = Math.min(24, len);
         const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40, 15);
         note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
+        if (t.stop === 'unsafe' && !nyliumNear(12) && !job.ctx.signal.aborted) {
+          if (held(bot, BRIDGE_BLOCKS) < 40) {
+            await acquire(job, 'netherrack', 32).catch(() => undefined);
+          }
+          await healIfLow(job, 16, 'before bridging toward the warped forest');
+          const bridgeDest = { x: Math.floor(forest.x), y: Math.max(NETHER_SAFE_Y, Math.floor(bot.entity.position.y)), z: Math.floor(forest.z) };
+          const br = await withHealthAbort(15, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, 40, true));
+          note(`bridged toward the warped forest: placed ${br.placed} (${br.stop})`);
+        }
       }
     }
   }
