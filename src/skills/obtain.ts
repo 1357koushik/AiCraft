@@ -22,7 +22,8 @@ import { body } from '../reflexes/body.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { BRIDGE_BLOCKS, bridgeToward, pickBridgeBlock } from './void_bridge.js';
-import { dropJunk } from './junk.js';
+import { dropJunk, JUNK_KEEP } from './junk.js';
+import { pickUpDrops } from './collect_drops.js';
 import { shelterSkill } from './shelter.js';
 import { eatSkill } from './eat.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
@@ -93,9 +94,18 @@ async function step(job: Job, label: string, def: SkillDefinition, args: Record<
   // A full bag: drop the junk and try once more. Seed 7's stage 3 carried 448 cobbled deepslate, 256 cobblestone and 124
   // tuff, the bag filled during a step, and the logs for its flint and steel's sticks had no room.
   if (r.cause === 'inventory_full' && !job.ctx.signal.aborted) {
-    const dropped = await dropJunk(job.ctx.bot, 36, [...job.stack]);
+    const keep = [...job.stack, 'diamond', 'stick', 'oak_planks', 'spruce_planks', 'birch_planks', 'dark_oak_planks', 'iron_ingot', 'blaze_rod', 'ender_pearl', 'obsidian'];
+    const dropped = await dropJunk(job.ctx.bot, 36, keep);
     if (Object.keys(dropped).length) {
       job.evidence.push(`bag full: dropped ${Object.entries(dropped).map(([k, n]) => `${n} ${k}`).join(', ')}; trying again`);
+      if (def.name === 'craft') {
+        await pickUpDrops(job.ctx, {
+          radius: 4,
+          around: job.ctx.bot.entity.position,
+          wanted: (n: string) => (!(n in JUNK_KEEP) && !/^(wooden|stone)_pickaxe$/.test(n)) || keep.includes(n),
+          windowMs: 2500,
+        }).catch(() => undefined);
+      }
       r = await runSkill(def, job.ctx, args);
     }
   }

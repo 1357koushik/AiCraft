@@ -126,8 +126,31 @@ export async function dropJunk(bot: Bot, minFree = 4, spare: string[] = []): Pro
   for (const s of spare) delete drop[s];
   if (Object.keys(drop).length > 0 && (bot as any).entity && typeof (bot as any).look === 'function') {
     try {
-      // Throw behind and slightly upward so forward mining does not immediately scoop tossed junk back up.
-      await (bot as any).look((bot as any).entity.yaw + Math.PI, 0.2, true);
+      // Throw down the longest open tunnel/space at head height (and wait one tick) so tossed stacks do not rebound onto the bot.
+      const pos = (bot as any).entity.position;
+      const backYaw = ((bot as any).entity.yaw ?? 0) + Math.PI;
+      let bestYaw = backYaw;
+      if (pos && typeof pos.offset === 'function' && typeof (bot as any).blockAt === 'function') {
+        let bestClear = -1;
+        for (const offset of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, (-3 * Math.PI) / 4, Math.PI]) {
+          const y = backYaw + offset;
+          const dx = -Math.sin(y);
+          const dz = -Math.cos(y);
+          let clear = 0;
+          for (let d = 1; d <= 4; d++) {
+            const b = (bot as any).blockAt(pos.offset(dx * d, 1.4, dz * d));
+            if (b && b.boundingBox === 'block') break;
+            clear = d;
+          }
+          if (clear > bestClear) {
+            bestClear = clear;
+            bestYaw = y;
+          }
+          if (bestClear >= 4) break;
+        }
+      }
+      await (bot as any).look(bestYaw, 0.25, true);
+      await new Promise((r) => setTimeout(r, 60));
     } catch {
       // best effort
     }
