@@ -657,7 +657,7 @@ async function fight(bot: Bot, target: Entity, log: (e: ReflexEvent) => void, pi
         target.name === 'enderman' &&
         bot.blockAt(bot.entity.position.offset(0, 2, 0))?.boundingBox === 'block' &&
         bot.blockAt(bot.entity.position.offset((toward.x / towardLen) * 1.1, 2, (toward.z / towardLen) * 1.1))?.boundingBox !== 'block';
-      if (stepOutOfRoof || dropAhead(bot, toward.x, toward.z) || creeperInPath) {
+      if (stepOutOfRoof || dropAhead(bot, toward.x, toward.z, [0.5, 1, 1.8]) || creeperInPath) {
         // A ledge or a creeper between the bot and the mob: let it come or let guard/flee handle the creeper.
         bot.setControlState('forward', false);
         bot.setControlState('sprint', false);

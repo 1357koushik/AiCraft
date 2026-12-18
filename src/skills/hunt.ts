@@ -442,7 +442,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       stopPathfinder(ctx.bot);
       goalFor = null;
       const before = e.position.distanceTo(bot.entity.position);
-      const until = Date.now() + 2200;
+      const until = Date.now() + 4200;
       while (Date.now() < until && !ctx.signal.aborted && !body.reflexActive && e.isValid !== false) {
         if (e.position.distanceTo(bot.entity.position) <= SWING_REACH + 3) break;
         await bot.lookAt(endermanEyePoint(e, bot.entity.position), true);
@@ -483,6 +483,13 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
         if (args.item && (bot.health ?? 20) < HUNT_MIN_HEALTH) {
           pending.length = 0;
           break;
+        }
+        if (args.item && !ctx.signal.aborted && ((ctx.bot.inventory as any).emptySlotCount?.() ?? 36) < 4) {
+          const keep = [args.item, args.animal].filter((x): x is string => Boolean(x));
+          const dropped = await dropJunk(ctx.bot, 4, keep);
+          if (Object.keys(dropped).length) {
+            ctx.log(`[hunt] bag tight: dropped ${Object.entries(dropped).map(([k, n]) => `${n} ${k}`).join(', ')}`);
+          }
         }
         const dropAc = new AbortController();
         const onParentAbort = () => dropAc.abort();
@@ -562,8 +569,8 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           canopyCenter &&
           isEndermanCanopyValid(bot, canopyCenter) &&
           e.name === 'enderman' &&
-          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= 14 &&
-          Math.abs(e.position.y - canopyCenter.y) <= 3,
+          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= (gazePulled.has(e.id) ? 16 : 28) &&
+          Math.abs(e.position.y - canopyCenter.y) <= (gazePulled.has(e.id) ? 4 : 8),
         );
         if (canopyHold && canopyCenter && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 1.8 && bot.entity.position.distanceTo(canopyCenter) <= 8) {
           await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
