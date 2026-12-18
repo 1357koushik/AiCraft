@@ -592,14 +592,14 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           !ctx.signal.aborted &&
           !stillHighAbove &&
           postDist > 2 &&
-          postDist <= 24 &&
+          postDist <= 40 &&
           (bot.health ?? 20) >= 12 &&
           BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0)
         ) {
           // Magma/ledge lips at floor height block horizontal pathing; rise 2 blocks and bridge across to the frame.
           const up = await techniquePillarUp(bot, 2);
           if (up.status === 'success' && !inPortal() && !body.reflexActive && !ctx.signal.aborted) {
-            await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 28, true);
+            await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 44, true);
           }
         }
       }

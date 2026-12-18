@@ -268,4 +268,14 @@ describe('obtain routes', () => {
     ];
     expect(nearestEndermanFloorY(lowMobs, { x: 18, y: 34, z: -85 })).toBe(46);
   });
+
+  it('pillars up when digStairsUp stalls at 0 steps under a higher warped shelf', async () => {
+    const { pillarFallbackHeight } = await import('../../src/skills/obtain.js');
+    expect(pillarFallbackHeight(42, 78, 0, true, true)).toBe(12);
+    expect(pillarFallbackHeight(42, 49, 0, true, true)).toBe(7);
+    expect(pillarFallbackHeight(42, 45, 0, true, true)).toBe(0);
+    expect(pillarFallbackHeight(42, 78, 2, true, true)).toBe(0);
+    expect(pillarFallbackHeight(42, 78, 0, false, true)).toBe(0);
+    expect(pillarFallbackHeight(42, 78, 0, true, false)).toBe(0);
+  });
 });

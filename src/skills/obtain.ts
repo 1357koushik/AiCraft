@@ -27,6 +27,7 @@ import { pickUpDrops } from './collect_drops.js';
 import { shelterSkill } from './shelter.js';
 import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 import { eatSkill } from './eat.js';
+import { techniquePillarUp } from '../actions/techniques.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
@@ -383,6 +384,19 @@ export function mushroomPairCap(short: number, firstHeld: number): number {
  * Returns the floor Y of the nearest valid Enderman on a different Nether shelf (>= minY and <= maxY) when the bot is
  * stuck on an empty shelf with endermen 5+ blocks below (seed 42 y=65 above y=42-56) or above (seed 20261109 y=34 below y=46-69).
  */
+export function pillarFallbackHeight(
+  botY: number,
+  floorY: number,
+  stairSteps: number,
+  hasBlocks: boolean,
+  headroomOpen: boolean,
+): number {
+  if (stairSteps > 0 || !hasBlocks || !headroomOpen) return 0;
+  const gap = Math.ceil(floorY - botY);
+  if (gap <= 4) return 0;
+  return Math.min(12, gap);
+}
+
 export function nearestEndermanFloorY(
   entities: Iterable<any>,
   botPos: { x: number; y: number; z: number },
@@ -1800,6 +1814,19 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const up = await digStairsUp(job.ctx, { x: goalX, z: goalZ }, 96, true);
         tunnelSteps = Math.max(tunnelSteps, up.steps);
         note(`dug stairs up toward warped floor y=${floorY}: ${up.stop} after ${up.steps} steps, now at y ${Math.floor(bot.entity.position.y)}`);
+        const hasBlocks = BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0);
+        const meNow = bot.entity.position;
+        const head1 = bot.blockAt(new Vec3(Math.floor(meNow.x), Math.floor(meNow.y) + 2, Math.floor(meNow.z)));
+        const head2 = bot.blockAt(new Vec3(Math.floor(meNow.x), Math.floor(meNow.y) + 3, Math.floor(meNow.z)));
+        const headroomOpen = (!head1 || AIR_LIKE.test(head1.name)) && (!head2 || AIR_LIKE.test(head2.name));
+        const climb = pillarFallbackHeight(meNow.y, floorY, up.steps, hasBlocks, headroomOpen);
+        if (climb > 0 && !body.reflexActive && !job.ctx.signal.aborted) {
+          const yBefore = Math.floor(meNow.y);
+          const p = await techniquePillarUp(bot, climb, job.ctx.signal);
+          const gained = Math.max(0, Math.floor(bot.entity.position.y) - yBefore);
+          tunnelSteps = Math.max(tunnelSteps, gained);
+          note(`pillared up toward warped floor y=${floorY}: ${p.status} gained ${gained}, now at y ${Math.floor(bot.entity.position.y)}`);
+        }
       }
       if (((w !== 'arrived' && walkState.walked < 16) || offFloor) && !job.ctx.signal.aborted) {
         await healIfLow(job, 18, 'before tunnelling for endermen');
