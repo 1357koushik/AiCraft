@@ -22,4 +22,14 @@ describe('junk', () => {
       seagrass: 3,
     });
   });
+  it('drops saplings, wool, spider eyes, feathers and lapis unless spared', () => {
+    expect(junkToDrop({ oak_sapling: 2, spider_eye: 1, gray_wool: 1, lapis_lazuli: 5, feather: 9, diamond: 3 })).toEqual({
+      oak_sapling: 2,
+      spider_eye: 1,
+      gray_wool: 1,
+      lapis_lazuli: 5,
+      feather: 9,
+    });
+    expect(junkToDrop({ feather: 9, oak_sapling: 2 }, ['feather'])).toEqual({ oak_sapling: 2 });
+  });
 });

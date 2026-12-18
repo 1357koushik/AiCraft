@@ -1379,12 +1379,18 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
       } else {
         const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
-        const step = Math.min(24, len);
-        const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * step), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * step) }, 2, 40, 15);
+        const dist = Math.min(24, len);
+        const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * dist), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * dist) }, 2, 40, 15);
         note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
         if ((t.stop === 'unsafe' || t.stop === 'stuck') && !nyliumNear(12) && !job.ctx.signal.aborted) {
           if (held(bot, BRIDGE_BLOCKS) < 40) {
-            await acquire(job, 'netherrack', 32).catch(() => undefined);
+            await dropJunk(bot, 2, ['netherrack', 'cobblestone', 'cobbled_deepslate']).catch(() => undefined);
+            const rackId = (bot.registry as any).blocksByName?.netherrack?.id;
+            if (rackId !== undefined && bot.findBlock({ matching: rackId, maxDistance: 32 })) {
+              await step(job, '32 netherrack', mineSkill, { block: 'netherrack', count: 32, maxDistance: 32 }).catch((err: any) => {
+                note(`could not mine netherrack before bridging: ${err?.message ?? err}`);
+              });
+            }
           }
           await healIfLow(job, 16, 'before bridging toward the warped forest');
           const bridgeDest = { x: Math.floor(forest.x), y: Math.max(NETHER_SAFE_Y, Math.floor(bot.entity.position.y)), z: Math.floor(forest.z) };

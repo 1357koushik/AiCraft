@@ -29,11 +29,29 @@ export const JUNK_KEEP: Record<string, number> = {
   rail: 0,
   nether_brick_fence: 0,
   soul_sand: 0,
-  soul_soil: 16,
+  soul_soil: 0,
   basalt: 16,
   smooth_basalt: 0,
   blackstone: 16,
   sand: 16,
+  // Surface saplings, mob drops and non-recipe clutter that fill deep-mining bags when left unguarded.
+  oak_sapling: 0,
+  birch_sapling: 0,
+  spruce_sapling: 0,
+  dark_oak_sapling: 0,
+  acacia_sapling: 0,
+  jungle_sapling: 0,
+  cherry_sapling: 0,
+  mangrove_propagule: 0,
+  pale_oak_sapling: 0,
+  spider_eye: 0,
+  gray_wool: 0,
+  white_wool: 0,
+  black_wool: 0,
+  brown_wool: 0,
+  light_gray_wool: 0,
+  lapis_lazuli: 0,
+  feather: 0,
   // Seed 20261109's stage 4 bag was too full to chop logs for its golden helmet, holding these among 37 kinds.
   egg: 0,
   lily_pad: 0,
@@ -90,6 +108,14 @@ export async function dropJunk(bot: Bot, minFree = 4, spare: string[] = []): Pro
   const worn = [5, 6, 7, 8].map((i) => slots[i]?.name).filter(Boolean) as string[];
   const drop = { ...junkToDrop(counts, spare), ...redundantGear(counts, worn, slots[45]?.name ?? null) };
   for (const s of spare) delete drop[s];
+  if (Object.keys(drop).length > 0 && (bot as any).entity && typeof (bot as any).look === 'function') {
+    try {
+      // Throw behind and slightly upward so forward mining does not immediately scoop tossed junk back up.
+      await (bot as any).look((bot as any).entity.yaw + Math.PI, 0.2, true);
+    } catch {
+      // best effort
+    }
+  }
   for (const [name, n] of Object.entries(drop)) {
     const type = (bot.registry as any).itemsByName[name]?.id;
     if (type === undefined) continue;
