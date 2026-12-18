@@ -523,6 +523,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           await digStairsUp(ctx, to, 160, true);
         }
       }
+      const beforeStepPos = bot.entity.position.clone();
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
         await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, !String(bot.game?.dimension ?? '').includes('nether'));
       }
@@ -533,6 +534,28 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2) {
         if (BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0)) {
           await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 32, true);
+        }
+      }
+      // If a fortress wall/fence or pillar blocked the direct line (bridgeToward stopped with 'clear' or 'blocked'),
+      // let the pathfinder dig around within short portal range, or sidestep laterally to find an open approach.
+      if (
+        !inPortal() &&
+        !body.reflexActive &&
+        !ctx.signal.aborted &&
+        bot.entity.position.distanceTo(portal.position) > 2 &&
+        beforeStepPos.distanceTo(bot.entity.position) < 1
+      ) {
+        const digWalk = await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 12000, true);
+        if (!digWalk.ok && !inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2) {
+          const toP = portal.position.minus(bot.entity.position);
+          const len = Math.hypot(toP.x, toP.z) || 1;
+          const lx = (-toP.z / len) * 5;
+          const lz = (toP.x / len) * 5;
+          for (const side of [1, -1]) {
+            if (inPortal() || body.reflexActive || ctx.signal.aborted) break;
+            const s = await travel(ctx, bot.entity.position.x + lx * side, bot.entity.position.y, bot.entity.position.z + lz * side, 1.2, 6000, true);
+            if (s.ok) break;
+          }
         }
       }
       // Into the portal cell itself: "arrived" within half a block left seed 42 standing just off the portal's plane for
@@ -556,7 +579,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       await stepIntoPortal();
       evidence.push(`walked into the portal (${inPortal() ? 'in it' : 'still outside'})`);
       let activeBudgetMs = 25000;
-      let hardDeadline = Date.now() + 90000;
+      let hardDeadline = Date.now() + 150000;
       let lastTick = Date.now();
       while (activeBudgetMs > 0 && Date.now() < hardDeadline && !ctx.signal.aborted && String(bot.game?.dimension ?? '') === startDim) {
         const now = Date.now();
@@ -567,9 +590,14 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
             evidence.push(await relightFrame(ctx, back));
           }
           if (needsPortalReentry(inPortal(), body.reflexActive)) {
+            const beforeDist = bot.entity.position.distanceTo(portal.position);
             await stepIntoPortal();
-            // Do not bill slow descend/tunnel travel against the stand-in budget, and ensure >=6s once inside the portal.
+            const afterDist = bot.entity.position.distanceTo(portal.position);
+            // Do not bill slow descend/tunnel travel against the stand-in budget, and reward real progress toward the frame.
             lastTick = Date.now();
+            if (afterDist <= beforeDist - 2) {
+              hardDeadline = Math.max(hardDeadline, Date.now() + 60000);
+            }
             if (inPortal()) {
               if (activeBudgetMs < 6000) activeBudgetMs = 6000;
               hardDeadline = Math.max(hardDeadline, Date.now() + 7000);
