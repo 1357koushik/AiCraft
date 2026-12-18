@@ -529,6 +529,10 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
         const steps = Math.max(48, Math.ceil(bot.entity.position.distanceTo(portal.position) * 2));
         await tunnelToward(ctx, { x: portal.position.x, y: portal.position.y, z: portal.position.z }, 1, steps);
+        if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2 && Math.abs(bot.entity.position.y - portal.position.y) <= 4) {
+          // If stepping down on the first step hit a ravine/ledge, clear horizontally at current height before dropping in.
+          await tunnelToward(ctx, { x: portal.position.x, y: Math.floor(bot.entity.position.y), z: portal.position.z }, 2, steps);
+        }
       }
       const portalDist = bot.entity.position.distanceTo(portal.position);
       const horizPortalDist = Math.hypot(bot.entity.position.x - portal.position.x, bot.entity.position.z - portal.position.z);
