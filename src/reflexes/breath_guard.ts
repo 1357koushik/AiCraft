@@ -82,6 +82,38 @@ export function pickSaferRimCell(blockAt: BlockAt, feet: { x: number; y: number;
 }
 
 /**
+ * When still beside a drop facing a charging ghast and no neighbor strictly lowers drop count (e.g. a 1-wide rim),
+ * pick an adjacent solid, open cell most perpendicular to the ghast line so the blast does not crater underfoot.
+ */
+export function pickGhastRimDodge(
+  blockAt: BlockAt,
+  feet: { x: number; y: number; z: number },
+  ghastPos: { x: number; z: number },
+): { x: number; y: number; z: number } | null {
+  const solid = (x: number, y: number, z: number) => blockAt(x, y, z)?.boundingBox === 'block';
+  const open = (x: number, y: number, z: number) => !solid(x, y, z) && !solid(x, y + 1, z);
+  const gx = ghastPos.x - (feet.x + 0.5);
+  const gz = ghastPos.z - (feet.z + 0.5);
+  const gLen = Math.hypot(gx, gz) || 1;
+  const ux = gx / gLen;
+  const uz = gz / gLen;
+
+  let best: { x: number; y: number; z: number; drops: number; perp: number } | null = null;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const cx = feet.x + dx;
+    const cz = feet.z + dz;
+    const cy = feet.y;
+    if (!solid(cx, cy - 1, cz) || !open(cx, cy, cz)) continue;
+    const drops = rimDropCount(blockAt, cx, cy, cz);
+    const perp = 1 - Math.abs(dx * ux + dz * uz);
+    if (!best || drops < best.drops || (drops === best.drops && perp > best.perp)) {
+      best = { x: cx, y: cy, z: cz, drops, perp };
+    }
+  }
+  return best ? { x: best.x, y: best.y, z: best.z } : null;
+}
+
+/**
  * The direction to step out: straight away from the hazard, or the nearest turn of it (up to 135 degrees either side)
  * that does not lead over the void. Null when every way out is over the void.
  */
@@ -511,7 +543,22 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       // Beside a drop, a step away from it first: a blocked fireball still explodes at the bot and throws it, and seed 7
       // went off the same rim into the lava sea that way with the shield up.
       await stepOffRim();
-      if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
+      const rimNow = bot.entity.position.floored();
+      if (besideDrop(bot, rimNow)) {
+        const dodge = pickGhastRimDodge(blockAt, rimNow, ghast.position);
+        if (dodge) {
+          onEvent({ reflex: 'breath', detail: `ghast rim dodge: moving to ${dodge.x} ${dodge.y} ${dodge.z}` });
+          await bot.lookAt(new Vec3(dodge.x + 0.5, dodge.y + 1.6, dodge.z + 0.5), true).catch(() => undefined);
+          bot.setControlState('sneak', true);
+          bot.setControlState('forward', true);
+          const untilMove = Date.now() + 550;
+          while (Date.now() < untilMove && bot.entity.position.floored().distanceTo(new Vec3(dodge.x, dodge.y, dodge.z)) > 0) {
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          bot.clearControlStates();
+        }
+        if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
+      }
       await bot.lookAt(ghast.position.offset(0, 2, 0), true);
       bot.activateItem(true);
       const until = Date.now() + 1500;

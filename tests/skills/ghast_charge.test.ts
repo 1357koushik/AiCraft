@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCharging, pickSaferRimCell, safeFireballSidestep, shouldStepOffRimNow } from '../../src/reflexes/breath_guard.js';
+import { isCharging, pickGhastRimDodge, pickSaferRimCell, safeFireballSidestep, shouldStepOffRimNow } from '../../src/reflexes/breath_guard.js';
 
 describe('isCharging (a ghast about to fire)', () => {
   it('reads the is_charging flag, metadata 16', () => {
@@ -34,5 +34,13 @@ describe('isCharging (a ghast about to fire)', () => {
     expect(shouldStepOffRimNow(true, 3000, true, 'fight')).toBe(false);
     expect(shouldStepOffRimNow(true, 3000, true, 'flee')).toBe(false);
     expect(shouldStepOffRimNow(false, 3000, true, null)).toBe(false);
+  });
+
+  it('dodges sideways along a 1-wide Nether rim when a ghast charges and no safer cell exists', () => {
+    // 1-wide ledge running along z at x=130, ghast straight east at x=150.
+    const ridge = (x: number, y: number) => (x === 130 && y === 81 ? { name: 'netherrack', boundingBox: 'block' } : null);
+    expect(pickSaferRimCell(ridge, { x: 130, y: 82, z: 58 })).toBeNull();
+    const dodge = pickGhastRimDodge(ridge, { x: 130, y: 82, z: 58 }, { x: 150, z: 58 });
+    expect(dodge).toEqual({ x: 130, y: 82, z: 59 });
   });
 });
