@@ -732,6 +732,24 @@ function inBreath(bot: Bot): boolean {
   return Object.values(bot.entities ?? {}).some((e: any) => e?.name === 'area_effect_cloud' && e.position && Math.abs(e.position.y - me.y) <= 3 && Math.hypot(e.position.x - me.x, e.position.z - me.z) <= (typeof e.metadata?.[8] === 'number' ? e.metadata[8] : 3) + 0.5);
 }
 
+/** Bounds `bot.consume()` so a mid-bite item deactivation never deadlocks `withInventoryLock`. */
+async function consumeWithTimeout(bot: Bot, timeoutMs = 2400): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      bot.consume().catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          try { bot.deactivateItem(); } catch { /* ignore */ }
+          resolve();
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** In an emergency a golden apple first: it can always be eaten and heals at once (absorption, regeneration). */
 function emergencyFood(bot: Bot): any | null {
   return bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple') ?? bestFood(bot);
@@ -1249,7 +1267,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       void act('eat', async () => {
         await withInventoryLock(async () => {
           await bot.equip(apple, 'hand');
-          await bot.consume();
+          await consumeWithTimeout(bot);
         });
         await bestWeaponInHand(bot);
       });
@@ -1279,7 +1297,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         void act('eat', async () => {
           await withInventoryLock(async () => {
             await bot.equip(food, 'hand');
-            await bot.consume();
+            await consumeWithTimeout(bot);
           });
           // The weapon back in hand: a guard that ate its last bread ended the night empty-handed (guard_night_kit, seed 42).
           await bestWeaponInHand(bot);
@@ -1454,7 +1472,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         void act('eat', async () => {
           await withInventoryLock(async () => {
             await bot.equip(food, 'hand');
-            await bot.consume();
+            await consumeWithTimeout(bot);
           });
           // The weapon back in hand: a guard that ate its last bread ended the night empty-handed (guard_night_kit, seed 42).
           await bestWeaponInHand(bot);

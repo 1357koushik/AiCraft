@@ -610,6 +610,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   };
   const onTick = async () => {
     if (running || !bot.entity) return;
+    if (/^(lava|void|drowning|fall)$/.test(body.reason ?? '')) return;
     const p = bot.entity.position;
     // In lava the lava reflex climbs out; pouring water or punching fire there only kept it from doing so.
     if ([bot.blockAt(p), bot.blockAt(p.offset(0, 1, 0))].some((b: any) => b?.name === 'lava')) return;

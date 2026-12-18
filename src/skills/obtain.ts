@@ -795,6 +795,18 @@ function hasEdibleFood(bot: Bot): boolean {
     .some((i) => COOKED_MEATS.includes(i.name) || /^(bread|baked_potato|cooked_|golden_carrot|golden_apple|enchanted_golden_apple|apple|carrot|mushroom_stew)/.test(i.name));
 }
 
+async function ensureNetherBlocks(job: Job, minCount: number, minHealth: number, label: string): Promise<void> {
+  const bot = job.ctx.bot;
+  const blocks = ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone'];
+  if (held(bot, blocks) >= minCount || (bot.health ?? 20) < minHealth || job.ctx.signal.aborted) return;
+  await dropJunk(bot, 2, ['netherrack', 'cobblestone', 'cobbled_deepslate']).catch(() => undefined);
+  const rackId = (bot.registry as any).blocksByName?.netherrack?.id;
+  if (rackId === undefined || !bot.findBlock({ matching: rackId, maxDistance: 24 })) return;
+  await step(job, label, mineSkill, { block: 'netherrack', count: minCount, maxDistance: 24 }).catch((err: any) => {
+    job.ctx.log(`[obtain] no netherrack (${label}): ${err?.message ?? err}`);
+  });
+}
+
 async function healIfLow(job: Job, below: number, where: string): Promise<void> {
   const bot = job.ctx.bot;
   if ((bot.health ?? 20) >= below || job.ctx.signal.aborted) return;
@@ -815,13 +827,7 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
   if ((!nether || (bot.food ?? 20) < 12) && (bot.food ?? 20) < 20 && hasEdibleFood(bot)) {
     await runSkill(eatSkill, job.ctx, {});
   }
-  if (nether && held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
-    try {
-      await acquire(job, 'netherrack', 16);
-    } catch (err) {
-      if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-    }
-  }
+  if (nether) await ensureNetherBlocks(job, 16, 10, '16 netherrack');
   const sh = await runSkill(shelterSkill, job.ctx, { minutes: 2.5, untilHealth: below, open_after: true });
   let note = `shelter ${sh.status}`;
   if ((bot.health ?? 20) < below) {
@@ -1203,14 +1209,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     return sh;
   };
   if (item === 'blaze_rod') {
-    if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 16 && (bot.health ?? 20) >= 14 && !job.ctx.signal.aborted) {
-      try {
-        await acquire(job, 'netherrack', 16);
-      } catch (err) {
-        if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-        note(`no netherrack before fortress hunt: ${err.message}`);
-      }
-    }
+    await ensureNetherBlocks(job, 16, 14, '16 netherrack');
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
     // 600 were all within 12 blocks of the bot, and it never hopped once). The open search spiral
@@ -1317,14 +1316,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       }
       note(`waiting for blazes ${bot.entity.position.distanceTo(p).toFixed(0)} blocks from the spawner at ${p}`);
       if (atSpawnerFloor(bot.entity.position, p) && !job.ctx.signal.aborted) {
-        if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12 && (bot.health ?? 20) >= 14) {
-          try {
-            await acquire(job, 'netherrack', 16);
-          } catch (err) {
-            if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-            note(`no netherrack before building spawner cell: ${err.message}`);
-          }
-        }
+        await ensureNetherBlocks(job, 16, 14, '16 netherrack');
         const hurtOnArrival = (bot.health ?? 20) < 17;
         spawnerSlot = await buildSpawnerSlot(job, p, hurtOnArrival);
         if (spawnerSlot && !hurtOnArrival) note(`built safe spawner cell at ${spawnerSlot.cell.x} ${spawnerSlot.cell.y} ${spawnerSlot.cell.z} (${spawnerSlot.blocks.length} block(s))`);
@@ -1379,13 +1371,33 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       await healIfLow(job, 16, 'before tunnelling toward the warped forest');
       const me = bot.entity.position;
       const farNylium = bot.findBlock({ matching: (b: any) => b.name === 'warped_nylium', maxDistance: 64 });
+      const bridgeGapToward = async (target: { x: number; y?: number; z: number }) => {
+        if (held(bot, BRIDGE_BLOCKS) < 48) {
+          await dropJunk(bot, 2, ['netherrack', 'cobblestone', 'cobbled_deepslate']).catch(() => undefined);
+          const rackId = (bot.registry as any).blocksByName?.netherrack?.id;
+          if (rackId !== undefined && bot.findBlock({ matching: rackId, maxDistance: 32 })) {
+            await step(job, '48 netherrack', mineSkill, { block: 'netherrack', count: 48, maxDistance: 32 }).catch((err: any) => {
+              note(`could not mine netherrack before bridging: ${err?.message ?? err}`);
+            });
+          }
+        }
+        await healIfLow(job, 16, 'before bridging toward the warped forest');
+        const bridgeDest = { x: Math.floor(target.x), y: Math.max(NETHER_SAFE_Y, Math.floor(bot.entity.position.y)), z: Math.floor(target.z) };
+        const br = await withHealthAbort(15, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, 64, true));
+        note(`bridged toward the warped forest: placed ${br.placed} (${br.stop})`);
+      };
       if (farNylium) {
         const dest = farNylium.position.offset(0, 1, 0);
         const wN = await walkXZ(job.ctx, { walked: 0, last: null }, dest.x, dest.z, 4, () => nyliumNear(12) || (bot.health ?? 20) < 15);
         note(`walked toward warped_nylium at ${dest.x} ${dest.y} ${dest.z}: ${wN}`);
+        let tNStop: string = 'arrived';
         if (!nyliumNear(12) && !job.ctx.signal.aborted) {
           const tN = await tunnelWhileHealthy(dest, 2, 48, 15);
+          tNStop = tN.stop;
           note(`tunnelled to warped_nylium at ${dest.x} ${dest.y} ${dest.z}: ${tN.stop} after ${tN.steps} steps`);
+        }
+        if ((tNStop === 'unsafe' || tNStop === 'stuck' || wN === 'no_path' || wN === 'stuck') && !nyliumNear(12) && !job.ctx.signal.aborted) {
+          await bridgeGapToward(dest);
         }
       } else {
         const len = Math.hypot(forest.x - me.x, forest.z - me.z) || 1;
@@ -1393,19 +1405,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const t = await tunnelWhileHealthy({ x: Math.floor(me.x + ((forest.x - me.x) / len) * dist), y: Math.max(NETHER_SAFE_Y, Math.floor(me.y)), z: Math.floor(me.z + ((forest.z - me.z) / len) * dist) }, 2, 40, 15);
         note(`tunnelled toward the warped forest: ${t.stop} after ${t.steps} steps`);
         if ((t.stop === 'unsafe' || t.stop === 'stuck') && !nyliumNear(12) && !job.ctx.signal.aborted) {
-          if (held(bot, BRIDGE_BLOCKS) < 40) {
-            await dropJunk(bot, 2, ['netherrack', 'cobblestone', 'cobbled_deepslate']).catch(() => undefined);
-            const rackId = (bot.registry as any).blocksByName?.netherrack?.id;
-            if (rackId !== undefined && bot.findBlock({ matching: rackId, maxDistance: 32 })) {
-              await step(job, '32 netherrack', mineSkill, { block: 'netherrack', count: 32, maxDistance: 32 }).catch((err: any) => {
-                note(`could not mine netherrack before bridging: ${err?.message ?? err}`);
-              });
-            }
-          }
-          await healIfLow(job, 16, 'before bridging toward the warped forest');
-          const bridgeDest = { x: Math.floor(forest.x), y: Math.max(NETHER_SAFE_Y, Math.floor(bot.entity.position.y)), z: Math.floor(forest.z) };
-          const br = await withHealthAbort(15, { placed: 0, drops: 0, stop: 'aborted' as const }, (bCtx) => bridgeToward(bCtx, bridgeDest, 40, true));
-          note(`bridged toward the warped forest: placed ${br.placed} (${br.stop})`);
+          await bridgeGapToward(forest);
         }
       }
     }
@@ -1629,16 +1629,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         } else {
           note(`critically hurt (health ${Math.round(bot.health ?? 0)}); sealing in immediately to heal`);
         }
-        // Blocks for the walls first: three shelters used up seed 20261109's cobblestone, the fourth could not be built,
-        // and it healed in the open and was knocked into the lava with four rods.
-        if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
-          try {
-            await acquire(job, 'netherrack', 16);
-          } catch (err) {
-            if (!(err instanceof ObtainStop) || err.cause === 'interrupted') throw err;
-            note(`no netherrack for shelter walls: ${err.message}`);
-          }
-        }
+        await ensureNetherBlocks(job, 16, 10, '16 netherrack');
         await healNearSpawner(sp, 'sheltered by the spawner', !didRetreat);
       }
       // Back to the spawner before each round (pillaring allowed): seed 42 hunted ten rounds 40 blocks off it, out of
