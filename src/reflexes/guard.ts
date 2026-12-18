@@ -1265,11 +1265,25 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     if (recentAttacker && recentAttacker.position.distanceTo(pos) < 3.5) outOfReach.delete(recentAttacker.id);
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     // Place cover or raise shield against an active shooter BEFORE turning unshielded to flee (running uphill from a
-    // skeleton with setShield(false) let seed 7 die from 10 HP in 5 s without ever blocking LoS so eat could run).
+    // skeleton with setShield(false) let seed 7 die from 10 HP in 5 s without ever blocking LoS so eat could run),
+    // including blazes under 14 HP when no melee mob is right on top of the bot.
+    const closeNonShooterMelee = (Object.values(bot.entities ?? {}) as any[]).some(
+      (e) =>
+        e !== bot.entity &&
+        e?.isValid !== false &&
+        e?.position &&
+        HOSTILE.has(e?.name ?? '') &&
+        !COVER_FROM.has(e?.name ?? '') &&
+        (e.name !== 'zombified_piglin' || Date.now() < zombifiedPiglinAggroUntil) &&
+        e.position.distanceTo(pos) < 4,
+    );
     const coverTarget =
       recentAttacker && COVER_FROM.has(recentAttacker.name ?? '') && (!attackerReachable || recentAttacker.position.distanceTo(pos) >= 6 || bot.health <= fleeAt) && hasLineOfSight(bot, recentAttacker)
         ? recentAttacker
-        : bot.health <= Math.max(fleeAt, EMERGENCY_EAT_HEALTH) && rangedShooterLoS && COVER_FROM.has(rangedShooterLoS.name ?? '') && (nearestD ?? Infinity) >= 4
+        : rangedShooterLoS &&
+            COVER_FROM.has(rangedShooterLoS.name ?? '') &&
+            bot.health <= Math.max(fleeAt, EMERGENCY_EAT_HEALTH, rangedShooterLoS.name === 'blaze' ? 14 : 0) &&
+            !closeNonShooterMelee
           ? rangedShooterLoS
           : null;
     if (!body.holdCover && coverTarget && bot.entity.onGround && Date.now() - lastCoverAt > 4000) {
@@ -1295,6 +1309,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
               await sleep(100);
             }
             setShield(bot, false);
+            // Only throttle cover placement by 4s; re-raise shield quickly (~800ms) if the shooter still has LoS.
+            lastCoverAt = Date.now() - 3200;
           } else {
             onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed 0 block(s) of cover` });
             await bestWeaponInHand(bot);
