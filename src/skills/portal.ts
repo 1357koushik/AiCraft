@@ -523,7 +523,6 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           await digStairsUp(ctx, to, 160, true);
         }
       }
-      const beforeStepPos = bot.entity.position.clone();
       if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 1.5) {
         await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 10000, !String(bot.game?.dimension ?? '').includes('nether'));
       }
@@ -536,15 +535,9 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 32, true);
         }
       }
-      // If a fortress wall/fence or pillar blocked the direct line (bridgeToward stopped with 'clear' or 'blocked'),
-      // let the pathfinder dig around within short portal range, or sidestep laterally to find an open approach.
-      if (
-        !inPortal() &&
-        !body.reflexActive &&
-        !ctx.signal.aborted &&
-        bot.entity.position.distanceTo(portal.position) > 2 &&
-        beforeStepPos.distanceTo(bot.entity.position) < 1
-      ) {
+      // If a fortress wall/fence, ledge oscillation, or pillar blocked the direct approach, let the pathfinder dig
+      // around within short portal range, or sidestep laterally and bridge again from a clearer angle.
+      if (!inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2) {
         const digWalk = await travel(ctx, portal.position.x, portal.position.y, portal.position.z, 0.5, 12000, true);
         if (!digWalk.ok && !inPortal() && !body.reflexActive && !ctx.signal.aborted && bot.entity.position.distanceTo(portal.position) > 2) {
           const toP = portal.position.minus(bot.entity.position);
@@ -554,7 +547,12 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           for (const side of [1, -1]) {
             if (inPortal() || body.reflexActive || ctx.signal.aborted) break;
             const s = await travel(ctx, bot.entity.position.x + lx * side, bot.entity.position.y, bot.entity.position.z + lz * side, 1.2, 6000, true);
-            if (s.ok) break;
+            if (s.ok) {
+              if (BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0)) {
+                await bridgeToward(ctx, { x: Math.floor(portal.position.x), y: Math.floor(portal.position.y), z: Math.floor(portal.position.z) }, 32, true);
+              }
+              break;
+            }
           }
         }
       }
