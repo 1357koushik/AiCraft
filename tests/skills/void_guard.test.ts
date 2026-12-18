@@ -121,4 +121,12 @@ describe('looking a few cells ahead for a gap', () => {
     const wall: BlockAt = (x, y) => (x <= 80 && y <= 58) || (x === 74 && y <= 61) ? { name: 'end_stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
     expect(crossingAhead(wall, from, platform, 20)).toEqual({ kind: 'blocked' });
   });
+
+  it('fills an overhanging empty cell under the bot center before advancing to the next bridge step', async () => {
+    const { bridgeTargetCell } = await import('../../src/skills/void_bridge.js');
+    // Bot walked onto (8, 32, -8) then hitbox overhung slightly into (9, 32, -8) where only (8, 32, -8) is solid.
+    const bridgeTip: BlockAt = (x, y, z) =>
+      x === 8 && z >= -8 && y === 32 ? { name: 'netherrack', boundingBox: 'block' } : y <= 31 ? { name: 'lava', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' };
+    expect(bridgeTargetCell(bridgeTip, { x: 9.02, y: 33, z: -7.9 }, { x: 9, z: -9 })).toEqual({ x: 9, z: -8 });
+  });
 });

@@ -112,16 +112,24 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
         continue;
       }
       if (placed >= maxBlocks) return { placed, drops, stop: 'limit' };
-      const item = pickBridgeBlock(bagCounts(bot));
+      let item = pickBridgeBlock(bagCounts(bot));
       if (!item) return { placed, drops, stop: 'no_blocks' };
       const floorY = Math.floor(pos.y) - 1;
-      const next = step.cell;
+      const next = bridgeTargetCell(blockAt, pos, step.cell);
       if (!solid(blockAt(next.x, floorY, next.z))) {
         const existing = bot.blockAt(new Vec3(next.x, floorY, next.z));
         if (existing && !/^(air|cave_air|void_air|lava|flowing_lava|water|flowing_water)$/.test(existing.name)) {
           await bot.dig(existing, true).catch(() => undefined);
         }
-        const r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
+        let r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
+        if (!solid(blockAt(next.x, floorY, next.z)) && !ctx.signal.aborted) {
+          // A reflex (e.g. cover/shelter) may have consumed the last block of `item`; re-pick another held block once.
+          const alt = pickBridgeBlock(bagCounts(bot));
+          if (alt && alt !== item) {
+            item = alt;
+            r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
+          }
+        }
         if (!solid(blockAt(next.x, floorY, next.z))) {
           ctx.log(`[bridge] could not place ${item} at ${next.x} ${floorY} ${next.z}: ${r.message}`);
           return { placed, drops, stop: 'blocked' };
@@ -141,6 +149,10 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
     return { placed, drops, stop: 'aborted' };
   } finally {
     bot.clearControlStates();
+    if (bot.entity?.onGround && (bot.entity as any).velocity) {
+      (bot.entity as any).velocity.x = 0;
+      (bot.entity as any).velocity.z = 0;
+    }
     body.bridging = false;
   }
 }
@@ -167,6 +179,16 @@ export type EndStep = { kind: 'walk' } | { kind: 'bridge'; cell: { x: number; z:
  * phase8_end_walk seed 42 needs all three on the way back: the island's cliff stands 10 blocks above the arrival
  * platform, which lies 25 blocks further out over the void. Bridge across level, then drop onto the platform.
  */
+export function bridgeTargetCell(blockAt: BlockAt, from: { x: number; y: number; z: number }, next: { x: number; z: number }): { x: number; z: number } {
+  const fx = Math.floor(from.x);
+  const fy = Math.floor(from.y);
+  const fz = Math.floor(from.z);
+  if (!solid(blockAt(fx, fy - 1, fz)) && noFloorColumn(blockAt, fx + 0.5, fy, fz + 0.5)) {
+    return { x: fx, z: fz };
+  }
+  return next;
+}
+
 export function endStep(blockAt: BlockAt, from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }, health: number): EndStep {
   const next = nextBridgeCell(from, to);
   if (next.x === Math.floor(from.x) && next.z === Math.floor(from.z)) return { kind: 'walk' };

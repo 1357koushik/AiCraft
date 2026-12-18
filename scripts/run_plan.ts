@@ -7,9 +7,11 @@
  * Exit code: 0 if every run is PASS, 1 otherwise.
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { loadPlanFile, runPlanSpec } from '../src/harness/plan_runner.js';
 import { BatchRunResult, formatBatchMarkdown, summarizeBatch } from '../src/harness/batch.js';
+import { resolveParallelism, runWorkerPool, spawnTsxWorker } from '../src/harness/worker_pool.js';
 import type { Verdict } from '../src/oracle/session.js';
 import { logDir } from '../src/utils/paths.js';
 
@@ -28,41 +30,112 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const file = resolvePlanPath(args.shift());
   if (!file || !fs.existsSync(file)) {
-    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n]');
+    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n] [--save-checkpoint name] [--parallel [n]] [--bail]');
     process.exit(2);
   }
   const spec = loadPlanFile(file);
   let seeds: Array<string | undefined> = [spec.seed];
   let repeat = 1;
   let saveCheckpoint: string | undefined;
+  let parallelMode: 'auto' | number | undefined;
+  let bail = false;
+  let workerOut: string | undefined;
   while (args.length) {
     const flag = args.shift();
     if (flag === '--seeds') seeds = (args.shift() ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (flag === '--repeat') repeat = Math.max(1, parseInt(args.shift() ?? '1', 10));
     else if (flag === '--save-checkpoint') saveCheckpoint = args.shift();
+    else if (flag === '--parallel') {
+      const next = args[0];
+      if (next && !next.startsWith('--')) {
+        const n = parseInt(args.shift()!, 10);
+        if (!Number.isInteger(n) || n < 1) throw new Error('--parallel count must be a positive integer');
+        parallelMode = n;
+      } else {
+        parallelMode = 'auto';
+      }
+    } else if (flag === '--bail') bail = true;
+    else if (flag === '--worker-out') workerOut = args.shift();
     else throw new Error(`Unknown option ${flag}`);
   }
 
-  const results: BatchRunResult[] = [];
-  const total = seeds.length * repeat;
-  let n = 0;
+  const jobs: Array<{ seed: string | undefined; repeatIndex: number }> = [];
   for (const seed of seeds) {
-    for (let i = 0; i < repeat; i++) {
-      n++;
-      if (total > 1) console.log(`[batch] run ${n}/${total} (seed ${seed ?? 'random'})`);
+    for (let i = 0; i < repeat; i++) jobs.push({ seed, repeatIndex: i + 1 });
+  }
+  const total = jobs.length;
+  const concurrency = workerOut ? 1 : resolveParallelism(parallelMode, total);
+  const results: BatchRunResult[] = [];
+
+  if (concurrency > 1) {
+    console.log(`[batch] running ${total} job(s) in parallel (concurrency=${concurrency}${bail ? ', bail=true' : ''})`);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aicraft-plan-pool-'));
+    try {
+      const pool = await runWorkerPool<typeof jobs[number], BatchRunResult>(
+        jobs,
+        concurrency,
+        {
+          bail,
+          isPass: (r) => r.verdict.status === 'PASS',
+        },
+        async (job, idx) => {
+          const outFile = path.join(tmpDir, `job-${idx}.json`);
+          const childArgs = [file, '--worker-out', outFile];
+          if (job.seed !== undefined) childArgs.push('--seeds', job.seed);
+          if (saveCheckpoint) childArgs.push('--save-checkpoint', saveCheckpoint);
+          const { code } = await spawnTsxWorker('scripts/run_plan.ts', childArgs, {
+            label: `seed:${job.seed ?? 'random'}#${job.repeatIndex}`,
+          });
+          if (fs.existsSync(outFile)) {
+            return JSON.parse(fs.readFileSync(outFile, 'utf8')) as BatchRunResult;
+          }
+          const now = new Date().toISOString();
+          return {
+            runId: `error_${idx + 1}`,
+            seed: job.seed,
+            verdict: { status: 'ERROR', reason: `worker exited ${code} without output`, checks: [], assists: [], deaths: 0, deathMessages: [], discrepancies: [], startedAt: now, endedAt: now, durationSec: 0, finalSnapshot: null },
+          };
+        },
+      );
+      for (const r of pool.results) if (r) results.push(r);
+      if (pool.stoppedEarly && pool.skipped > 0) {
+        console.log(`[batch] stopped early on failure (--bail): skipped ${pool.skipped} queued job(s)`);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } else {
+    for (let idx = 0; idx < jobs.length; idx++) {
+      const { seed } = jobs[idx];
+      if (total > 1) console.log(`[batch] run ${idx + 1}/${total} (seed ${seed ?? 'random'})`);
+      let entry: BatchRunResult = {
+        runId: `error_${idx + 1}`,
+        seed,
+        verdict: { status: 'ERROR', reason: 'uninitialized', checks: [], assists: [], deaths: 0, deathMessages: [], discrepancies: [], startedAt: '', endedAt: '', durationSec: 0, finalSnapshot: null },
+      };
       try {
         const out = await runPlanSpec({ ...spec, seed }, { saveCheckpoint });
-        results.push({ runId: out.runId, seed, verdict: out.verdict });
+        entry = { runId: out.runId, seed, verdict: out.verdict };
       } catch (err) {
         const now = new Date().toISOString();
         const verdict: Verdict = { status: 'ERROR', reason: (err as Error).message, checks: [], assists: [], deaths: 0, deathMessages: [], discrepancies: [], startedAt: now, endedAt: now, durationSec: 0, finalSnapshot: null };
-        console.error(`[batch] run ${n} threw: ${(err as Error).message}`);
-        results.push({ runId: `error_${n}`, seed, verdict });
+        console.error(`[batch] run ${idx + 1} threw: ${(err as Error).message}`);
+        entry = { runId: `error_${idx + 1}`, seed, verdict };
+      }
+      results.push(entry);
+      if (workerOut) {
+        fs.mkdirSync(path.dirname(workerOut), { recursive: true });
+        fs.writeFileSync(workerOut, JSON.stringify(entry));
+        break;
+      }
+      if (bail && entry.verdict.status !== 'PASS') {
+        if (idx + 1 < jobs.length) console.log(`[batch] stopped early on failure (--bail): skipped ${jobs.length - idx - 1} queued job(s)`);
+        break;
       }
     }
   }
 
-  if (total > 1) {
+  if (total > 1 && !workerOut) {
     const summary = summarizeBatch(results);
     const md = formatBatchMarkdown(summary, `plan ${spec.id}`);
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '_');

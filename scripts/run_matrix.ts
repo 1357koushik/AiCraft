@@ -14,10 +14,12 @@
  * Exit code: 0 if every run is PASS (or --dry-run), 1 otherwise, 2 on invalid arguments.
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { RequirementsSource } from '../src/brain/brief.js';
 import { loadBrainTask, runBrainTask } from '../src/harness/brain_runner.js';
 import { errorVerdict } from '../src/harness/judged_run.js';
+import { resolveParallelism, runWorkerPool, spawnTsxWorker } from '../src/harness/worker_pool.js';
 import {
   classifyRunFailure,
   DEFAULT_MATRIX_SEEDS,
@@ -44,6 +46,10 @@ interface CliOptions {
   only: string[];
   skip: string[];
   resume?: string;
+  parallel?: 'auto' | number;
+  bail: boolean;
+  cell?: string;
+  cellOut?: string;
 }
 
 function usage(): never {
@@ -58,6 +64,8 @@ Options:
   --only <glob>                              Run only specs whose id or path matches (repeatable)
   --skip <glob>                              Leave out specs whose id or path matches (repeatable)
   --resume <dir>                             Continue the matrix in <dir>, running only cells it lacks
+  --parallel [n]                             Run matrix cells across parallel worker processes (default auto = RAM-scaled)
+  --bail                                     Stop scheduling remaining cells after the first non-PASS cell
   --dry-run                                  List resolved suite specs and exit 0 without starting a server
   --out <dir>                                Output directory for summary.json and summary.md
   --help                                     Show this help`);
@@ -74,6 +82,10 @@ function parseArgs(argv: string[]): CliOptions {
   const only: string[] = [];
   const skip: string[] = [];
   let resume: string | undefined;
+  let parallel: 'auto' | number | undefined;
+  let bail = false;
+  let cell: string | undefined;
+  let cellOut: string | undefined;
 
   const args = [...argv];
   while (args.length > 0) {
@@ -136,6 +148,29 @@ function parseArgs(argv: string[]): CliOptions {
       case '--resume':
         resume = takeValue();
         break;
+      case '--parallel': {
+        const next = args[0];
+        if (next && !next.startsWith('--')) {
+          const n = parseInt(args.shift()!, 10);
+          if (!Number.isInteger(n) || n < 1) {
+            console.error('--parallel count must be a positive integer');
+            usage();
+          }
+          parallel = n;
+        } else {
+          parallel = 'auto';
+        }
+        break;
+      }
+      case '--bail':
+        bail = true;
+        break;
+      case '--cell':
+        cell = takeValue();
+        break;
+      case '--cell-out':
+        cellOut = takeValue();
+        break;
       case '--help':
       case '-h':
         usage();
@@ -145,7 +180,7 @@ function parseArgs(argv: string[]): CliOptions {
     }
   }
 
-  return { suite, seeds, repeat, dryRun, includeLong, outDir, only, skip, resume };
+  return { suite, seeds, repeat, dryRun, includeLong, outDir, only, skip, resume, parallel, bail, cell, cellOut };
 }
 
 async function loadRequirements(): Promise<RequirementsSource | undefined> {
@@ -248,10 +283,9 @@ async function main(): Promise<void> {
   const hasBrain = resolved.specs.some((s) => s.kind === 'brain');
   const requirements = hasBrain ? await loadRequirements() : undefined;
 
-  const entries: MatrixEntry[] = opts.resume ? loadCompletedEntries(targetDir) : [];
+  const entries: MatrixEntry[] = opts.cellOut ? [] : opts.resume ? loadCompletedEntries(targetDir) : [];
   const done = new Set(entries.map(cellKey));
-  if (opts.resume) console.log(`[matrix] resuming ${targetDir}: ${done.size} cell(s) already finished`);
-  let runNum = 0;
+  if (opts.resume && !opts.cellOut) console.log(`[matrix] resuming ${targetDir}: ${done.size} cell(s) already finished`);
   const writeSummary = () => {
     const summary = summarizeMatrix(entries);
     fs.mkdirSync(targetDir, { recursive: true });
@@ -280,98 +314,182 @@ async function main(): Promise<void> {
     return { summary, md };
   };
 
+  type PendingCell = { spec: (typeof resolved.specs)[number]; seed: string; repeatIndex: number; runNum: number };
+  const allCells: PendingCell[] = [];
+  let seqNum = 0;
   for (const spec of resolved.specs) {
     for (const seed of opts.seeds) {
       for (let repeatIndex = 1; repeatIndex <= opts.repeat; repeatIndex++) {
-        runNum += 1;
-        if (done.has(cellKey({ kind: spec.kind, specId: spec.id, seed, repeatIndex }))) {
-          console.log(`[matrix] run ${runNum}/${totalRuns}: ${spec.id} seed=${seed} already done, skipped`);
-          continue;
-        }
-        const startedAt = Date.now();
-        const before = entries.length;
-        console.log(`[matrix] run ${runNum}/${totalRuns}: ${spec.kind} ${spec.id} (family=${spec.family}, seed=${seed}, repeat=${repeatIndex}/${opts.repeat})`);
+        seqNum += 1;
+        allCells.push({ spec, seed, repeatIndex, runNum: seqNum });
+      }
+    }
+  }
 
-        try {
-          if (spec.kind === 'plan') {
-            const planSpec = loadPlanFile(spec.path);
-            const out = await runPlanSpec({ ...planSpec, seed });
-            const stepFailures = (out.plan?.steps ?? [])
-              .filter((s) => s.result.status !== 'done')
-              .map((s) => `${s.step.skill}: ${s.result.cause ?? s.result.status} (${s.result.message})`);
-            const failureLabel = classifyRunFailure(out.verdict, { stepFailures });
-            entries.push({
-              specId: spec.id,
-              kind: spec.kind,
-              family: spec.family,
-              specPath: spec.relPath,
-              seed,
-              repeatIndex,
-              runId: out.runId,
-              runDir: out.runDir,
-              verdict: out.verdict,
-              failureLabel,
-              falseSuccess: false,
-            });
-          } else {
-            const brainSpec = loadBrainTask(spec.path);
-            const out = await runBrainTask({ ...brainSpec, seed }, { requirements });
-            const { validReplies, decisionNotes } = readBrainDecisionStats(out.runDir);
-            if (out.brain && out.brain.outcome !== 'done') {
-              decisionNotes.push(`${out.brain.outcome}: ${out.brain.message}`);
-            }
-            const stepFailures = (out.brain?.steps ?? [])
-              .filter((s) => s.result.status !== 'done')
-              .map((s) => `${s.step.skill}: ${s.result.cause ?? s.result.status} (${s.result.message})`);
-            const falseSuccess = detectFalseSuccess(out.verdict, out.brain?.outcome);
-            const brainSummary = {
-              outcome: out.brain?.outcome,
-              calls: out.brain?.calls,
-              validReplies,
-              inputTokens: out.brain?.inputTokens,
-              outputTokens: out.brain?.outputTokens,
-              falseSuccess,
-              stepFailures,
-              decisionNotes,
-            };
-            const failureLabel = classifyRunFailure(out.verdict, brainSummary);
-            entries.push({
-              specId: spec.id,
-              kind: spec.kind,
-              family: spec.family,
-              specPath: spec.relPath,
-              seed,
-              repeatIndex,
-              runId: out.runId,
-              runDir: out.runDir,
-              verdict: out.verdict,
-              brain: brainSummary,
-              failureLabel,
-              falseSuccess,
-            });
+  const executeCell = async (c: PendingCell): Promise<MatrixEntry> => {
+    const startedAt = Date.now();
+    console.log(`[matrix] run ${c.runNum}/${totalRuns}: ${c.spec.kind} ${c.spec.id} (family=${c.spec.family}, seed=${c.seed}, repeat=${c.repeatIndex}/${opts.repeat})`);
+    let entry: MatrixEntry;
+    try {
+      if (c.spec.kind === 'plan') {
+        const planSpec = loadPlanFile(c.spec.path);
+        const out = await runPlanSpec({ ...planSpec, seed: c.seed });
+        const stepFailures = (out.plan?.steps ?? [])
+          .filter((s) => s.result.status !== 'done')
+          .map((s) => `${s.step.skill}: ${s.result.cause ?? s.result.status} (${s.result.message})`);
+        const failureLabel = classifyRunFailure(out.verdict, { stepFailures });
+        entry = {
+          specId: c.spec.id,
+          kind: c.spec.kind,
+          family: c.spec.family,
+          specPath: c.spec.relPath,
+          seed: c.seed,
+          repeatIndex: c.repeatIndex,
+          runId: out.runId,
+          runDir: out.runDir,
+          verdict: out.verdict,
+          failureLabel,
+          falseSuccess: false,
+        };
+      } else {
+        const brainSpec = loadBrainTask(c.spec.path);
+        const out = await runBrainTask({ ...brainSpec, seed: c.seed }, { requirements });
+        const { validReplies, decisionNotes } = readBrainDecisionStats(out.runDir);
+        if (out.brain && out.brain.outcome !== 'done') {
+          decisionNotes.push(`${out.brain.outcome}: ${out.brain.message}`);
+        }
+        const stepFailures = (out.brain?.steps ?? [])
+          .filter((s) => s.result.status !== 'done')
+          .map((s) => `${s.step.skill}: ${s.result.cause ?? s.result.status} (${s.result.message})`);
+        const falseSuccess = detectFalseSuccess(out.verdict, out.brain?.outcome);
+        const brainSummary = {
+          outcome: out.brain?.outcome,
+          calls: out.brain?.calls,
+          validReplies,
+          inputTokens: out.brain?.inputTokens,
+          outputTokens: out.brain?.outputTokens,
+          falseSuccess,
+          stepFailures,
+          decisionNotes,
+        };
+        const failureLabel = classifyRunFailure(out.verdict, brainSummary);
+        entry = {
+          specId: c.spec.id,
+          kind: c.spec.kind,
+          family: c.spec.family,
+          specPath: c.spec.relPath,
+          seed: c.seed,
+          repeatIndex: c.repeatIndex,
+          runId: out.runId,
+          runDir: out.runDir,
+          verdict: out.verdict,
+          brain: brainSummary,
+          failureLabel,
+          falseSuccess,
+        };
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[matrix] run ${c.runNum}/${totalRuns} threw: ${message}`);
+      const verdict = errorVerdict(message);
+      entry = {
+        specId: c.spec.id,
+        kind: c.spec.kind,
+        family: c.spec.family,
+        specPath: c.spec.relPath,
+        seed: c.seed,
+        repeatIndex: c.repeatIndex,
+        runId: `error_${c.runNum}`,
+        verdict,
+        failureLabel: classifyRunFailure(verdict),
+        falseSuccess: false,
+      };
+    }
+    entry.wallSec = Math.round((Date.now() - startedAt) / 1000);
+    entry.costUsd = costUsd(price, entry.brain?.inputTokens ?? 0, entry.brain?.outputTokens ?? 0);
+    return entry;
+  };
+
+  if (opts.cellOut && opts.cell) {
+    const match = allCells.find((c) => `${c.spec.id}:${c.seed}:${c.repeatIndex}` === opts.cell);
+    if (!match) throw new Error(`Cell not found in suite: ${opts.cell}`);
+    const entry = await executeCell(match);
+    fs.mkdirSync(path.dirname(opts.cellOut), { recursive: true });
+    fs.writeFileSync(opts.cellOut, JSON.stringify(entry));
+    process.exit(entry.verdict.status === 'PASS' ? 0 : 1);
+  }
+
+  const pending: PendingCell[] = [];
+  for (const c of allCells) {
+    if (done.has(cellKey({ kind: c.spec.kind, specId: c.spec.id, seed: c.seed, repeatIndex: c.repeatIndex }))) {
+      console.log(`[matrix] run ${c.runNum}/${totalRuns}: ${c.spec.id} seed=${c.seed} already done, skipped`);
+    } else {
+      pending.push(c);
+    }
+  }
+
+  const concurrency = resolveParallelism(opts.parallel, pending.length);
+  if (concurrency > 1) {
+    console.log(`[matrix] running ${pending.length} pending cell(s) in parallel (concurrency=${concurrency}${opts.bail ? ', bail=true' : ''})`);
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aicraft-matrix-pool-'));
+    try {
+      const pool = await runWorkerPool<PendingCell, MatrixEntry>(
+        pending,
+        concurrency,
+        {
+          bail: opts.bail,
+          isPass: (e) => e.verdict.status === 'PASS',
+          onResult: (_c, entry) => {
+            entries.push(entry);
+            writeSummary();
+          },
+        },
+        async (c, idx) => {
+          const outFile = path.join(tmpDir, `cell-${idx}.json`);
+          const childArgs = [
+            '--suite', opts.suite,
+            '--seeds', opts.seeds.join(','),
+            '--repeat', String(opts.repeat),
+            '--out', targetDir,
+            '--cell', `${c.spec.id}:${c.seed}:${c.repeatIndex}`,
+            '--cell-out', outFile,
+          ];
+          if (opts.includeLong) childArgs.push('--include-long');
+          for (const g of opts.only) childArgs.push('--only', g);
+          for (const g of opts.skip) childArgs.push('--skip', g);
+          const { code } = await spawnTsxWorker('scripts/run_matrix.ts', childArgs, { label: `${c.spec.id}:${c.seed}` });
+          if (fs.existsSync(outFile)) {
+            return JSON.parse(fs.readFileSync(outFile, 'utf8')) as MatrixEntry;
           }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          console.error(`[matrix] run ${runNum}/${totalRuns} threw: ${message}`);
-          const verdict = errorVerdict(message);
-          entries.push({
-            specId: spec.id,
-            kind: spec.kind,
-            family: spec.family,
-            specPath: spec.relPath,
-            seed,
-            repeatIndex,
-            runId: `error_${runNum}`,
+          const verdict = errorVerdict(`worker exited ${code} without cell output`);
+          return {
+            specId: c.spec.id,
+            kind: c.spec.kind,
+            family: c.spec.family,
+            specPath: c.spec.relPath,
+            seed: c.seed,
+            repeatIndex: c.repeatIndex,
+            runId: `error_${c.runNum}`,
             verdict,
             failureLabel: classifyRunFailure(verdict),
             falseSuccess: false,
-          });
-        }
-        for (const e of entries.slice(before)) {
-          e.wallSec = Math.round((Date.now() - startedAt) / 1000);
-          e.costUsd = costUsd(price, e.brain?.inputTokens ?? 0, e.brain?.outputTokens ?? 0);
-        }
-        writeSummary();
+          };
+        },
+      );
+      if (pool.stoppedEarly && pool.skipped > 0) {
+        console.log(`[matrix] stopped early on failure (--bail): skipped ${pool.skipped} queued cell(s)`);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } else {
+    for (let i = 0; i < pending.length; i++) {
+      const entry = await executeCell(pending[i]);
+      entries.push(entry);
+      writeSummary();
+      if (opts.bail && entry.verdict.status !== 'PASS') {
+        if (i + 1 < pending.length) console.log(`[matrix] stopped early on failure (--bail): skipped ${pending.length - i - 1} queued cell(s)`);
+        break;
       }
     }
   }
