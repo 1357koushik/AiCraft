@@ -937,6 +937,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       onEvent({ reflex: reason, detail: `error: ${(err as Error).message}` });
     } finally {
       bot.clearControlStates();
+      if (bot.entity && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
+        bot.setControlState('sneak', true);
+      }
       body.release(reason);
       busy = false;
       onEvent({ reflex: reason, detail: 'released' });
@@ -1006,32 +1009,52 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // stood on one at the end of a tunnel to its fortress for seventeen seconds and burned to death.
     const under = bot.blockAt(pos.offset(0, -0.2, 0));
     if (under?.name === 'magma_block' && bot.entity.onGround) {
+      bot.setControlState('sneak', true);
       void act('lava', async () => {
         const fy = Math.floor(bot.entity.position.y);
         const air2 = (p: Vec3) => AIR_LIKE.test(bot.blockAt(p.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(p.offset(0, 2, 0))?.name ?? '');
         const headClear = AIR_LIKE.test(bot.blockAt(bot.entity.position.floored().offset(0, 2, 0))?.name ?? '');
+        // Filter for walkable surface inside `matching` so buried solid blocks do not exhaust `count`.
         const raw = ((bot.findBlocks({
-          matching: (b: any) => b.boundingBox === 'block' && b.name !== 'magma_block',
-          maxDistance: 3,
-          count: 24,
+          matching: (b: any) => {
+            if (b.boundingBox !== 'block' || b.name === 'magma_block') return false;
+            const topY = b.position.y + 1;
+            if (topY > fy + (headClear ? 1 : 0) || topY < fy - 2) return false;
+            return air2(b.position);
+          },
+          maxDistance: 6,
+          count: 32,
         }) as Vec3[]) ?? []);
         const candidates = raw
           .filter((p) => {
-            const topY = p.y + 1;
-            if (topY > fy + (headClear ? 1 : 0) || topY < fy - 2) return false;
-            if (!air2(p)) return false;
-            return !dropAhead(bot, p.x + 0.5 - pos.x, p.z + 0.5 - pos.z, [0.5, 1]);
+            const dist = Math.hypot(p.x + 0.5 - pos.x, p.z + 0.5 - pos.z);
+            if (dist <= 1.7) return true;
+            return !dropAhead(bot, p.x + 0.5 - pos.x, p.z + 0.5 - pos.z, [0.5, 1, 1.5]);
           })
           .sort((a, b) => Math.abs((a.y + 1) - fy) - Math.abs((b.y + 1) - fy) || a.distanceTo(pos) - b.distanceTo(pos));
         bot.setControlState('sneak', true);
         if (!candidates.length) {
-          await sleep(1500);
+          // Completely boxed in by magma/walls: place a held safe block underfoot or stay crouched until safe.
+          const placeItem = ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']
+            .map((n) => bot.inventory.items().find((i: any) => i.name === n))
+            .find(Boolean);
+          const feetCell = bot.entity.position.floored();
+          const baseBlock = bot.blockAt(feetCell.offset(0, -1, 0));
+          if (placeItem && headClear && baseBlock && AIR_LIKE.test(bot.blockAt(feetCell)?.name ?? '')) {
+            await bot.equip(placeItem, 'hand').catch(() => undefined);
+            bot.setControlState('jump', true);
+            await sleep(160);
+            await Promise.race([bot.placeBlock(baseBlock, new Vec3(0, 1, 0)).catch(() => undefined), sleep(350)]);
+            bot.setControlState('jump', false);
+          } else {
+            await sleep(1500);
+          }
           return;
         }
         for (const p of candidates.slice(0, 4)) {
           if (bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name !== 'magma_block') break;
           onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${p.x} ${p.y + 1} ${p.z}` });
-          const until = Date.now() + 1800;
+          const until = Date.now() + 2000;
           while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
             await bot.lookAt(p.offset(0.5, 1.6, 0.5), true);
             bot.setControlState('sneak', true);
