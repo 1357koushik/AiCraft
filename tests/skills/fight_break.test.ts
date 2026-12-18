@@ -164,11 +164,14 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(shouldPillarHoglin('zombie', 10.3, 12, 25000, true, 0)).toBe(false);
   });
 
-  it('ignores pack-neutral piglins on single stray hits near a blaze, but blames them on repeated point-blank hits', () => {
+  it('ignores pack-neutral piglins on single stray hits near a blaze, but blames them on repeated point-blank hits unless gold-armored near hostiles', () => {
     const zp = { ...mob(1, 'piglin', 1.5), type: 'hostile' };
     const bl = { ...mob(2, 'blaze', 7), type: 'hostile' };
     expect(pickHurtBlame(botWith([zp, bl]), () => true, false)?.name).toBe('blaze');
     expect(pickHurtBlame(botWith([zp, bl]), () => true, true)?.name).toBe('piglin');
+    const goldBot = botWith([zp, bl]);
+    (goldBot as any).inventory = { slots: { 5: { name: 'golden_helmet' } } };
+    expect(pickHurtBlame(goldBot, () => true, true)?.name).toBe('blaze');
   });
 
   it('skips non-fusing unreachable or distant blocked creepers during cooldown', () => {

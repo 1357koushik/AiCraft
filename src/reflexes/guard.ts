@@ -855,12 +855,14 @@ export function pickHurtBlame(bot: Bot, hasSight: (e: Entity) => boolean, repeat
   // zombified_piglin) is actively hitting the bot, even if a blaze or skeleton is watching from afar (seed 42).
   if (repeatHurt) {
     const burning = (((bot.entity as any)?.metadata?.[0] ?? 0) & 0x01) !== 0;
+    const hasGoldArmor = [5, 6, 7, 8].some((s) => /^golden_/.test((bot.inventory?.slots as any[])?.[s]?.name ?? ''));
     let packD = 3.2;
     let packHit: Entity | null = null;
     for (const e of ents) {
       if (e === bot.entity || !e.position || (e as any).isValid === false || !PACK_NEUTRAL.test(e.name ?? '')) continue;
       const d = e.position.distanceTo(pos);
       if (e.name === 'zombified_piglin' && (burning || d > 2.1)) continue;
+      if (e.name === 'piglin' && hasGoldArmor && (hostileNearby || burning || bot.entity.onGround === false || d > 2.1)) continue;
       if (d < packD) {
         packD = d;
         packHit = e;

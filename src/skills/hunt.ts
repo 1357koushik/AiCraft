@@ -572,14 +572,15 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           canopyCenter &&
           isEndermanCanopyValid(bot, canopyCenter) &&
           e.name === 'enderman' &&
-          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= 14 &&
-          Math.abs(e.position.y - canopyCenter.y) <= 3,
+          e.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) <= 20 &&
+          Math.abs(e.position.y - canopyCenter.y) <= 4,
         );
         if (canopyHold && canopyCenter && bot.entity.position.distanceTo(canopyCenter.offset(0.5, 0, 0.5)) > 1.8 && bot.entity.position.distanceTo(canopyCenter) <= 8) {
           await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
         }
-        if (!engagedSince.has(e.id)) engagedSince.set(e.id, now);
-        if (e.name === 'enderman' && !gazePulled.has(e.id) && (canopyHold || now - engagedSince.get(e.id)! > 2500)) {
+        // Refresh engagement start after building the canopy so construction time doesn't consume the pull budget.
+        if (!engagedSince.has(e.id)) engagedSince.set(e.id, Date.now());
+        if (e.name === 'enderman' && !gazePulled.has(e.id) && (canopyHold || Date.now() - engagedSince.get(e.id)! > 2500)) {
           const pull = await tryGazePull(e);
           if (pull === 'pulled') continue;
           const inNetherCliff = String(bot.game?.dimension ?? '').includes('nether') && (Boolean(canopyCenter && isEndermanCanopyValid(bot, canopyCenter)) || Math.abs(e.position.y - bot.entity.position.y) > 2.5);
@@ -659,7 +660,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
               await goTo(ctx, new goals.GoalBlock(canopyCenter.x, canopyCenter.y, canopyCenter.z), () => bot.entity.position.distanceTo(canopyCenter!.offset(0.5, 0, 0.5)), 2500, false);
             }
             const pull = await tryGazePull(e);
-            if (pull === 'no_progress' || now - engagedSince.get(e.id)! > 8000) {
+            if (pull === 'no_progress' || Date.now() - engagedSince.get(e.id)! > (hasValidCanopy ? 15000 : 10000)) {
               ignored.set(e.id, Date.now() + IGNORE_MS);
               engagedSince.delete(e.id);
               giveUpsSinceKill++;
