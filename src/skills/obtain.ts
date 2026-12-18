@@ -800,10 +800,11 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
     job.evidence.push(`skipped healing ${where}: no edible food left (health ${Math.round(bot.health ?? 0)}, food ${bot.food ?? 0})`);
     return;
   }
-  if ((bot.food ?? 20) < 20 && hasEdibleFood(bot)) {
+  const nether = String((bot as any).game?.dimension ?? '').includes('nether');
+  // In the Nether when not starving, seal inside a shelter BEFORE eating so ghast fireballs don't interrupt meals.
+  if ((!nether || (bot.food ?? 20) < 12) && (bot.food ?? 20) < 20 && hasEdibleFood(bot)) {
     await runSkill(eatSkill, job.ctx, {});
   }
-  const nether = String((bot as any).game?.dimension ?? '').includes('nether');
   if (nether && held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']) < 12) {
     try {
       await acquire(job, 'netherrack', 16);

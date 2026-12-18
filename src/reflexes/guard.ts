@@ -13,6 +13,7 @@ import { techniquePillarUp } from '../actions/techniques.js';
 import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, hasCoverSupport, takeCover } from './cover.js';
+import { isCharging } from './breath_guard.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
@@ -1213,18 +1214,25 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       });
       return;
     }
+    const fireballInAir = (Object.values(bot.entities ?? {}) as any[]).some(
+      (e) =>
+        e !== bot.entity &&
+        e?.isValid !== false &&
+        e?.position &&
+        (((e.name === 'fireball' || e.name === 'dragon_fireball') && e.position.distanceTo(pos) <= 32) ||
+          (e.name === 'ghast' && e.position.distanceTo(pos) <= 64 && isCharging(e))),
+    );
     const rangedShooterLoS =
       (Object.values(bot.entities ?? {}) as any[]).find(
         (e) =>
           e !== bot.entity &&
-          (COVER_FROM.has(e?.name) || e?.name === 'ghast') &&
           e?.isValid !== false &&
           e?.position &&
-          e.position.distanceTo(pos) <= 24 &&
+          ((COVER_FROM.has(e?.name) && e.position.distanceTo(pos) <= 24) || (e?.name === 'ghast' && e.position.distanceTo(pos) <= 64)) &&
           hasLineOfSight(bot, e),
       ) ?? null;
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
-    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS)) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS || fireballInAir)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
       if (food) {
         void act('eat', async () => {
@@ -1379,7 +1387,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
     const packDangerNear = Date.now() < zombifiedPiglinAggroUntil && (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.name === 'zombified_piglin' && e.isValid !== false && e.position && e.position.distanceTo(pos) < 8);
-    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear || fireballInAir) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {
