@@ -1799,9 +1799,19 @@ async function viaMining(job: Job, item: string, need: number, way: { blocks: st
     if (!near && found.status === 'failed') throw new ObtainStop(`No ${way.blocks[0]} within reach and the search failed: ${found.message}`, found.cause ?? 'not_found_nearby', found.fix);
   }
   near ??= way.blocks[0];
+  // Descending 120 blocks and branch-mining fills empty slots with deepslate/tuff/cobblestone: clear junk before mining ore.
+  const freeBeforeMine = await dropJunk(bot, 6, [item, ...job.stack]);
+  if (Object.keys(freeBeforeMine).length) {
+    job.evidence.push(`dropped junk before mining ${near}: ${Object.entries(freeBeforeMine).map(([n, c]) => `${c} ${n}`).join(', ')}`);
+  }
   // A chance drop (flint from gravel, about one in ten): break several blocks for each one wanted.
   const blocks = item === 'flint' ? need * 8 : need;
   let r = await step(job, `${need} ${item}`, mineSkill, { block: near, count: blocks, maxDistance: 64 });
+  if (r.status === 'failed' && r.cause === 'inventory_full') {
+    await dropJunk(bot, 8, [item, ...job.stack]);
+    const left = need - (held(bot, [item]) - startHeld);
+    if (left > 0) r = await step(job, `${left} ${item}`, mineSkill, { block: nearBlock() ?? near, count: item === 'flint' ? left * 8 : left, maxDistance: 64 });
+  }
   // The pickaxe wore out partway (stage 2 on seed 20261109 broke its iron one on the diamonds): make another, go on.
   for (let again = 0; again < 2 && r.status !== 'done' && r.cause === 'missing_tool' && plan.requiresTool; again++) {
     const tool = minimumTool(plan);
