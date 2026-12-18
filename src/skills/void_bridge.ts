@@ -117,6 +117,10 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
       const floorY = Math.floor(pos.y) - 1;
       const next = step.cell;
       if (!solid(blockAt(next.x, floorY, next.z))) {
+        const existing = bot.blockAt(new Vec3(next.x, floorY, next.z));
+        if (existing && !/^(air|cave_air|void_air|lava|flowing_lava|water|flowing_water)$/.test(existing.name)) {
+          await bot.dig(existing, true).catch(() => undefined);
+        }
         const r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
         if (!solid(blockAt(next.x, floorY, next.z))) {
           ctx.log(`[bridge] could not place ${item} at ${next.x} ${floorY} ${next.z}: ${r.message}`);

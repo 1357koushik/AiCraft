@@ -1434,7 +1434,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let ledgeHitCount = 0;
   let ledgeHitAt = 0;
   const ledge = () => {
-    if (Date.now() < ledgeStopOffUntil || !shouldStopAtNetherLedge(bot)) return;
+    if (Date.now() < ledgeStopOffUntil || body.bridging || !shouldStopAtNetherLedge(bot)) return;
     for (const c of ['forward', 'back', 'left', 'right', 'sprint', 'jump'] as const) {
       bot.setControlState(c, false);
     }
