@@ -323,15 +323,36 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       const igniter = (bagCounts(bot).flint_and_steel ?? 0) > 0 ? 'flint_and_steel' : 'fire_charge';
       const err = await equipItem(bot, igniter, 'hand');
       if (err) return { status: 'failed', cause: 'missing_item', message: err, evidence };
-      const floorObs = bot.blockAt(new Vec3(base.x + 1, base.y, base.z));
-      if (!floorObs) return { status: 'failed', cause: 'blocked', message: 'Portal base obsidian missing.', evidence };
-      if (bot.entity.position.distanceTo(floorObs.position.offset(0.5, 1, 0.5)) > 4) {
-        await travel(ctx, floorObs.position.x, floorObs.position.y + 1, floorObs.position.z, 2);
+      // Clear any stray blocks inside the 2x3 portal interior before igniting.
+      for (const ix of [base.x + 1, base.x + 2]) {
+        for (const iy of [base.y + 1, base.y + 2, base.y + 3]) {
+          const cell = bot.blockAt(new Vec3(ix, iy, base.z));
+          if (cell && cell.boundingBox === 'block' && !/nether_portal|obsidian|bedrock/.test(cell.name)) {
+            await bot.dig(cell, true).catch(() => undefined);
+          }
+        }
       }
-      await bot.lookAt(floorObs.position.offset(0.5, 1, 0.5), true);
-      await bot.activateBlock(floorObs).catch(() => undefined);
-      await sleep(350);
-      const lit = bot.blockAt(new Vec3(base.x + 1, base.y + 1, base.z))?.name === 'nether_portal';
+      const isLit = () =>
+        bot.blockAt(new Vec3(base.x + 1, base.y + 1, base.z))?.name === 'nether_portal' ||
+        bot.blockAt(new Vec3(base.x + 2, base.y + 1, base.z))?.name === 'nether_portal';
+      let lit = isLit();
+      for (const ix of [base.x + 1, base.x + 2]) {
+        if (lit) break;
+        const floorObs = bot.blockAt(new Vec3(ix, base.y, base.z));
+        if (!floorObs) continue;
+        if (bot.entity.position.distanceTo(floorObs.position.offset(0.5, 1, 0.5)) > 4) {
+          await travel(ctx, floorObs.position.x, floorObs.position.y + 1, floorObs.position.z, 2);
+        }
+        await bot.lookAt(floorObs.position.offset(0.5, 1, 0.5), true);
+        await bot.activateBlock(floorObs, new Vec3(0, 1, 0)).catch(() => undefined);
+        for (let w = 0; w < 4 && !lit; w++) {
+          await sleep(200);
+          lit = isLit();
+        }
+      }
+      if (!lit && !bot.blockAt(new Vec3(base.x + 1, base.y, base.z))) {
+        return { status: 'failed', cause: 'blocked', message: 'Portal base obsidian missing.', evidence };
+      }
       evidence.push(`portal interior at ${base.x + 1} ${base.y + 1} ${base.z}: ${bot.blockAt(new Vec3(base.x + 1, base.y + 1, base.z))?.name}`);
       if (lit) return { status: 'done', message: `Built and lit Nether portal at ${base.x} ${base.y} ${base.z}.`, evidence };
       return { status: 'failed', cause: 'blocked', message: 'Placed obsidian frame, but lighting did not produce nether_portal blocks (check interior obstructions).', evidence };
