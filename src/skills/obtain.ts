@@ -1785,7 +1785,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     let idleWalks = 0;
     let forestStalls = 0;
     let skipNear: Vec3 | null = (r.status === 'failed' && /killed none/i.test(r.message ?? '')) ? bot.entity.position.clone() : null;
-    for (let walk = 0; walk < 28 && idleWalks < 12 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
+    for (let walk = 0; walk < 64 && idleWalks < 20 && held(bot, [item]) - start < need && r.status !== 'done' && !job.ctx.signal.aborted; walk++) {
       // Heal before moving on: a partial hunt or hoglin pillar reflex can leave the bot low, and walking off a pillar at 4 HP is fatal.
       await healIfLow(job, 18, 'while looking for endermen');
       let [dx, dz] = [[64, 0], [0, 64], [-64, 0], [0, -64], [64, 64], [-64, -64], [64, -64], [-64, 64], [96, 0], [0, 96], [-96, 0], [0, -96]][walk % 12];
