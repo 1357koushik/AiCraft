@@ -1588,7 +1588,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
     const packDangerNear = Date.now() < zombifiedPiglinAggroUntil && (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.name === 'zombified_piglin' && e.isValid !== false && e.position && e.position.distanceTo(pos) < 8);
-    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear || fireballInAir) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear || fireballInAir || Boolean(rangedShooterLoS)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {
