@@ -150,7 +150,7 @@ function isFootSupportCell(pos: { x: number; y: number; z: number }, c: Cell): b
   return c.y === Math.floor(pos.y - 0.05) && pos.x + 0.32 >= c.x && pos.x - 0.32 <= c.x + 1 && pos.z + 0.32 >= c.z && pos.z - 0.32 <= c.z + 1;
 }
 
-export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false, allowWater = false): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false, allowWater = false, targetY?: number): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
@@ -158,7 +158,7 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
   for (; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     const at = feet();
-    if (sky ? atSurface(blockAt, at) : openAbove(blockAt, at)) return { steps, stop: 'open' };
+    if (targetY !== undefined ? at.y >= targetY : sky ? atSurface(blockAt, at) : openAbove(blockAt, at)) return { steps, stop: 'open' };
     const plan = turningStairStep(blockAt, at, stepToward(at, toward), allowWater);
     if ('unsafe' in plan) return { steps, stop: 'unsafe', detail: plan.unsafe };
     for (const c of plan.clear) {

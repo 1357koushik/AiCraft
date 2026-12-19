@@ -1811,7 +1811,8 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       if (offFloor && floorY !== null && bot.entity.position.y > floorY + 4 && !job.ctx.signal.aborted) {
         if (await stepDownToWarpedFloor(goalX, goalZ)) tunnelSteps = Math.max(tunnelSteps, 4);
       } else if (offFloor && floorY !== null && floorY > bot.entity.position.y + 4 && !job.ctx.signal.aborted) {
-        const up = await digStairsUp(job.ctx, { x: goalX, z: goalZ }, 96, true);
+        const stepCap = Math.min(64, Math.max(8, Math.ceil(floorY - bot.entity.position.y) * 2 + 8));
+        const up = await digStairsUp(job.ctx, { x: goalX, z: goalZ }, stepCap, false, false, floorY);
         tunnelSteps = Math.max(tunnelSteps, up.steps);
         note(`dug stairs up toward warped floor y=${floorY}: ${up.stop} after ${up.steps} steps, now at y ${Math.floor(bot.entity.position.y)}`);
         const hasBlocks = BRIDGE_BLOCKS.some((n) => (bagCounts(bot)[n] ?? 0) > 0);
