@@ -10,6 +10,7 @@ import { bagCounts } from './store.js';
 import { pickBridgeBlock } from './void_bridge.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
 import { tunnelToward } from './dig_stairs.js';
+import { dropJunk } from './junk.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
@@ -199,12 +200,17 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
 
     // 1. A bucket of lava.
     if (!count(bot, 'lava_bucket')) {
-      // Up to four sources, each aimed along a clear line (one aimed blind left the bucket empty on seed 7).
+      await dropJunk(bot, 2).catch(() => ({}));
+      // Up to twelve sources, each aimed along a clear line (one aimed blind left the bucket empty on seed 7).
       const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
       const eye = () => bot.entity.position.offset(0, 1.62, 0);
       const sources = findLavaSources(bot, 64).slice(0, 12);
       if (!sources.length) return { made: made(), stop: 'no_lava' };
       let src: Vec3 | null = null;
+      let noStand = 0;
+      let unreachable = 0;
+      let noLos = 0;
+      let missed = 0;
       for (const cand of sources) {
         if (ctx.signal.aborted) return { made: made(), stop: 'aborted' };
         const centre = cand.offset(0.5, 0.9, 0.5);
@@ -212,6 +218,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
         // into the pool on seed 20261109 ("tried to swim in lava").
         const stand = lavaStand(bot, cand);
         if (!stand) {
+          noStand++;
           evidence.push(`no safe place to stand by the lava at ${cand}`);
           continue;
         }
@@ -224,6 +231,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
           }
         }
         if (eye().distanceTo(centre) > 4.4) {
+          unreachable++;
           evidence.push(`could not get within reach of the lava at ${cand}`);
           continue;
         }
@@ -241,6 +249,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
           }
         }
         if (!aim) {
+          noLos++;
           evidence.push(`no clear line to the lava at ${cand}`);
           continue;
         }
@@ -249,9 +258,10 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
           src = cand;
           break;
         }
+        missed++;
         evidence.push(`used the bucket on the lava at ${cand} but got no lava`);
       }
-      if (!src) return { made: made(), stop: 'failed', detail: `no lava came of ${sources.length} source(s)` };
+      if (!src) return { made: made(), stop: 'failed', detail: `no lava came of ${sources.length} source(s) (noStand=${noStand}, unreachable=${unreachable}, noLos=${noLos}, missed=${missed})` };
       evidence.push(`filled a bucket with lava at ${src}`);
       // Well away from the lava before working: the poured water spreads several blocks before it is taken back, and
       // 5 blocks off it ran into the pool and hardened it.
