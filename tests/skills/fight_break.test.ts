@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fightSwingIntervalMs, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { effectiveFightBreakHealth, fightBreakHealth, fightSwingIntervalMs, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldEatUnderPressure, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -221,5 +221,10 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
     expect(fightSwingIntervalMs('enderman', false, true, 10)).toBe(650);
     expect(fightSwingIntervalMs('wither_skeleton', true, true, 10)).toBe(950);
     expect(fightSwingIntervalMs('zombie', true, false, 20)).toBe(650);
+  });
+
+  it('refuses emergency eating when an enderman is within close sprint/teleport reach', () => {
+    expect(shouldEatUnderPressure(8, 14, 7, false, true)).toBe(false);
+    expect(shouldEatUnderPressure(8, 14, 7, false, false)).toBe(true);
   });
 });

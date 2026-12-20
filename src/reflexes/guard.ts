@@ -141,8 +141,8 @@ const EMERGENCY_EAT_GAP = 5;
  * never fell 8 blocks behind), never healed, and died (guard_night_kit, seed 20261109), while eating in open view of a
  * shooting skeleton dropped the shield and died before consuming finished (seed 7).
  */
-export function shouldEatUnderPressure(health: number, food: number, nearestThreat: number | null, rangedInLoS = false): boolean {
-  if (food >= 20 || health > EMERGENCY_EAT_HEALTH || rangedInLoS) return false;
+export function shouldEatUnderPressure(health: number, food: number, nearestThreat: number | null, rangedInLoS = false, endermanNear = false): boolean {
+  if (food >= 20 || health > EMERGENCY_EAT_HEALTH || rangedInLoS || endermanNear) return false;
   return nearestThreat === null || nearestThreat >= EMERGENCY_EAT_GAP;
 }
 
@@ -1406,8 +1406,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           ((COVER_FROM.has(e?.name) && e.position.distanceTo(pos) <= 24) || (e?.name === 'ghast' && e.position.distanceTo(pos) <= 64)) &&
           hasLineOfSight(bot, e),
       ) ?? null;
+    const endermanClose = (Object.values(bot.entities ?? {}) as any[]).some(
+      (e) => e !== bot.entity && e?.isValid !== false && e?.name === 'enderman' && e?.position && e.position.distanceTo(pos) <= 10,
+    );
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
-    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS || fireballInAir)) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS || fireballInAir), endermanClose) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
       if (food) {
         void act('eat', async () => {
