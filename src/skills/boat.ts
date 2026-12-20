@@ -326,7 +326,17 @@ export async function crossWaterByBoat(
   let driverRef: { step: (dx: number, dz: number) => boolean } | null = null;
   let shoreAim: { x: number; z: number } | null = null;
   try {
-    await bot.mount(boat);
+    let mountTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        bot.mount(boat),
+        new Promise<never>((_, reject) => {
+          mountTimer = setTimeout(() => reject(new Error('mount timed out after 5 s')), 5000);
+        }),
+      ]);
+    } finally {
+      if (mountTimer) clearTimeout(mountTimer);
+    }
     ctx.log(`[boat] mounted ${boat.name} to cross water toward ${Math.floor(targetX)} ${Math.floor(targetZ)}`);
     // Rows for as long as it keeps moving (a boat covers about 8 blocks a second; 45 s ran out mid-ocean).
     const until = Date.now() + 180000;

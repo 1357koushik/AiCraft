@@ -114,4 +114,13 @@ describe('gameplay invariant audits', () => {
     expect(src).toMatch(/lastHpDropAt/);
     expect(src).toMatch(/Math\.max\(lastHurtAt,\s*lastHpDropAt\)/);
   });
+
+  it('keeps a timeout guard around bot.mount in boat.ts', () => {
+    const src = read('src/skills/boat.ts');
+    const idx = src.indexOf('bot.mount(');
+    expect(idx).toBeGreaterThan(-1);
+    const window = src.slice(Math.max(0, idx - 200), idx + 250);
+    expect(window).toMatch(/Promise\.race/);
+    expect(window).toMatch(/setTimeout/);
+  });
 });
