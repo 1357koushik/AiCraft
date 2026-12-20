@@ -291,10 +291,32 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
       let base = { x: args.x ?? me.x + 2, y: args.y ?? me.y, z: args.z ?? me.z };
       if (args.x === undefined || args.y === undefined || args.z === undefined) {
         // Still under rock: a site dug out whole (20 blocks) will do.
-        const site = findPortalSite(blockAt, me) ?? findPortalSite(blockAt, me, 6, 20);
-        if (!site) return { status: 'failed', cause: 'blocked', message: 'No spot within 6 blocks for a portal: no solid floor, or liquid or falling blocks in the way.', fix: 'move to flatter, drier ground and try again', evidence };
-        base = site.base;
-        evidence.push(`portal site at ${base.x} ${base.y} ${base.z} (${site.dig} block(s) to dig)`);
+        let site = findPortalSite(blockAt, me) ?? findPortalSite(blockAt, me, 6, 20);
+        if (!site) {
+          // Over open ocean/water with no dry shore nearby: build a 4-block support ledge at surface height first.
+          const scaf = findScaffold(bot);
+          if (scaf) {
+            const fallbackBase = { x: me.x + 2, y: me.y, z: me.z };
+            for (let i = 0; i < 4; i++) {
+              if (ctx.signal.aborted) break;
+              const sup = bot.blockAt(new Vec3(fallbackBase.x + i, fallbackBase.y - 1, fallbackBase.z));
+              if (sup && sup.boundingBox === 'block') continue;
+              await runSkill(placeSkill, ctx, { item: scaf, x: fallbackBase.x + i, y: fallbackBase.y - 1, z: fallbackBase.z }).catch(() => undefined);
+            }
+            site = findPortalSite(blockAt, me) ?? findPortalSite(blockAt, me, 6, 20);
+            if (!site) {
+              base = fallbackBase;
+              evidence.push(`no dry portal site within 6 blocks; built support ledge at ${base.x} ${base.y - 1} ${base.z} using ${scaf}`);
+            }
+          }
+          if (!site && !evidence.some((e) => e.startsWith('no dry portal site'))) {
+            return { status: 'failed', cause: 'blocked', message: 'No spot within 6 blocks for a portal: no solid floor, or liquid or falling blocks in the way.', fix: 'move to flatter, drier ground and try again', evidence };
+          }
+        }
+        if (site) {
+          base = site.base;
+          evidence.push(`portal site at ${base.x} ${base.y} ${base.z} (${site.dig} block(s) to dig)`);
+        }
       }
       // Clear the frame's 4x5 area, top down, keeping obsidian already where the frame needs it.
       const frameCells = new Set(netherPortalFrame(base).map((c) => `${c.x},${c.y},${c.z}`));
