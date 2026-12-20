@@ -60,6 +60,33 @@ export interface PickUpResult {
   stoppedBy: 'none_left' | 'no_progress' | 'aborted' | 'inventory_full';
 }
 
+const UNREACHABLE_TTL_MS = 60_000;
+const PICKUP_MAX_DIST = 2.2;
+const unreachableByBot = new WeakMap<object, Map<string, number>>();
+
+/** Key identifying a drop entity at a specific floored block cell; moves (e.g. falling off a canopy) reset eligibility. */
+export function dropRetryKey(d: { id: number; pos: { x: number; y: number; z: number } }): string {
+  return `${d.id}@${Math.floor(d.pos.x)},${Math.floor(d.pos.y)},${Math.floor(d.pos.z)}`;
+}
+
+/** True when a drop is still outside pickup range after walking (e.g. overhead on a canopy, stage5_42_55 id 3464). */
+export function isDropTooFarAfterWalk(botPos: Vec3, dropPos: Vec3, maxDist = PICKUP_MAX_DIST): boolean {
+  return botPos.distanceTo(dropPos) > maxDist;
+}
+
+function getUnreachableMap(bot: Bot): Map<string, number> {
+  let map = unreachableByBot.get(bot);
+  if (!map) {
+    map = new Map<string, number>();
+    unreachableByBot.set(bot, map);
+  }
+  const now = Date.now();
+  if (map.size > 64) {
+    for (const [k, exp] of map) if (exp <= now) map.delete(k);
+  }
+  return map;
+}
+
 /**
  * Collects drops within `radius` of `around` (default: where the bot is now). Stops when none are left, when the
  * watchdog sees no drop collected and no step closer for its whole window, or when the step is cancelled.
@@ -69,7 +96,8 @@ export async function pickUpDrops(ctx: SkillContext, opts: { radius: number; wan
   const origin = (opts.around ?? bot.entity.position).clone();
   const total = () => countItems(bot, () => true);
   const startTotal = total();
-  const failures = new Map<number, number>();
+  const failures = new Map<string, number>();
+  const unreachable = getUnreachableMap(bot);
   const watchdog = new ProgressWatchdog(opts.windowMs ?? 6000, 0, false);
   const dispose = stopOnAbort(ctx);
   let stoppedBy: PickUpResult['stoppedBy'] = 'none_left';
@@ -85,34 +113,55 @@ export async function pickUpDrops(ctx: SkillContext, opts: { radius: number; wan
         stoppedBy = 'no_progress';
         break;
       }
+      const now = Date.now();
       const all = dropsInRange(bot, origin, opts.radius, opts.wanted);
-      const targets = all.filter((d) => (failures.get(d.id) ?? 0) < 2 && canHold(bot, d.name));
+      const isBlocked = (d: Drop) => {
+        const k = dropRetryKey(d);
+        if ((failures.get(k) ?? 0) >= 2) return true;
+        const exp = unreachable.get(k);
+        if (exp !== undefined && exp > now) return true;
+        if (exp !== undefined) unreachable.delete(k);
+        return false;
+      };
+      const targets = all.filter((d) => !isBlocked(d) && canHold(bot, d.name));
       fullFor = all.some((d) => !canHold(bot, d.name));
       if (!targets.length) {
-        stoppedBy = fullFor && all.length ? 'inventory_full' : all.some((d) => (failures.get(d.id) ?? 0) >= 2) ? 'no_progress' : 'none_left';
+        stoppedBy = fullFor && all.length ? 'inventory_full' : all.some(isBlocked) ? 'no_progress' : 'none_left';
         break;
       }
       const me = bot.entity.position;
       targets.sort((a, b) => a.pos.distanceTo(me) - b.pos.distanceTo(me));
       const t = targets[0];
+      const tKey = dropRetryKey(t);
       ctx.log(`[collect] bot ${me.floored()} -> ${t.name} x${t.count} at ${t.pos.floored()} (id ${t.id}); ${targets.length} target(s)`);
       const before = total();
+      let walkedOk = true;
       // Already on top of it: items are picked up within about a block, give the server a moment.
       if (t.pos.distanceTo(me) > 1.2) {
         const goal = new goals.GoalNear(t.pos.x, t.pos.y, t.pos.z, 0.8);
         const gr = await goTo(ctx, goal, () => bot.entity.position.distanceTo(t.pos), 5000);
+        walkedOk = gr.ok;
         ctx.log(`[collect] goTo ${gr.reason} ${gr.detail ?? ''}`);
         if (ctx.signal.aborted) {
           stoppedBy = 'aborted';
           break;
         }
       }
-      // Wait briefly for the item entity to vanish (picked up) or the inventory to grow.
-      for (let i = 0; i < 8 && bot.entities[t.id] && total() === before; i++) await sleep(100);
+      const livePos = (bot.entities[t.id]?.position ?? t.pos);
+      const tooFar = isDropTooFarAfterWalk(bot.entity.position, livePos);
+      // Skip the pickup wait when the drop is still out of reach (e.g. perched 4 blocks overhead on a mushroom canopy).
+      if (!tooFar) {
+        for (let i = 0; i < 8 && bot.entities[t.id] && total() === before; i++) await sleep(100);
+      }
       const gone = !bot.entities[t.id];
-      ctx.log(`[collect] after: bot ${bot.entity.position.floored()} gone=${gone} total ${before} -> ${total()}`);
-      if (total() > before || gone) watchdog.report(++handled);
-      else failures.set(t.id, (failures.get(t.id) ?? 0) + 1);
+      ctx.log(`[collect] after: bot ${bot.entity.position.floored()} gone=${gone} total ${before} -> ${total()}${tooFar ? ' (out of reach)' : ''}`);
+      if (total() > before || gone) {
+        watchdog.report(++handled);
+      } else {
+        const nextFails = (failures.get(tKey) ?? 0) + (tooFar && walkedOk ? 2 : 1);
+        failures.set(tKey, nextFails);
+        if (nextFails >= 2) unreachable.set(tKey, Date.now() + UNREACHABLE_TTL_MS);
+      }
     }
   } finally {
     dispose();

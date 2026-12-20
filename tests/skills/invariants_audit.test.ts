@@ -83,4 +83,17 @@ describe('gameplay invariant audits', () => {
     expect(src).toMatch(/shouldAbortNetherStall\(/);
     expect(src).not.toMatch(/plateauStalls\s*>=\s*4\b/);
   });
+
+  it('cools down unreachable overhead drops across pickUpDrops calls and resets if they move', async () => {
+    const { Vec3 } = await import('vec3');
+    const { dropRetryKey, isDropTooFarAfterWalk } = await import('../../src/skills/collect_drops.js');
+    expect(dropRetryKey({ id: 3464, pos: new Vec3(-12.2, 79.1, 30.8) })).toBe('3464@-13,79,30');
+    expect(dropRetryKey({ id: 3464, pos: new Vec3(-12.2, 75.1, 30.8) })).toBe('3464@-13,75,30');
+    expect(isDropTooFarAfterWalk(new Vec3(-12, 75, 30), new Vec3(-12, 79, 30))).toBe(true);
+    expect(isDropTooFarAfterWalk(new Vec3(-12, 75, 30), new Vec3(-12, 76, 31))).toBe(false);
+
+    const src = read('src/skills/collect_drops.ts');
+    expect(src).toMatch(/unreachableByBot\s*=\s*new WeakMap/);
+    expect(src).toMatch(/isDropTooFarAfterWalk\(/);
+  });
 });
