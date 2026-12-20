@@ -8,3 +8,4 @@
 ## Engineering Invariants
 - **Ground-Truth Verification**: Live milestone verification requires independent observer evidence (e.g. external spectator observer NDJSON logs), not internal client assertions alone.
 - **Safety Precedence**: Survival emergencies (lava, drowning, falling, explosive threats) take immediate preemptive priority over ongoing tasks.
+- **Continuous Efficiency Auditing**: After every completed or failed run (not just PASS/FAIL checks), run `npx tsx scripts/audit_run.ts <run-dir>` to catch silent stalls, stationary windows, missed beds/boats, repeated crafting, excessive `no_path` churn, and wrong held tools. Lock confirmed bug classes in `tests/skills/invariants_audit.test.ts`.
