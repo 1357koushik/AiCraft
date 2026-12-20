@@ -38,7 +38,7 @@ describe('gameplay invariant audits', () => {
     expect(window).toMatch(/setTimeout/);
   });
 
-  it('checks bed crafting and sleeping before walling up in shelter.ts', () => {
+  it('checks bed crafting (planks + table + logging) and sleeping before walling up in shelter.ts', () => {
     const src = read('src/skills/shelter.ts');
     const sleepIdx = src.indexOf('trySleepThroughNight(');
     const wallIdx = src.indexOf('runShelter(');
@@ -46,15 +46,35 @@ describe('gameplay invariant audits', () => {
     expect(wallIdx).toBeGreaterThan(-1);
     expect(sleepIdx).toBeLessThan(wallIdx);
     expect(src).toMatch(/craftableBedColor\(/);
+    // craftSkill never expands raw logs into planks, so shelter.ts must craft #planks and table first and log failures.
+    const planksIdx = src.indexOf("item: '#planks'");
+    const bedIdx = src.indexOf('item: `${color}_bed`');
+    expect(planksIdx).toBeGreaterThan(-1);
+    expect(bedIdx).toBeGreaterThan(-1);
+    expect(planksIdx).toBeLessThan(bedIdx);
+    expect(src).toMatch(/item:\s*'crafting_table'/);
+    expect(src).not.toMatch(/runSkill\(craftSkill,[\s\S]{0,120}\.catch\(\(\) => undefined\)/);
   });
 
-  it('crafts a boat from held planks or logs when wide water is ahead', async () => {
-    const { craftableBoatName } = await import('../../src/skills/boat.js');
+  it('crafts a boat from held planks or logs (converting logs to matching planks and logging failures)', async () => {
+    const { boatPlankItem, craftableBoatName } = await import('../../src/skills/boat.js');
     expect(craftableBoatName({ oak_planks: 5 })).toBe('oak_boat');
     expect(craftableBoatName({ spruce_planks: 4 })).toBeNull();
     expect(craftableBoatName({ birch_log: 2 })).toBe('birch_boat');
     expect(craftableBoatName({ oak_log: 1 })).toBeNull();
     expect(craftableBoatName({ crimson_planks: 8 })).toBeNull();
     expect(craftableBoatName({ bamboo_planks: 5 })).toBe('bamboo_raft');
+    expect(boatPlankItem('oak_boat')).toBe('oak_planks');
+    expect(boatPlankItem('dark_oak_boat')).toBe('dark_oak_planks');
+    expect(boatPlankItem('bamboo_raft')).toBe('bamboo_planks');
+
+    const src = read('src/skills/boat.ts');
+    const plankCraftIdx = src.indexOf('item: plankItem');
+    const boatCraftIdx = src.indexOf('item: toCraft');
+    expect(plankCraftIdx).toBeGreaterThan(-1);
+    expect(boatCraftIdx).toBeGreaterThan(-1);
+    expect(plankCraftIdx).toBeLessThan(boatCraftIdx);
+    expect(src).toMatch(/item:\s*'crafting_table'/);
+    expect(src).not.toMatch(/runSkill\(craftSkill,[\s\S]{0,120}\.catch\(\(\) => undefined\)/);
   });
 });

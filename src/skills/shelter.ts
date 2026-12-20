@@ -800,6 +800,49 @@ function evaluate(bot: Bot, args: ShelterArgs): Precondition {
   return { ok: true };
 }
 
+function maxSamePlankCount(counts: Record<string, number>): number {
+  let max = 0;
+  for (const [k, n] of Object.entries(counts)) {
+    if (n > max && k.endsWith('_planks')) max = n;
+  }
+  return max;
+}
+
+function hasCraftingTable(bot: Bot): boolean {
+  return (
+    bot.inventory.items().some((i) => i.name === 'crafting_table') ||
+    Boolean(bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 32 }))
+  );
+}
+
+/** Ensures planks (and a table, when missing) are crafted before raw `craftSkill` asks for `${color}_bed`. */
+async function craftBedBeforeSleep(ctx: Parameters<typeof runSkill>[1], color: string): Promise<boolean> {
+  const bot = ctx.bot;
+  const logFail = (label: string, r: SkillOutcome) => {
+    if (r.status !== 'done') ctx.log(`[shelter] ${label} failed (${r.status}): ${r.message}`);
+  };
+  if (!hasCraftingTable(bot) && !ctx.signal.aborted) {
+    const counts = bagCounts(bot);
+    if (maxSamePlankCount(counts) < 4) {
+      const rp = await runSkill(craftSkill, ctx, { item: '#planks', count: 4 });
+      logFail('planks for bed table', rp);
+    }
+    if (!ctx.signal.aborted) {
+      const rt = await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
+      logFail('crafting_table for bed', rt);
+    }
+  }
+  if (!ctx.signal.aborted && maxSamePlankCount(bagCounts(bot)) < 3) {
+    // craftSkill never expands intermediate ingredients, so raw logs must become planks first (stage5_20261109_37).
+    const rp = await runSkill(craftSkill, ctx, { item: '#planks', count: 3 });
+    logFail('planks for bed', rp);
+  }
+  if (ctx.signal.aborted) return false;
+  const rb = await runSkill(craftSkill, ctx, { item: `${color}_bed`, count: 1 });
+  logFail(`${color}_bed`, rb);
+  return rb.status === 'done';
+}
+
 export const shelterSkill: SkillDefinition<ShelterArgs> = {
   name: 'shelter',
   summary:
@@ -821,20 +864,23 @@ export const shelterSkill: SkillDefinition<ShelterArgs> = {
     try {
       if (args.until === 'morning' && String((outer.bot.game as any)?.dimension ?? '').includes('overworld')) {
         const sleepEvidence: string[] = [];
+        const sleepCtx = { ...outer, signal: ac.signal };
         let color = craftableBedColor(bagCounts(outer.bot));
         if (!color && (outer.bot.health ?? 20) >= 14 && !ac.signal.aborted) {
           const counts = bagCounts(outer.bot);
           const hasWool = Object.entries(counts).some(([k, n]) => k.endsWith('_wool') && n >= 3);
           const hasBed = Object.keys(counts).some((k) => k.endsWith('_bed') && (counts[k] ?? 0) > 0);
           if (hasWool && !hasBed) {
-            await runSkill(chopTreeSkill, { ...outer, signal: ac.signal }, { count: 1 }).catch(() => undefined);
+            const needLogs = hasCraftingTable(outer.bot) ? 1 : 2;
+            const rc = await runSkill(chopTreeSkill, sleepCtx, { count: needLogs }).catch(() => undefined);
+            if (rc && rc.status !== 'done') outer.log(`[shelter] wood for bed failed (${rc.status}): ${rc.message}`);
             color = craftableBedColor(bagCounts(outer.bot));
           }
         }
         if (color && !ac.signal.aborted) {
-          await runSkill(craftSkill, { ...outer, signal: ac.signal }, { item: `${color}_bed`, count: 1 }).catch(() => undefined);
+          await craftBedBeforeSleep(sleepCtx, color);
         }
-        if (!ac.signal.aborted && await trySleepThroughNight({ ...outer, signal: ac.signal }, sleepEvidence)) {
+        if (!ac.signal.aborted && await trySleepThroughNight(sleepCtx, sleepEvidence)) {
           return { status: 'done', message: 'Slept through the night in a bed.', evidence: sleepEvidence };
         }
       }
