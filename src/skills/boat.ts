@@ -7,6 +7,7 @@ import { equipItem } from './equip.js';
 import { sleep } from './world.js';
 import { craftSkill } from './craft.js';
 import { bagCounts } from './store.js';
+import { chopTreeSkill } from './chop_tree.js';
 
 /**
  * Boat helpers for crossing rivers and oceans during long travel (`go_to`, `explore_for`).
@@ -251,7 +252,11 @@ export async function crossWaterByBoat(
 
   let boatItem = heldBoatName(bot.inventory.items());
   if (!boatItem) {
-    const toCraft = craftableBoatName(bagCounts(bot));
+    let toCraft = craftableBoatName(bagCounts(bot));
+    if (!toCraft && Math.hypot(dx0, dz0) >= 64 && !bot.entity.isInWater && String(bot.game?.dimension ?? '').includes('overworld')) {
+      await runSkill(chopTreeSkill, ctx, { count: 2 }).catch(() => undefined);
+      toCraft = craftableBoatName(bagCounts(bot));
+    }
     if (!toCraft) return { used: false, stopped: false };
     await runSkill(craftSkill, ctx, { item: toCraft, count: 1 }).catch(() => undefined);
     boatItem = heldBoatName(bot.inventory.items());
