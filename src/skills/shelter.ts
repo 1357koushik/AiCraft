@@ -15,6 +15,7 @@ import { goals } from 'mineflayer-pathfinder';
 import { craftSkill } from './craft.js';
 import { bagCounts } from './store.js';
 import { craftableBedColor, trySleepThroughNight } from './sleep.js';
+import { chopTreeSkill } from './chop_tree.js';
 
 /**
  * shelter: the "no bed at night" move. Seal the bot into a closed 1x1x2 space no mob can reach, wait there until
@@ -820,7 +821,16 @@ export const shelterSkill: SkillDefinition<ShelterArgs> = {
     try {
       if (args.until === 'morning' && String((outer.bot.game as any)?.dimension ?? '').includes('overworld')) {
         const sleepEvidence: string[] = [];
-        const color = craftableBedColor(bagCounts(outer.bot));
+        let color = craftableBedColor(bagCounts(outer.bot));
+        if (!color && (outer.bot.health ?? 20) >= 14 && !ac.signal.aborted) {
+          const counts = bagCounts(outer.bot);
+          const hasWool = Object.entries(counts).some(([k, n]) => k.endsWith('_wool') && n >= 3);
+          const hasBed = Object.keys(counts).some((k) => k.endsWith('_bed') && (counts[k] ?? 0) > 0);
+          if (hasWool && !hasBed) {
+            await runSkill(chopTreeSkill, { ...outer, signal: ac.signal }, { count: 1 }).catch(() => undefined);
+            color = craftableBedColor(bagCounts(outer.bot));
+          }
+        }
         if (color && !ac.signal.aborted) {
           await runSkill(craftSkill, { ...outer, signal: ac.signal }, { item: `${color}_bed`, count: 1 }).catch(() => undefined);
         }
