@@ -96,4 +96,16 @@ describe('gameplay invariant audits', () => {
     expect(src).toMatch(/unreachableByBot\s*=\s*new WeakMap/);
     expect(src).toMatch(/isDropTooFarAfterWalk\(/);
   });
+
+  it('raises shield after placing cover against a close blaze', async () => {
+    const { shouldRaiseShieldAfterCover } = await import('../../src/reflexes/guard.js');
+    expect(shouldRaiseShieldAfterCover('blaze', 2, true)).toBe(true);
+    expect(shouldRaiseShieldAfterCover('blaze', 6, true)).toBe(true);
+    expect(shouldRaiseShieldAfterCover('blaze', 7, true)).toBe(false);
+    expect(shouldRaiseShieldAfterCover('blaze', 2, false)).toBe(false);
+    expect(shouldRaiseShieldAfterCover('skeleton', 3, true)).toBe(false);
+
+    const src = read('src/reflexes/guard.ts');
+    expect(src).toMatch(/shouldRaiseShieldAfterCover\(/);
+  });
 });

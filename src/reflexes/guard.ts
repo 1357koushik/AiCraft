@@ -626,6 +626,11 @@ export function fleeHealthThreshold(bot: Bot, from: Entity | null | undefined): 
  * True when the shield should be up while closing in on a ranged or hard-hitting melee mob.
  * Seed 20261109 closed on a wither skeleton unshielded, ate two 4.5-HP hits in 1.8 s, and died fleeing.
  */
+/** Raise the shield even after placing cover when a blaze is within 6 blocks, since hovering fireballs bypass 1–2 block walls (stage5_42_55). */
+export function shouldRaiseShieldAfterCover(shooterName: string | undefined, dist: number, hasShield: boolean): boolean {
+  return hasShield && shooterName === 'blaze' && dist <= 6;
+}
+
 export function shouldShieldApproaching(targetName: string | undefined, dist: number, archerAim: boolean): boolean {
   return archerAim || (SHIELD_FROM.test(targetName ?? '') && dist <= 5);
 }
@@ -1504,27 +1509,29 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         lastCoverAt = Date.now();
         const archer = coverTarget;
         void act('cover', async () => {
+          const distNow = archer.position.distanceTo(bot.entity.position);
           const placed = canCover ? await takeCover(bot, archer) : 0;
           if (canCover && placed === 0) lastCoverPlaceFailAt = Date.now();
-          if (placed > 0) {
-            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed ${placed} block(s) of cover` });
+          if (placed > 0 && !shouldRaiseShieldAfterCover(archer.name, distNow, hasShield)) {
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${distNow.toFixed(0)} blocks: placed ${placed} block(s) of cover` });
             await bestWeaponInHand(bot);
           } else if (hasShield) {
-            // Over a cliff edge or when takeCover placed 0 blocks: raise shield so fireballs/arrows cannot burn or knock
-            // the bot down while exposed (stage4_20261109_15 placed 0 blocks twice and burned to death falling back).
+            // Over a cliff edge, when takeCover placed 0 blocks, or when a blaze hovers <= 6 blocks away (where 1-2 blocks
+            // of ground cover do not stop point-blank fireballs — stage5_42_55 burned from 14 to 0.6 HP across 4 cover cycles).
             await bot.lookAt(archer.position.offset(0, 1.5, 0), true);
             setShield(bot, true);
-            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks${canCover ? ' (no cover placed)' : ' over a drop'}: blocking with shield` });
+            const note = placed > 0 ? `placed ${placed} block(s) + shield` : canCover ? 'no cover placed' : 'over a drop';
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${distNow.toFixed(0)} blocks (${note}): blocking with shield` });
             const until = Date.now() + 1200;
             while (Date.now() < until && archer.isValid !== false && hasLineOfSight(bot, archer)) {
               await bot.lookAt(archer.position.offset(0, 1.5, 0), true).catch(() => undefined);
               await sleep(100);
             }
             setShield(bot, false);
-            // Re-raise shield quickly (~300ms) when blocked with shield only, skipping failed placement attempts.
-            lastCoverAt = Date.now() - 3700;
+            // Re-raise shield quickly (~300ms) when shield-only, or leave ~2s after placing close-blaze cover so flee/shelter can act.
+            lastCoverAt = placed > 0 ? Date.now() - 2000 : Date.now() - 3700;
           } else {
-            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${archer.position.distanceTo(bot.entity.position).toFixed(0)} blocks: placed 0 block(s) of cover` });
+            onEvent({ reflex: 'cover', detail: `${archer.name} shooting from ${distNow.toFixed(0)} blocks: placed 0 block(s) of cover` });
             await bestWeaponInHand(bot);
           }
         });
