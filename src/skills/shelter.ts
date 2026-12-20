@@ -12,6 +12,9 @@ import { travel } from './go_to.js';
 import { planTool } from './mine.js';
 import { goTo, sleep, stopMotion } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
+import { craftSkill } from './craft.js';
+import { bagCounts } from './store.js';
+import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 
 /**
  * shelter: the "no bed at night" move. Seal the bot into a closed 1x1x2 space no mob can reach, wait there until
@@ -815,6 +818,16 @@ export const shelterSkill: SkillDefinition<ShelterArgs> = {
     outer.signal.addEventListener('abort', onAbort, { once: true });
     outer.bot.once('death', onDeath);
     try {
+      if (args.until === 'morning' && String((outer.bot.game as any)?.dimension ?? '').includes('overworld')) {
+        const sleepEvidence: string[] = [];
+        const color = craftableBedColor(bagCounts(outer.bot));
+        if (color && !ac.signal.aborted) {
+          await runSkill(craftSkill, { ...outer, signal: ac.signal }, { item: `${color}_bed`, count: 1 }).catch(() => undefined);
+        }
+        if (!ac.signal.aborted && await trySleepThroughNight({ ...outer, signal: ac.signal }, sleepEvidence)) {
+          return { status: 'done', message: 'Slept through the night in a bed.', evidence: sleepEvidence };
+        }
+      }
       let r = await runShelter({ bot: outer.bot, log: outer.log, signal: ac.signal, died: () => died }, args);
       // Beside a portal no enclosure can be built (a portal block is no wall, obsidian will not dig): step a few blocks
       // off and build there. Seed 7 comes out of its portal at night and was shot each time it could not shelter.
