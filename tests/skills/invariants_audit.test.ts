@@ -108,4 +108,10 @@ describe('gameplay invariant audits', () => {
     const src = read('src/reflexes/guard.ts');
     expect(src).toMatch(/shouldRaiseShieldAfterCover\(/);
   });
+
+  it('tracks direct health drops so drowning triggers even when oxygenLevel is stale or entityHurt returns early', () => {
+    const src = read('src/reflexes/guard.ts');
+    expect(src).toMatch(/lastHpDropAt/);
+    expect(src).toMatch(/Math\.max\(lastHurtAt,\s*lastHpDropAt\)/);
+  });
 });

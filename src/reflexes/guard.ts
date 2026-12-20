@@ -956,6 +956,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastCoverPlaceFailAt = 0;
   let lastHurtBy: Entity | null = null;
   let lastHurtAt = 0;
+  let lastHpDropAt = 0;
+  let prevHealth = typeof bot.health === 'number' ? bot.health : 20;
   let zombifiedPiglinAggroUntil = 0;
   let recentHurtTimes: number[] = [];
   const bombBlockedUntil = new Map<number, number>();
@@ -1017,6 +1019,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let unarmedFleeBlockedUntil = 0;
   const tick = () => {
     if (busy || !bot.entity) return;
+    if (typeof bot.health === 'number') {
+      if (bot.health < prevHealth - 0.1) lastHpDropAt = Date.now();
+      prevHealth = bot.health;
+    }
     // Another reflex holds the body (a water clutch mid-fall, a step out of breath or off the void): leave it be. The
     // eat reflex took over five times during one fall, swapping food in for the water bucket, and the clutch failed.
     const pos = bot.entity.position;
@@ -1177,7 +1183,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
     const head = bot.blockAt(pos.offset(0, 1, 0));
     const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
-    if (shouldTriggerDrowning(underWater(head), underWater(eyeIn()), (bot as any).oxygenLevel, Date.now() - lastHurtAt < 2500)) {
+    if (shouldTriggerDrowning(underWater(head), underWater(eyeIn()), (bot as any).oxygenLevel, Date.now() - Math.max(lastHurtAt, lastHpDropAt) < 2500)) {
       lastDrownAt = Date.now();
       void act('drowning', async () => {
         lastDrownAt = Date.now();
