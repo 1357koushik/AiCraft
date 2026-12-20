@@ -47,4 +47,14 @@ describe('gameplay invariant audits', () => {
     expect(sleepIdx).toBeLessThan(wallIdx);
     expect(src).toMatch(/craftableBedColor\(/);
   });
+
+  it('crafts a boat from held planks or logs when wide water is ahead', async () => {
+    const { craftableBoatName } = await import('../../src/skills/boat.js');
+    expect(craftableBoatName({ oak_planks: 5 })).toBe('oak_boat');
+    expect(craftableBoatName({ spruce_planks: 4 })).toBeNull();
+    expect(craftableBoatName({ birch_log: 2 })).toBe('birch_boat');
+    expect(craftableBoatName({ oak_log: 1 })).toBeNull();
+    expect(craftableBoatName({ crimson_planks: 8 })).toBeNull();
+    expect(craftableBoatName({ bamboo_planks: 5 })).toBe('bamboo_raft');
+  });
 });

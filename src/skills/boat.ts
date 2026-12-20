@@ -2,9 +2,11 @@ import type { Bot } from 'mineflayer';
 import { pickUpDrops } from './collect_drops.js';
 import { Vec3 } from 'vec3';
 import { body } from '../reflexes/body.js';
-import { SkillContext } from './contract.js';
+import { runSkill, SkillContext } from './contract.js';
 import { equipItem } from './equip.js';
 import { sleep } from './world.js';
+import { craftSkill } from './craft.js';
+import { bagCounts } from './store.js';
 
 /**
  * Boat helpers for crossing rivers and oceans during long travel (`go_to`, `explore_for`).
@@ -214,6 +216,24 @@ function boatDriver(bot: any, boat: any): { step: (dx: number, dz: number) => bo
   };
 }
 
+/** Returns a boat item name (e.g. 'oak_boat') craftable from held planks (5+) or overworld logs (2+); null otherwise. */
+export function craftableBoatName(counts: Record<string, number>): string | null {
+  for (const [k, n] of Object.entries(counts)) {
+    if (n <= 0) continue;
+    if (k.endsWith('_planks') && n >= 5) {
+      const wood = k.slice(0, -'_planks'.length);
+      if (!/^(crimson|warped)$/.test(wood)) return wood === 'bamboo' ? 'bamboo_raft' : `${wood}_boat`;
+    }
+  }
+  for (const [k, n] of Object.entries(counts)) {
+    if (n >= 2 && k.endsWith('_log') && !k.startsWith('stripped_')) {
+      const wood = k.slice(0, -'_log'.length);
+      return `${wood}_boat`;
+    }
+  }
+  return null;
+}
+
 export async function crossWaterByBoat(
   ctx: SkillContext,
   targetX: number,
@@ -222,13 +242,21 @@ export async function crossWaterByBoat(
   shouldStop: () => boolean = () => false
 ): Promise<{ used: boolean; stopped: boolean }> {
   const bot: any = ctx.bot;
-  const boatItem = heldBoatName(bot.inventory.items());
-  if (!boatItem || typeof bot.mount !== 'function' || typeof bot.moveVehicle !== 'function') return { used: false, stopped: false };
+  if (typeof bot.mount !== 'function' || typeof bot.moveVehicle !== 'function') return { used: false, stopped: false };
   const p0 = bot.entity.position;
   const dx0 = targetX - p0.x;
   const dz0 = targetZ - p0.z;
   const waterCount = waterStretchAhead(bot, dx0, dz0, 12);
   if (!shouldUseBoat(waterCount, true, Math.hypot(dx0, dz0))) return { used: false, stopped: false };
+
+  let boatItem = heldBoatName(bot.inventory.items());
+  if (!boatItem) {
+    const toCraft = craftableBoatName(bagCounts(bot));
+    if (!toCraft) return { used: false, stopped: false };
+    await runSkill(craftSkill, ctx, { item: toCraft, count: 1 }).catch(() => undefined);
+    boatItem = heldBoatName(bot.inventory.items());
+    if (!boatItem) return { used: false, stopped: false };
+  }
 
   const spot = findWaterSpot(bot, dx0, dz0);
   if (!spot) return { used: false, stopped: false };
