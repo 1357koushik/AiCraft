@@ -140,13 +140,19 @@ function main(): void {
       const items = ev.player.items ?? {};
       const hasWool = Object.entries(items).some(([k, v]) => k.endsWith('_wool') && Number(v) >= 3);
       const hasBed = Object.keys(items).some((k) => k.endsWith('_bed'));
-      if (ev.player.dimension === 'minecraft:overworld' && (hasWool || hasBed)) woolAtNight = true;
+      if (
+        ev.player.dimension === 'minecraft:overworld' &&
+        (hasWool || hasBed) &&
+        steps.some((s) => /shelter/.test(s.detail) && s.endMs - s.startMs > 60_000 && ms >= s.startMs && ms <= s.endMs)
+      ) {
+        woolAtNight = true;
+      }
       if (/sword$/.test(ev.player.equipment?.mainhand ?? '') && /_nether$/.test(ev.player.dimension ?? '')) swordIdleCount++;
     }
     if (maxStationaryMs > 120_000) {
       findings.push(`Longest stationary window: ${fmtDur(maxStationaryMs)} at ${maxStationaryAt} pos=[${maxStationaryPos}]`);
     }
-    if (woolAtNight && steps.some((s) => /shelter/.test(s.detail) && s.endMs - s.startMs > 60_000)) {
+    if (woolAtNight) {
       findings.push(`Sheltered >1m while carrying bed or 3+ wool`);
     }
     if (swordIdleCount > 120) {
