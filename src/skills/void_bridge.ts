@@ -5,6 +5,7 @@ import { runSkill, SkillContext } from './contract.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { nudgeFree, sleep } from './world.js';
+import { equipFastest } from './dig_stairs.js';
 
 /**
  * Bridging across the End void toward any target (the arrival platform floats apart from the main island, so a walk
@@ -134,6 +135,7 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
       if (!solid(blockAt(next.x, floorY, next.z))) {
         const existing = bot.blockAt(new Vec3(next.x, floorY, next.z));
         if (existing && !/^(air|cave_air|void_air|lava|flowing_lava|water|flowing_water)$/.test(existing.name)) {
+          await equipFastest(bot, existing);
           await bot.dig(existing, true).catch(() => undefined);
         }
         let r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });

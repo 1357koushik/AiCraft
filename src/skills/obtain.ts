@@ -634,6 +634,7 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
         const b = bot.blockAt(cell) as any;
         if (!b || b.boundingBox !== 'block' || /bedrock|obsidian|chest|furnace|crafting_table/.test(b.name) || eye().distanceTo(cell.offset(0.5, 0.5, 0.5)) > 4.4) continue;
         try {
+          await equipFastest(bot, b);
           await bot.dig(b, true);
         } catch {
           continue;

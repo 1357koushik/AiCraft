@@ -9,7 +9,7 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { pickBridgeBlock } from './void_bridge.js';
 import { FluidBlockAt, fluidAimPoint } from './fluid_aim.js';
-import { tunnelToward } from './dig_stairs.js';
+import { equipFastest, tunnelToward } from './dig_stairs.js';
 import { dropJunk } from './junk.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
@@ -241,6 +241,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
           const over = bot.blockAt(cand.offset(0, 1, 0)) as any;
           if (over && over.boundingBox === 'block' && !/bedrock|obsidian/.test(over.name) && eye().distanceTo(cand.offset(0.5, 1.5, 0.5)) < 4.4) {
             try {
+              await equipFastest(bot, over);
               await bot.dig(over, true);
             } catch {
               // try the next source
@@ -296,8 +297,14 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
         const clearable = (b: any) => !b || AIR_LIKE.test(b.name) || (isSolid(b) && !/obsidian|bedrock|chest|furnace/.test(b.name));
         if (!clearable(head1) || !clearable(head2)) continue;
         try {
-          if (head1 && isSolid(head1)) await bot.dig(head1, true);
-          if (head2 && isSolid(head2)) await bot.dig(head2, true);
+          if (head1 && isSolid(head1)) {
+            await equipFastest(bot, head1);
+            await bot.dig(head1, true);
+          }
+          if (head2 && isSolid(head2)) {
+            await equipFastest(bot, head2);
+            await bot.dig(head2, true);
+          }
         } catch {
           continue;
         }
@@ -308,6 +315,7 @@ export async function castObsidian(ctx: SkillContext, want: number, evidence: st
     if (!pit) return { made: made(), stop: 'no_pit', detail: 'no solid ground beside the bot to dig a pit in' };
     const pitBlock = bot.blockAt(pit);
     try {
+      await equipFastest(bot, pitBlock);
       await bot.dig(pitBlock, true);
     } catch (err) {
       return { made: made(), stop: 'failed', detail: `could not dig the pit at ${pit}: ${(err as Error).message}` };

@@ -328,6 +328,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         for (const iy of [base.y + 1, base.y + 2, base.y + 3]) {
           const cell = bot.blockAt(new Vec3(ix, iy, base.z));
           if (cell && cell.boundingBox === 'block' && !/nether_portal|obsidian|bedrock/.test(cell.name)) {
+            await equipFastest(bot, cell);
             await bot.dig(cell, true).catch(() => undefined);
           }
         }
