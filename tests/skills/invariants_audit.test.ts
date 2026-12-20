@@ -77,4 +77,10 @@ describe('gameplay invariant audits', () => {
     expect(src).toMatch(/item:\s*'crafting_table'/);
     expect(src).not.toMatch(/runSkill\(craftSkill,[\s\S]{0,120}\.catch\(\(\) => undefined\)/);
   });
+
+  it('does not abort Nether plateau exploration on the first breakout iteration', () => {
+    const src = read('src/skills/explore_for.ts');
+    expect(src).toMatch(/shouldAbortNetherStall\(/);
+    expect(src).not.toMatch(/plateauStalls\s*>=\s*4\b/);
+  });
 });

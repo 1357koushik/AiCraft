@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { crossesChasm, legMadeProgress, netherTunnelY, resolveTarget, shouldBreakNetherPlateau, shouldSkipChasmLeg } from '../../src/skills/explore_for.js';
+import { crossesChasm, legMadeProgress, netherTunnelY, resolveTarget, shouldAbortNetherStall, shouldBreakNetherPlateau, shouldSkipChasmLeg } from '../../src/skills/explore_for.js';
 
 /** Flat netherrack floor at y 63 except where x is in [hole0, hole1). */
 function bot(hole0: number, hole1: number): any {
@@ -53,6 +53,12 @@ describe('crossesChasm', () => {
     expect(shouldBreakNetherPlateau(true, 3, 4, 95, 1024)).toBe(false);
     expect(shouldBreakNetherPlateau(true, 6, 4, 800, 1024)).toBe(false);
     expect(shouldBreakNetherPlateau(false, 6, 4, 95, 1024)).toBe(false);
+    // Must not abort on the very iteration the first breakout runs (stage4_7_81 stopped at 66m).
+    expect(shouldAbortNetherStall(true, 4, 1)).toBe(false);
+    expect(shouldAbortNetherStall(true, 12, 3)).toBe(false);
+    expect(shouldAbortNetherStall(true, 12, 4)).toBe(true);
+    expect(shouldAbortNetherStall(true, 16, 0)).toBe(true);
+    expect(shouldAbortNetherStall(false, 16, 4)).toBe(false);
   });
 
   it('resolves far_spot without block filters for open-distance relocation walks', () => {

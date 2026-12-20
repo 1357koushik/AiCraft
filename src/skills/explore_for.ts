@@ -196,6 +196,14 @@ export function shouldBreakNetherPlateau(inNether: boolean, legs: number, platea
 }
 
 /**
+ * Abort a stalled Nether search only after multiple plateau breakouts fail to extend `reach`, rather than aborting
+ * on the exact iteration the first breakout runs (stage4_7_81 stopped at 66m after a single 4.7s breakout attempt).
+ */
+export function shouldAbortNetherStall(inNether: boolean, plateauStalls: number, breakoutsWithoutGain: number, maxBreakouts = 4): boolean {
+  return inNether && (breakoutsWithoutGain >= maxBreakouts || plateauStalls >= maxBreakouts * 4);
+}
+
+/**
  * Skip a Nether leg straight across a chasm unless `maxSkips` legs in a row were already skipped (meaning the bot sits on
  * a cliff peninsula where every straight ray crosses the lava sea, so pathfinding around the shore must run, seed 7).
  */
@@ -653,6 +661,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     let chasmSkipsInRow = 0;
     let plateauLegs = 0;
     let plateauStalls = 0;
+    let breakoutsWithoutGain = 0;
     let breakoutIdx = 0;
     const recentEnds: Array<{ x: number; z: number }> = [];
     for (const w of waypoints) {
@@ -757,40 +766,59 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           evidence,
         };
       }
+      let ranBreakout = false;
       plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
       if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
+        ranBreakout = true;
         const beforeBreak = bot.entity.position.clone();
         const prevReachBeforeBreak = reach;
         const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
         const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
-        const safeAngle = ordered.find((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
-        const baseAngle = safeAngle ?? ordered[0];
-        breakoutIdx = (dirs.indexOf(baseAngle) + 1) % dirs.length;
-        const ux = Math.cos(baseAngle);
-        const uz = Math.sin(baseAngle);
-        ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
-        for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
-          const mp = bot.entity.position.clone();
-          if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
-          const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
-          evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
-          reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
-          if (peek()) {
-            end = 'stopped';
+        const safeAngles = ordered.filter((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
+        const tryAngles = [...safeAngles, ...ordered.filter((a) => !safeAngles.includes(a))];
+        let gainedReach = false;
+        let bestMoved = 0;
+        for (const baseAngle of tryAngles) {
+          if (ctx.signal.aborted || end === 'stopped') break;
+          breakoutIdx = (dirs.indexOf(baseAngle) + 1) % dirs.length;
+          const ux = Math.cos(baseAngle);
+          const uz = Math.sin(baseAngle);
+          const dirStart = bot.entity.position.clone();
+          ctx.log(`[explore_for] breaking out of Nether plateau (${reach.toFixed(0)}m after ${legs} legs) along ${compass(ux, uz)}`);
+          for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
+            const mp = bot.entity.position.clone();
+            if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
+            const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
+            evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
+            reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
+            if (peek()) {
+              end = 'stopped';
+              break;
+            }
+            if (tr.steps === 0 || tr.stop === 'stuck' || bot.entity.position.distanceTo(mp) < 2) break;
+          }
+          const dirMoved = Math.hypot(bot.entity.position.x - dirStart.x, bot.entity.position.z - dirStart.z);
+          bestMoved = Math.max(bestMoved, dirMoved);
+          if (reach > prevReachBeforeBreak + 4) {
+            gainedReach = true;
             break;
           }
-          if (tr.steps === 0 || tr.stop === 'stuck' || bot.entity.position.distanceTo(mp) < 2) break;
+          if (dirMoved >= 8) break;
         }
-        const breakMoved = Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z);
-        if (breakMoved >= 8 && reach > prevReachBeforeBreak + 4) {
+        const breakMoved = Math.max(bestMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
+        if (breakMoved >= 8 && gainedReach) {
           okLegs++;
           failedInRow = 0;
+          plateauStalls = 0;
+          breakoutsWithoutGain = 0;
+        } else {
+          breakoutsWithoutGain++;
         }
         plateauLegs = 0;
       }
-      plateauStalls = reach > prevReach + 8 ? 0 : plateauStalls + 1;
+      if (!ranBreakout) plateauStalls = reach > prevReach + 8 ? 0 : plateauStalls + 1;
       const maxFailed = inNether ? 24 : MAX_FAILED_LEGS;
-      if (failedInRow >= maxFailed || (inNether && plateauStalls >= 4)) break;
+      if (failedInRow >= maxFailed || shouldAbortNetherStall(inNether, plateauStalls, breakoutsWithoutGain)) break;
       try {
         await scanPlacesNow(bot, places);
       } catch {
