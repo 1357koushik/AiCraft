@@ -172,11 +172,18 @@ export const placeSkill: SkillDefinition<PlaceArgs> = {
 
       evidence.push(`attempt ${attempt + 1}: against ${choice.ref.name} at ${choice.ref.position} face ${choice.face}`);
       bot.setControlState('sneak', true); // so a chest or table used as support is not opened instead
+      let placeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await (bot.placeBlock(choice.ref, choice.face) as Promise<void>).catch((e: Error) => {
+        await Promise.race([
+          bot.placeBlock(choice.ref, choice.face) as Promise<void>,
+          new Promise<never>((_, reject) => {
+            placeTimer = setTimeout(() => reject(new Error('placeBlock timed out after 5 s')), 5000);
+          }),
+        ]).catch((e: Error) => {
           lastError = e.message;
         });
       } finally {
+        if (placeTimer) clearTimeout(placeTimer);
         bot.setControlState('sneak', false);
       }
       let b = bot.blockAt(target);
