@@ -20,6 +20,10 @@ export interface LockInfo {
   startedAt: number;
   heartbeatAt: number;
   cmd: string;
+  /** Git commit SHA running in this slot when claimed. */
+  commit?: string;
+  /** Whether tracked files differed from HEAD when claimed. */
+  dirty?: boolean;
   /** The file exists but could not be read whole: its holder was rewriting it. Counts as held while fresh. */
   unreadable?: true;
 }
@@ -89,7 +93,16 @@ export function readLock(file: string): LockInfo | null {
   if (/^\d+$/.test(text)) return { pid: Number(text), startedAt: 0, heartbeatAt: 0, cmd: '(old lock format)' };
   try {
     const j = JSON.parse(text);
-    return typeof j.pid === 'number' ? { pid: j.pid, startedAt: j.startedAt ?? 0, heartbeatAt: j.heartbeatAt ?? 0, cmd: j.cmd ?? '' } : unreadable();
+    return typeof j.pid === 'number'
+      ? {
+          pid: j.pid,
+          startedAt: j.startedAt ?? 0,
+          heartbeatAt: j.heartbeatAt ?? 0,
+          cmd: j.cmd ?? '',
+          ...(typeof j.commit === 'string' ? { commit: j.commit } : {}),
+          ...(typeof j.dirty === 'boolean' ? { dirty: j.dirty } : {}),
+        }
+      : unreadable();
   } catch {
     return unreadable();
   }
@@ -165,7 +178,7 @@ export interface Claim {
  */
 export async function claimSlot(
   cfg: SlotConfig,
-  opts: { waitMs: number; log?: (line: string) => void; cmd?: string },
+  opts: { waitMs: number; log?: (line: string) => void; cmd?: string; commit?: string; dirty?: boolean },
   deps: { now?: () => number; freeMb?: () => number; alive?: (pid: number) => boolean; sleep?: (ms: number) => Promise<void>; pid?: number } = {}
 ): Promise<Claim> {
   const now = deps.now ?? (() => Date.now());
@@ -198,7 +211,14 @@ export async function claimSlot(
         if (n !== null) {
           const dir = slotDir(cfg.root, n);
           fs.mkdirSync(dir, { recursive: true });
-          const info: LockInfo = { pid, startedAt: t, heartbeatAt: t, cmd: opts.cmd ?? process.argv.slice(1).join(' ') };
+          const info: LockInfo = {
+            pid,
+            startedAt: t,
+            heartbeatAt: t,
+            cmd: opts.cmd ?? process.argv.slice(1).join(' '),
+            ...(opts.commit !== undefined ? { commit: opts.commit } : {}),
+            ...(opts.dirty !== undefined ? { dirty: opts.dirty } : {}),
+          };
           fs.writeFileSync(lockFiles[n], JSON.stringify(info));
           if (locks[n] && !live[n]) opts.log?.(`[harness] took over slot ${n} from pid ${locks[n]!.pid} (dead or no heartbeat for ${Math.round((t - locks[n]!.heartbeatAt) / 1000)} s)`);
           fs.rmSync(ticketFile, { force: true });

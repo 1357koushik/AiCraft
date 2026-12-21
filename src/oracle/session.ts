@@ -430,6 +430,7 @@ export function formatVerdictMarkdown(taskText: string, runId: string, verdict: 
     `# ${verdict.status}: ${taskText}`,
     '',
     `Run \`${runId}\` · ${verdict.durationSec} s · ${verdict.startedAt} → ${verdict.endedAt}`,
+    ...(verdict.commit ? [`Code: \`${verdict.commit}\` (dirty: ${verdict.dirty ? 'yes' : 'no'})`] : []),
     '',
     verdict.reason,
     '',

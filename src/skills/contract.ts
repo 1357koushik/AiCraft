@@ -189,6 +189,7 @@ export async function runSkill<A>(def: SkillDefinition<A>, ctx: SkillContext, ra
   let outcome: SkillOutcome;
   const outerSkill = body.activeSkill;
   body.activeSkill = def.name;
+  body.skillStack.push(def.name);
   try {
     outcome = await def.run(ctx, args);
   } catch (err) {
@@ -196,6 +197,7 @@ export async function runSkill<A>(def: SkillDefinition<A>, ctx: SkillContext, ra
       ? { status: 'interrupted', cause: 'interrupted', message: `${def.name} was cancelled: ${(err as Error).message}`, evidence: [] }
       : { status: 'failed', cause: 'unknown', message: `${def.name} threw: ${(err as Error).message}`, evidence: [] };
   } finally {
+    body.skillStack.pop();
     body.activeSkill = outerSkill;
   }
   const after = countInventory(ctx.bot);
@@ -346,7 +348,21 @@ export async function runPlan(raw: unknown, registry: SkillRegistry, ctx: SkillC
       continue;
     }
     ctx.log(`[plan] step ${i + 1}/${v.plan.steps.length}: ${step.skill} ${JSON.stringify(step.args)}`);
-    const result = await runSkill(registry.get(step.skill)!, ctx, step.args);
+    const stepStartMs = Date.now();
+    body.activeStep = {
+      index: i + 1,
+      total: v.plan.steps.length,
+      skill: step.skill,
+      args: step.args,
+      startedAt: new Date(stepStartMs).toISOString(),
+      startedAtMs: stepStartMs,
+    };
+    let result: SkillResult;
+    try {
+      result = await runSkill(registry.get(step.skill)!, ctx, step.args);
+    } finally {
+      body.activeStep = null;
+    }
     records.push({ index: i, step, result });
     if (result.status === 'done' && step.onlyIf?.afterFailureOf !== step.skill) failedSkills.delete(step.skill);
     else if (result.status !== 'done') failedSkills.add(step.skill);

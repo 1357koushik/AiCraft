@@ -1,0 +1,353 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Bot } from 'mineflayer';
+import { body, ReflexTransition, ActiveStepInfo } from '../reflexes/body.js';
+import { codeVersion } from './version.js';
+
+export interface WatchdogConfig {
+  /** Maximum time the bot may move < 0.5 blocks (excluding sleep / smelting). Default 120s. */
+  stationaryLimitMs?: number;
+  /** Maximum time without a real progress line in plan.log (excluding sleep / smelting). Default 180s. */
+  logStallLimitMs?: number;
+  /** Minimum movement in blocks to reset the stationary timer. Default 0.5. */
+  moveEpsilon?: number;
+  /** How often the watchdog checks timestamps against Date.now(). Default 10s. */
+  pollIntervalMs?: number;
+  /** How many trailing timeline.ndjson and plan.log entries to include in watchdog_dump.json. Default 40. */
+  tailSize?: number;
+}
+
+export const DEFAULT_WATCHDOG_CONFIG: Required<WatchdogConfig> = {
+  stationaryLimitMs: 120_000,
+  logStallLimitMs: 180_000,
+  moveEpsilon: 0.5,
+  pollIntervalMs: 10_000,
+  tailSize: 40,
+};
+
+export interface HeartbeatSample {
+  lastMoveMs: number | null;
+  lastMovePos: [number, number, number] | null;
+  lastProgressLogMs: number | null;
+  lastProgressLogLine: string | null;
+  startedAtMs: number;
+  /** Active intentional exemption if the bot is sleeping or actively smelting in a furnace. */
+  excluded: 'sleep' | 'smelting' | null;
+}
+
+export interface HeartbeatVerdict {
+  trigger: 'stationary' | 'log_stall' | null;
+  reason?: string;
+  elapsedSinceMoveMs: number;
+  elapsedSinceLogMs: number;
+  excluded: 'sleep' | 'smelting' | null;
+}
+
+export interface WatchdogDump {
+  triggeredAt: string;
+  triggerType: 'stationary' | 'log_stall';
+  reason: string;
+  elapsedSinceMoveMs: number;
+  elapsedSinceLogMs: number;
+  commit?: string;
+  dirty?: boolean;
+  activeStep: (ActiveStepInfo & { elapsedSec: number }) | null;
+  activeSkillStack: string[];
+  reflex: {
+    bodyOwner: string | null;
+    holders: string[];
+    recentTransitions: ReflexTransition[];
+  };
+  bot: {
+    pos: [number, number, number] | null;
+    health: number | null;
+    food: number | null;
+    oxygen: number | null;
+    dimension: string | null;
+    heldItem: string | null;
+    inventorySummary: Record<string, number>;
+  };
+  lastTimelineEvents: unknown[];
+  lastPlanLogLines: string[];
+}
+
+const LOG_TS_RE = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s+(.*)$/;
+const REFLEX_NOISE_RE = /^\[reflex\] .*: (?:took over|released)$/;
+
+/** Returns true when a plan.log message represents real progress (ignores pure reflex takeover/release churn). */
+export function isProgressLogMessage(msg: string): boolean {
+  if (!msg.trim()) return false;
+  if (REFLEX_NOISE_RE.test(msg)) return false;
+  return true;
+}
+
+/** Pure evaluator comparing UTC timestamps against `nowMs`. */
+export function evaluateHeartbeat(
+  sample: HeartbeatSample,
+  nowMs: number,
+  config: WatchdogConfig = {},
+): HeartbeatVerdict {
+  const cfg = { ...DEFAULT_WATCHDOG_CONFIG, ...config };
+  const moveRef = sample.lastMoveMs ?? sample.startedAtMs;
+  const logRef = sample.lastProgressLogMs ?? sample.startedAtMs;
+  const elapsedSinceMoveMs = Math.max(0, nowMs - moveRef);
+  const elapsedSinceLogMs = Math.max(0, nowMs - logRef);
+
+  if (sample.excluded) {
+    return {
+      trigger: null,
+      elapsedSinceMoveMs,
+      elapsedSinceLogMs,
+      excluded: sample.excluded,
+    };
+  }
+  if (elapsedSinceMoveMs > cfg.stationaryLimitMs) {
+    return {
+      trigger: 'stationary',
+      reason: `bot moved < ${cfg.moveEpsilon} blocks for ${Math.round(elapsedSinceMoveMs / 1000)}s (limit ${Math.round(cfg.stationaryLimitMs / 1000)}s)`,
+      elapsedSinceMoveMs,
+      elapsedSinceLogMs,
+      excluded: null,
+    };
+  }
+  if (elapsedSinceLogMs > cfg.logStallLimitMs) {
+    return {
+      trigger: 'log_stall',
+      reason: `no plan.log progress line for ${Math.round(elapsedSinceLogMs / 1000)}s (limit ${Math.round(cfg.logStallLimitMs / 1000)}s)`,
+      elapsedSinceMoveMs,
+      elapsedSinceLogMs,
+      excluded: null,
+    };
+  }
+  return {
+    trigger: null,
+    elapsedSinceMoveMs,
+    elapsedSinceLogMs,
+    excluded: null,
+  };
+}
+
+/** Parses UTC timestamped snapshots from timeline.ndjson text to extract the latest movement time and trailing events. */
+export function parseTimelineProgress(
+  content: string,
+  moveEpsilon = DEFAULT_WATCHDOG_CONFIG.moveEpsilon,
+  tailSize = DEFAULT_WATCHDOG_CONFIG.tailSize,
+): { lastMoveMs: number | null; lastMovePos: [number, number, number] | null; tail: unknown[] } {
+  const lines = content.split(/\r?\n/).filter(Boolean);
+  let lastMoveMs: number | null = null;
+  let lastMovePos: [number, number, number] | null = null;
+  const parsed: unknown[] = [];
+
+  for (const line of lines) {
+    let ev: any;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    parsed.push(ev);
+    if (ev?.kind !== 'snapshot' || !Array.isArray(ev.player?.pos)) continue;
+    const ms = Date.parse(ev.at);
+    if (!Number.isFinite(ms)) continue;
+    const pos = ev.player.pos as [number, number, number];
+    if (!lastMovePos) {
+      lastMovePos = pos;
+      lastMoveMs = ms;
+    } else {
+      const dist = Math.hypot(pos[0] - lastMovePos[0], pos[1] - lastMovePos[1], pos[2] - lastMovePos[2]);
+      if (dist >= moveEpsilon) {
+        lastMovePos = pos;
+        lastMoveMs = ms;
+      }
+    }
+  }
+  return {
+    lastMoveMs,
+    lastMovePos,
+    tail: parsed.slice(-tailSize),
+  };
+}
+
+/** Parses UTC timestamped lines from plan.log text to find the latest real progress line and trailing lines. */
+export function parsePlanLogProgress(
+  content: string,
+  tailSize = DEFAULT_WATCHDOG_CONFIG.tailSize,
+): { lastProgressLogMs: number | null; lastProgressLogLine: string | null; tail: string[] } {
+  const lines = content.split(/\r?\n/).filter(Boolean);
+  let lastProgressLogMs: number | null = null;
+  let lastProgressLogLine: string | null = null;
+
+  for (const line of lines) {
+    const m = LOG_TS_RE.exec(line);
+    if (!m) continue;
+    const ms = Date.parse(m[1]);
+    if (!Number.isFinite(ms)) continue;
+    if (isProgressLogMessage(m[2])) {
+      lastProgressLogMs = ms;
+      lastProgressLogLine = line;
+    }
+  }
+  return {
+    lastProgressLogMs,
+    lastProgressLogLine,
+    tail: lines.slice(-tailSize),
+  };
+}
+
+/** Determines whether the bot is currently in an intentional sleep or active furnace smelting wait. */
+export function detectIntentionalExclusion(input: {
+  isSleeping?: boolean;
+  skillStack: string[];
+  activeStep: ActiveStepInfo | null;
+  lastLogLines: string[];
+}): 'sleep' | 'smelting' | null {
+  if (input.isSleeping || input.skillStack.includes('sleep')) return 'sleep';
+  const station = input.activeStep?.skill === 'use_station' ? String(input.activeStep.args?.station ?? '') : '';
+  if (
+    input.skillStack.includes('use_station') &&
+    (/^(furnace|smoker|blast_furnace)$/.test(station) ||
+      input.lastLogLines.slice(-15).some((l) => /use_station \{"station":"(?:furnace|smoker|blast_furnace)"|fuel: put \d+/.test(l)))
+  ) {
+    return 'smelting';
+  }
+  if (input.activeStep?.skill === 'shelter' && input.activeStep.args?.until === 'morning') {
+    return 'sleep';
+  }
+  return null;
+}
+
+export function buildWatchdogDump(opts: {
+  triggerType: 'stationary' | 'log_stall';
+  reason: string;
+  elapsedSinceMoveMs: number;
+  elapsedSinceLogMs: number;
+  bot: Bot | null;
+  nowMs?: number;
+  lastTimelineEvents: unknown[];
+  lastPlanLogLines: string[];
+}): WatchdogDump {
+  const nowMs = opts.nowMs ?? Date.now();
+  const ver = codeVersion();
+  const b: any = opts.bot;
+  const invSummary: Record<string, number> = {};
+  try {
+    for (const it of b?.inventory?.items?.() ?? []) {
+      invSummary[it.name] = (invSummary[it.name] ?? 0) + Number(it.count ?? 1);
+    }
+  } catch {
+    // bot may be disconnecting
+  }
+  const pos: [number, number, number] | null = b?.entity?.position
+    ? [Number(b.entity.position.x.toFixed(2)), Number(b.entity.position.y.toFixed(2)), Number(b.entity.position.z.toFixed(2))]
+    : null;
+  const step = body.activeStep;
+  return {
+    triggeredAt: new Date(nowMs).toISOString(),
+    triggerType: opts.triggerType,
+    reason: opts.reason,
+    elapsedSinceMoveMs: opts.elapsedSinceMoveMs,
+    elapsedSinceLogMs: opts.elapsedSinceLogMs,
+    commit: ver.commit,
+    dirty: ver.dirty,
+    activeStep: step
+      ? {
+          ...step,
+          elapsedSec: Math.round((nowMs - step.startedAtMs) / 1000),
+        }
+      : null,
+    activeSkillStack: [...body.skillStack],
+    reflex: {
+      bodyOwner: body.reason,
+      holders: body.activeHolders,
+      recentTransitions: [...body.recentTransitions],
+    },
+    bot: {
+      pos,
+      health: typeof b?.health === 'number' ? b.health : null,
+      food: typeof b?.food === 'number' ? b.food : null,
+      oxygen: typeof b?.oxygenLevel === 'number' ? b.oxygenLevel : null,
+      dimension: b?.game?.dimension ? String(b.game.dimension) : null,
+      heldItem: b?.heldItem?.name ?? null,
+      inventorySummary: invSummary,
+    },
+    lastTimelineEvents: opts.lastTimelineEvents,
+    lastPlanLogLines: opts.lastPlanLogLines,
+  };
+}
+
+export function startHeartbeatWatchdog(opts: {
+  runDir: string;
+  logFilePath: string;
+  timelinePath: string;
+  getBot: () => Bot | null;
+  onTrigger: (dump: WatchdogDump, dumpPath: string) => void;
+  config?: WatchdogConfig;
+}): () => void {
+  const cfg = { ...DEFAULT_WATCHDOG_CONFIG, ...(opts.config ?? {}) };
+  const startedAtMs = Date.now();
+  let stopped = false;
+  let fired = false;
+
+  const timer = setInterval(() => {
+    if (stopped || fired) return;
+    const nowMs = Date.now();
+    let tlContent = '';
+    let logContent = '';
+    try {
+      if (fs.existsSync(opts.timelinePath)) tlContent = fs.readFileSync(opts.timelinePath, 'utf8');
+    } catch {
+      // transient read failure
+    }
+    try {
+      if (fs.existsSync(opts.logFilePath)) logContent = fs.readFileSync(opts.logFilePath, 'utf8');
+    } catch {
+      // transient read failure
+    }
+    const tl = parseTimelineProgress(tlContent, cfg.moveEpsilon, cfg.tailSize);
+    const lg = parsePlanLogProgress(logContent, cfg.tailSize);
+    const bot = opts.getBot();
+    const excluded = detectIntentionalExclusion({
+      isSleeping: Boolean((bot as any)?.isSleeping),
+      skillStack: body.skillStack,
+      activeStep: body.activeStep,
+      lastLogLines: lg.tail,
+    });
+    const verdict = evaluateHeartbeat(
+      {
+        lastMoveMs: tl.lastMoveMs,
+        lastMovePos: tl.lastMovePos,
+        lastProgressLogMs: lg.lastProgressLogMs,
+        lastProgressLogLine: lg.lastProgressLogLine,
+        startedAtMs,
+        excluded,
+      },
+      nowMs,
+      cfg,
+    );
+    if (!verdict.trigger || !verdict.reason) return;
+    fired = true;
+    const dump = buildWatchdogDump({
+      triggerType: verdict.trigger,
+      reason: verdict.reason,
+      elapsedSinceMoveMs: verdict.elapsedSinceMoveMs,
+      elapsedSinceLogMs: verdict.elapsedSinceLogMs,
+      bot,
+      nowMs,
+      lastTimelineEvents: tl.tail,
+      lastPlanLogLines: lg.tail,
+    });
+    const dumpPath = path.join(opts.runDir, 'watchdog_dump.json');
+    try {
+      fs.writeFileSync(dumpPath, JSON.stringify(dump, null, 2));
+    } catch {
+      // best effort write
+    }
+    opts.onTrigger(dump, dumpPath);
+  }, cfg.pollIntervalMs);
+  timer.unref?.();
+
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}

@@ -1,8 +1,10 @@
 import fs from 'fs';
 import { installVehicleFix } from '../connection/vehicle_fix.js';
-import { execSync } from 'child_process';
 import { manifestFromRun, refuseToSave, resolveCheckpoint, writeCheckpoint } from './checkpoint.js';
 import { startStallWatch } from './stall_watch.js';
+import { startHeartbeatWatchdog } from './heartbeat_watchdog.js';
+import { codeVersion, formatCodeVersion } from './version.js';
+export { codeVersion };
 import path from 'path';
 import mineflayer, { Bot } from 'mineflayer';
 import { pathfinder } from 'mineflayer-pathfinder';
@@ -93,23 +95,6 @@ export interface BodyContext {
   onBotChange?: (fn: (bot: Bot | null, info: { restart: boolean }) => void | Promise<void>) => void;
   /** Restarts the bot now (see WorldEvent restart) and resolves with the new one. */
   restartBot?: (reason: string) => Promise<Bot>;
-}
-
-/**
- * The commit the code came from, read once per process (a run's code is loaded at start, so later commits do not
- * apply to it), and whether tracked files differed from it. A result can then be tied to the code that produced it.
- */
-let version: { commit?: string; dirty?: boolean } | null = null;
-export function codeVersion(): { commit?: string; dirty?: boolean } {
-  if (version) return version;
-  try {
-    const commit = execSync('git rev-parse --short HEAD', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const dirty = execSync('git status --porcelain --untracked-files=no', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().length > 0;
-    version = { commit, dirty };
-  } catch {
-    version = {};
-  }
-  return version;
 }
 
 /** Remembered entries in a places memory: named places plus every sighting. */
@@ -216,6 +201,7 @@ export async function runJudged(
     fileLog.write(`${new Date().toISOString()} ${line}\n`);
     log(line);
   };
+  runLog(`[version] ${formatCodeVersion(codeVersion())}`);
 
   const server = new HarnessServer({ players: ownerName ? [botName, ownerName] : [botName] });
   // The slot decides the instance folder and ports, so it is claimed before the world is made.
@@ -240,6 +226,7 @@ export async function runJudged(
   let summary = '';
   let stopReflexes = null as (() => void) | null;
   let stopPlaces = null as (() => void) | null;
+  let stopWatchdog = null as (() => void) | null;
   try {
     running = await server.start(world, { stdoutPath: path.join(runDir, 'server-stdout.log') });
     if (process.env.AICRAFT_PACKET_TRACE !== '0') process.env.AICRAFT_PACKET_TRACE = '1';
@@ -315,6 +302,23 @@ export async function runJudged(
 
     const abort = new AbortController();
     const deadline = setTimeout(() => abort.abort(new Error('time limit')), spec.timeoutSec * 1000);
+    let watchdogAbortedReason: string | null = null;
+    if (process.env.AICRAFT_DISABLE_HEARTBEAT_WATCHDOG !== '1') {
+      const logFilePath = path.join(runDir, `${spec.kind}.log`);
+      const timelinePath = path.join(runDir, 'timeline.ndjson');
+      stopWatchdog = startHeartbeatWatchdog({
+        runDir,
+        logFilePath,
+        timelinePath,
+        getBot: () => bot,
+        onTrigger: (dump, dumpPath) => {
+          if (abort.signal.aborted) return;
+          watchdogAbortedReason = `watchdog (${dump.triggerType}): ${dump.reason}`;
+          runLog(`[watchdog] ABORT ${dump.triggerType}: ${dump.reason}; dump written to ${dumpPath}`);
+          abort.abort(new Error(watchdogAbortedReason));
+        },
+      });
+    }
     if (spec.expect?.maxDeaths === 0 && process.env.AICRAFT_RUN_ON_AFTER_DEATH !== '1') {
       onDeath = () => {
         if (abort.signal.aborted) return;
@@ -431,16 +435,24 @@ export async function runJudged(
       let overrun: NodeJS.Timeout | undefined;
       const hardStop = new Promise<BodyOutput>((resolve) => {
         abort.signal.addEventListener('abort', () => {
+          const graceMs = watchdogAbortedReason ? 15_000 : HARD_STOP_GRACE_MS;
           overrun = setTimeout(() => {
-            runLog(`[harness] the run did not stop within ${HARD_STOP_GRACE_MS / 1000} s of its time limit; judging it as it stands`);
-            resolve({ endReason: 'time limit: the run did not stop when cancelled', unfinished: 'the run hung past its time limit' });
-          }, HARD_STOP_GRACE_MS);
+            if (watchdogAbortedReason) {
+              runLog(`[watchdog] run did not stop within ${graceMs / 1000} s of abort; forcing shutdown to release slot`);
+              resolve({ endReason: watchdogAbortedReason, unfinished: watchdogAbortedReason });
+            } else {
+              runLog(`[harness] the run did not stop within ${HARD_STOP_GRACE_MS / 1000} s of its time limit; judging it as it stands`);
+              resolve({ endReason: 'time limit: the run did not stop when cancelled', unfinished: 'the run hung past its time limit' });
+            }
+          }, graceMs);
         }, { once: true });
       });
       out = await Promise.race([body({ bot: b, signal: abort.signal, log: runLog, runDir, onBotChange, restartBot }), hardStop]);
       clearTimeout(overrun);
       await ownerRun;
     } finally {
+      stopWatchdog?.();
+      stopWatchdog = null;
       clearTimeout(deadline);
       for (const t of eventTimers) clearTimeout(t);
       polling = false;
@@ -455,6 +467,7 @@ export async function runJudged(
     log(`[${spec.kind}] error: ${message}`);
     verdict = errorVerdict(message);
   } finally {
+    stopWatchdog?.();
     stopReflexes?.();
     if (bot) stopWatchingDeaths(bot);
     stopPlaces?.();

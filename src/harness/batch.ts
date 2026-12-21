@@ -4,6 +4,8 @@ export interface BatchRunResult {
   runId: string;
   seed: string | undefined;
   verdict: Verdict;
+  efficiencyPassed?: boolean;
+  gateFailures?: string[];
 }
 
 export interface BatchCounts {

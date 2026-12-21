@@ -14,6 +14,8 @@ export interface PlayerSnapshot {
   dimension?: string;
   health?: number;
   food?: number;
+  /** Server-side breath ticks (300 when dry, <300 when underwater). */
+  air?: number;
 }
 
 function addItem(items: Record<string, number>, entry: any): void {
@@ -81,6 +83,7 @@ export async function snapshotPlayer(rcon: RconClient, name: string): Promise<Pl
     const dimension = await dataGet(rcon, name, 'Dimension');
     const health = await dataGet(rcon, name, 'Health');
     const food = await dataGet(rcon, name, 'foodLevel');
+    const air = await dataGet(rcon, name, 'Air');
     const selected = await dataGet(rcon, name, 'SelectedItemSlot');
     const worn = parseEquipment(equipment);
     const hand = worn.mainhand ?? mainHandFrom(inventory, selected);
@@ -93,6 +96,7 @@ export async function snapshotPlayer(rcon: RconClient, name: string): Promise<Pl
       dimension: typeof dimension === 'string' ? dimension : undefined,
       health: typeof health === 'number' ? health : undefined,
       food: typeof food === 'number' ? food : undefined,
+      air: typeof air === 'number' ? air : undefined,
     };
   } catch (err) {
     if (err instanceof OfflineError) return { name, online: false, items: {} };

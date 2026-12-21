@@ -6,6 +6,7 @@ import path from 'path';
 import { connectRconWithRetry, RconClient } from '../oracle/rcon.js';
 import { offlinePlayerUuid } from '../oracle/uuid.js';
 import { claimSlot, slotConfigFromEnv, slotDir, slotPorts } from './slots.js';
+import { codeVersion } from './version.js';
 
 /**
  * Runs a dedicated vanilla server instance for judged runs, separate from the
@@ -132,7 +133,8 @@ export class HarnessServer {
   async claim(log: (line: string) => void = (l) => console.log(l)): Promise<void> {
     if (this.fixed || this.releaseSlot) return;
     const waitMs = Number(process.env.HARNESS_LOCK_WAIT_SEC ?? 1800) * 1000;
-    const c = await claimSlot(slotConfigFromEnv(resolve('runtime')), { waitMs, log });
+    const ver = codeVersion();
+    const c = await claimSlot(slotConfigFromEnv(resolve('runtime')), { waitMs, log, commit: ver.commit, dirty: ver.dirty });
     this.instanceDir = c.dir;
     this.port = c.port;
     this.rconPort = c.rconPort;

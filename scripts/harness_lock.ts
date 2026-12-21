@@ -9,6 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import { liveTickets, lockLive, pidAlive, readLock, slotConfigFromEnv, slotDir, slotPorts } from '../src/harness/slots.js';
+import { currentRepoVersion, formatCodeVersion } from '../src/harness/version.js';
 
 /** How long ago `at` was; old-format locks carry no times. */
 const ago = (at: number, now: number) => (at <= 0 ? 'at an unknown time' : now - at < 120000 ? `${Math.round((now - at) / 1000)} s ago` : `${Math.round((now - at) / 60000)} min ago`);
@@ -17,6 +18,8 @@ function main(): void {
   const clear = process.argv.includes('--clear-stale');
   const cfg = slotConfigFromEnv();
   const now = Date.now();
+  const head = currentRepoVersion();
+  console.log(`HEAD: ${formatCodeVersion(head)}`);
   for (let n = 0; n < cfg.maxSlots; n++) {
     const file = path.join(slotDir(cfg.root, n), '.harness.lock');
     const lock = readLock(file);
@@ -27,7 +30,10 @@ function main(): void {
     }
     const live = lockLive(lock, now, cfg.staleMs, pidAlive);
     const state = live ? 'held' : pidAlive(lock.pid) ? 'stale (no heartbeat)' : 'stale (process gone)';
-    console.log(`slot ${n} (port ${port}, RCON ${rconPort}): ${state} by pid ${lock.pid}, started ${ago(lock.startedAt, now)}, heartbeat ${ago(lock.heartbeatAt, now)}`);
+    const slotSha = lock.commit ?? 'unknown';
+    const staleRev = live && head.commit && lock.commit !== head.commit ? ' [STALE vs HEAD]' : '';
+    const dirtyTag = lock.dirty === true ? ' (dirty)' : '';
+    console.log(`slot ${n} (port ${port}, RCON ${rconPort}): ${state} by pid ${lock.pid}, commit=${slotSha}${dirtyTag}${staleRev}, started ${ago(lock.startedAt, now)}, heartbeat ${ago(lock.heartbeatAt, now)}`);
     if (lock.cmd) console.log(`  ${lock.cmd}`);
     if (!live && clear) {
       fs.rmSync(file, { force: true });

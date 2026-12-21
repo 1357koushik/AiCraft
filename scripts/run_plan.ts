@@ -3,8 +3,9 @@
  *
  *   npm run plan -- scenarios/plans/stone_pickaxe.json
  *   npm run plan -- scenarios/plans/stone_pickaxe.json --seeds 20261109,7,42 --repeat 3
+ *   npm run plan -- scenarios/plans/stone_pickaxe.json --no-efficiency-gate
  *
- * Exit code: 0 if every run is PASS, 1 otherwise.
+ * Exit code: 0 if every run is PASS (and passes the efficiency gate unless --no-efficiency-gate), 1 otherwise.
  */
 import fs from 'fs';
 import os from 'os';
@@ -12,6 +13,7 @@ import path from 'path';
 import { loadPlanFile, runPlanSpec } from '../src/harness/plan_runner.js';
 import { BatchRunResult, formatBatchMarkdown, summarizeBatch } from '../src/harness/batch.js';
 import { resolveParallelism, runWorkerPool, spawnTsxWorker } from '../src/harness/worker_pool.js';
+import { auditRunDir, writeAuditFiles } from '../src/harness/audit.js';
 import type { Verdict } from '../src/oracle/session.js';
 import { logDir } from '../src/utils/paths.js';
 
@@ -26,11 +28,45 @@ function resolvePlanPath(input?: string): string | undefined {
   return input;
 }
 
+function runCountsAsPass(r: BatchRunResult, efficiencyGate: boolean): boolean {
+  if (r.verdict.status !== 'PASS') return false;
+  if (efficiencyGate && r.efficiencyPassed === false) return false;
+  return true;
+}
+
+function auditFinishedRun(runDir: string, efficiencyGate: boolean): { efficiencyPassed: boolean; gateFailures: string[] } {
+  try {
+    const report = auditRunDir(runDir);
+    const out = writeAuditFiles(runDir, report);
+    console.log(`[audit] wrote ${out.jsonPath} and ${out.mdPath} (gate: ${report.efficiencyPassed ? 'PASS' : 'FAIL'})`);
+    if (!report.efficiencyPassed) {
+      const rules = report.gateFailures.map((g) => `${g.rule}: ${g.message}`);
+      console.log(`[audit] efficiency gate ${efficiencyGate ? 'FAILED' : 'WARNED (--no-efficiency-gate)'}: ${rules.join(' | ')}`);
+      const verdictMdPath = path.join(runDir, 'verdict.md');
+      if (fs.existsSync(verdictMdPath)) {
+        const section = [
+          '',
+          `## Efficiency Gate (${efficiencyGate ? 'FAILED' : 'WARNED - overridden'})`,
+          '',
+          ...report.gateFailures.map((g) => `- **${g.rule}** (${g.value}, limit ${g.threshold}): ${g.message}`),
+          '',
+        ].join('\n');
+        fs.appendFileSync(verdictMdPath, section);
+      }
+      return { efficiencyPassed: false, gateFailures: rules };
+    }
+    return { efficiencyPassed: true, gateFailures: [] };
+  } catch (err) {
+    console.log(`[audit] could not audit ${runDir}: ${(err as Error).message}`);
+    return { efficiencyPassed: true, gateFailures: [] };
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const file = resolvePlanPath(args.shift());
   if (!file || !fs.existsSync(file)) {
-    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n] [--save-checkpoint name] [--parallel [n]] [--bail]');
+    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n] [--save-checkpoint name] [--parallel [n]] [--bail] [--no-efficiency-gate]');
     process.exit(2);
   }
   const spec = loadPlanFile(file);
@@ -40,6 +76,7 @@ async function main(): Promise<void> {
   let parallelMode: 'auto' | number | undefined;
   let bail = false;
   let workerOut: string | undefined;
+  let efficiencyGate = true;
   while (args.length) {
     const flag = args.shift();
     if (flag === '--seeds') seeds = (args.shift() ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -56,6 +93,7 @@ async function main(): Promise<void> {
       }
     } else if (flag === '--bail') bail = true;
     else if (flag === '--worker-out') workerOut = args.shift();
+    else if (flag === '--no-efficiency-gate') efficiencyGate = false;
     else throw new Error(`Unknown option ${flag}`);
   }
 
@@ -68,7 +106,7 @@ async function main(): Promise<void> {
   const results: BatchRunResult[] = [];
 
   if (concurrency > 1) {
-    console.log(`[batch] running ${total} job(s) in parallel (concurrency=${concurrency}${bail ? ', bail=true' : ''})`);
+    console.log(`[batch] running ${total} job(s) in parallel (concurrency=${concurrency}${bail ? ', bail=true' : ''}${efficiencyGate ? '' : ', efficiencyGate=off'})`);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aicraft-plan-pool-'));
     try {
       const pool = await runWorkerPool<typeof jobs[number], BatchRunResult>(
@@ -76,13 +114,14 @@ async function main(): Promise<void> {
         concurrency,
         {
           bail,
-          isPass: (r) => r.verdict.status === 'PASS',
+          isPass: (r) => runCountsAsPass(r, efficiencyGate),
         },
         async (job, idx) => {
           const outFile = path.join(tmpDir, `job-${idx}.json`);
           const childArgs = [file, '--worker-out', outFile];
           if (job.seed !== undefined) childArgs.push('--seeds', job.seed);
           if (saveCheckpoint) childArgs.push('--save-checkpoint', saveCheckpoint);
+          if (!efficiencyGate) childArgs.push('--no-efficiency-gate');
           const { code } = await spawnTsxWorker('scripts/run_plan.ts', childArgs, {
             label: `seed:${job.seed ?? 'random'}#${job.repeatIndex}`,
           });
@@ -115,7 +154,14 @@ async function main(): Promise<void> {
       };
       try {
         const out = await runPlanSpec({ ...spec, seed }, { saveCheckpoint });
-        entry = { runId: out.runId, seed, verdict: out.verdict };
+        const audit = auditFinishedRun(out.runDir, efficiencyGate);
+        entry = {
+          runId: out.runId,
+          seed,
+          verdict: out.verdict,
+          efficiencyPassed: audit.efficiencyPassed,
+          gateFailures: audit.gateFailures,
+        };
       } catch (err) {
         const now = new Date().toISOString();
         const verdict: Verdict = { status: 'ERROR', reason: (err as Error).message, checks: [], assists: [], deaths: 0, deathMessages: [], discrepancies: [], startedAt: now, endedAt: now, durationSec: 0, finalSnapshot: null };
@@ -128,7 +174,7 @@ async function main(): Promise<void> {
         fs.writeFileSync(workerOut, JSON.stringify(entry));
         break;
       }
-      if (bail && entry.verdict.status !== 'PASS') {
+      if (bail && !runCountsAsPass(entry, efficiencyGate)) {
         if (idx + 1 < jobs.length) console.log(`[batch] stopped early on failure (--bail): skipped ${jobs.length - idx - 1} queued job(s)`);
         break;
       }
@@ -141,11 +187,11 @@ async function main(): Promise<void> {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '_');
     const dir = path.resolve(logDir('runs', `batch_${stamp}_plan_${spec.id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40)}`));
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify({ planId: spec.id, ...summary }, null, 2));
+    fs.writeFileSync(path.join(dir, 'summary.json'), JSON.stringify({ planId: spec.id, efficiencyGate, ...summary }, null, 2));
     fs.writeFileSync(path.join(dir, 'summary.md'), md);
     console.log(`\n${md}\n[batch] summary written to ${dir}`);
   }
-  process.exit(results.every((r) => r.verdict.status === 'PASS') ? 0 : 1);
+  process.exit(results.every((r) => runCountsAsPass(r, efficiencyGate)) ? 0 : 1);
 }
 
 main().catch((err) => {

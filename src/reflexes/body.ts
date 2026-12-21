@@ -8,6 +8,24 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * because of that: helpers such as world.goTo see `reflexActive`, wait for the release, and carry on.
  * This is the "pause and resume" from ROADMAP.md Phase 1. One bot per process, so one instance.
  */
+export interface ReflexTransition {
+  at: string;
+  event: 'takeover' | 'release' | 'dropped';
+  reason: string;
+  heldMs?: number;
+}
+
+export interface ActiveStepInfo {
+  index: number;
+  total: number;
+  skill: string;
+  args: Record<string, unknown>;
+  startedAt: string;
+  startedAtMs: number;
+}
+
+const MAX_RECENT_TRANSITIONS = 30;
+
 class BodyControl extends EventEmitter {
   /**
    * Every reflex holding the body, in the order they took it. One reflex finishing used to free a body another still
@@ -20,9 +38,15 @@ class BodyControl extends EventEmitter {
   private reflexScope = new AsyncLocalStorage<boolean>();
   /** Holds that outlived MAX_HOLD_MS and were dropped, for the log. */
   dropped: Array<{ reason: string; heldMs: number }> = [];
+  /** Ring buffer of recent reflex body transitions for watchdog dumps. */
+  recentTransitions: ReflexTransition[] = [];
   private releasedAt = 0;
   /** The skill running now (set by runSkill), so a reflex can leave some work to it: guard handles creepers. */
   activeSkill: string | null = null;
+  /** Live nested skill call stack (outermost first), maintained by runSkill. */
+  skillStack: string[] = [];
+  /** Active plan step metadata, maintained by runPlan. */
+  activeStep: ActiveStepInfo | null = null;
   /** What guard is protecting (the owner or a spot), so a flee never leads a mob there. Null when not guarding. */
   guardSpot: { x: number; y: number; z: number } | null = null;
   /**
@@ -40,6 +64,24 @@ class BodyControl extends EventEmitter {
     return this.holders.length > 0;
   }
 
+  private recordTransition(event: ReflexTransition['event'], reason: string, heldMs?: number): void {
+    this.recentTransitions.push({
+      at: new Date().toISOString(),
+      event,
+      reason,
+      ...(heldMs !== undefined ? { heldMs } : {}),
+    });
+    if (this.recentTransitions.length > MAX_RECENT_TRANSITIONS) {
+      this.recentTransitions.splice(0, this.recentTransitions.length - MAX_RECENT_TRANSITIONS);
+    }
+  }
+
+  /** Snapshot of all current body holders (bottom to top). */
+  get activeHolders(): string[] {
+    this.dropStale();
+    return [...this.holders];
+  }
+
   /**
    * Drops holds older than MAX_HOLD_MS. No reflex needs the body that long; one that never let go (a block placement
    * awaiting an update that never came) stood the bot still until a zombie killed it, and every skill waited on it.
@@ -47,8 +89,11 @@ class BodyControl extends EventEmitter {
   private dropStale(now = Date.now()): void {
     for (let i = this.holders.length - 1; i >= 0; i--) {
       if (now - this.since[i] <= MAX_HOLD_MS) continue;
-      this.dropped.push({ reason: this.holders[i], heldMs: now - this.since[i] });
-      this.emit('dropped', this.holders[i], now - this.since[i]);
+      const heldMs = now - this.since[i];
+      const reason = this.holders[i];
+      this.dropped.push({ reason, heldMs });
+      this.recordTransition('dropped', reason, heldMs);
+      this.emit('dropped', reason, heldMs);
       this.holders.splice(i, 1);
       this.since.splice(i, 1);
       if (!this.holders.length) {
@@ -71,6 +116,7 @@ class BodyControl extends EventEmitter {
   takeover(reason: string): void {
     this.holders.push(reason);
     this.since.push(Date.now());
+    this.recordTransition('takeover', reason);
     this.emit('takeover', reason);
   }
 
@@ -79,8 +125,11 @@ class BodyControl extends EventEmitter {
     if (!this.holders.length) return;
     const i = reason === undefined ? this.holders.length - 1 : this.holders.lastIndexOf(reason);
     if (i < 0) return;
+    const releasedReason = this.holders[i];
+    const heldMs = Date.now() - this.since[i];
     this.holders.splice(i, 1);
     this.since.splice(i, 1);
+    this.recordTransition('release', releasedReason, heldMs);
     if (this.holders.length) return;
     this.releasedAt = Date.now();
     this.emit('release');
