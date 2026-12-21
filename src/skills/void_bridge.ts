@@ -148,41 +148,43 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
         const existing = bot.blockAt(new Vec3(next.x, floorY, next.z));
         const preProbe = measureDropBelow(blockAt, { x: next.x, y: floorY, z: next.z });
         const replacingMagma = existing?.name === 'magma_block';
-        if (!replacingMagma && !shouldBridgeCell(preProbe.dropBelow, preProbe.hazardBelow, false)) {
+        const needsFill = replacingMagma || shouldBridgeCell(preProbe.dropBelow, preProbe.hazardBelow, false);
+        if (!needsFill) {
           ctx.log(`[bridge] skipping shallow non-hazard fill at ${next.x} ${floorY} ${next.z} (drop=${preProbe.dropBelow})`);
-          continue;
-        }
-        if (existing && !/^(air|cave_air|void_air|lava|flowing_lava|water|flowing_water)$/.test(existing.name)) {
-          await equipFastest(bot, existing);
-          await bot.dig(existing, true).catch(() => undefined);
-        }
-        let r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
-        if (!solid(blockAt(next.x, floorY, next.z)) && !ctx.signal.aborted) {
-          // A reflex (e.g. cover/shelter) may have consumed the last block of `item`; re-pick another held block once.
-          const alt = pickBridgeBlock(bagCounts(bot));
-          if (alt && alt !== item) {
-            item = alt;
-            r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
+          // Fall through to step onto `next` instead of looping without advancing.
+        } else {
+          if (existing && !/^(air|cave_air|void_air|lava|flowing_lava|water|flowing_water)$/.test(existing.name)) {
+            await equipFastest(bot, existing);
+            await bot.dig(existing, true).catch(() => undefined);
           }
+          let r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
+          if (!solid(blockAt(next.x, floorY, next.z)) && !ctx.signal.aborted) {
+            // A reflex (e.g. cover/shelter) may have consumed the last block of `item`; re-pick another held block once.
+            const alt = pickBridgeBlock(bagCounts(bot));
+            if (alt && alt !== item) {
+              item = alt;
+              r = await runSkill(placeSkill, ctx, { item, x: next.x, y: floorY, z: next.z });
+            }
+          }
+          if (!solid(blockAt(next.x, floorY, next.z))) {
+            ctx.log(`[bridge] could not place ${item} at ${next.x} ${floorY} ${next.z}: ${r.message}`);
+            return { placed, drops, stop: 'blocked' };
+          }
+          placed++;
+          recordNavBlockPlaced({
+            pos: [next.x, floorY, next.z],
+            block: item,
+            reason: 'bridge',
+            dropBelow: preProbe.dropBelow,
+            hazardBelow: replacingMagma ? 'magma' : preProbe.hazardBelow,
+            skill: 'void_bridge',
+          });
         }
-        if (!solid(blockAt(next.x, floorY, next.z))) {
-          ctx.log(`[bridge] could not place ${item} at ${next.x} ${floorY} ${next.z}: ${r.message}`);
-          return { placed, drops, stop: 'blocked' };
-        }
-        placed++;
-        recordNavBlockPlaced({
-          pos: [next.x, floorY, next.z],
-          block: item,
-          reason: 'bridge',
-          dropBelow: preProbe.dropBelow,
-          hazardBelow: replacingMagma ? 'magma' : preProbe.hazardBelow,
-          skill: 'void_bridge',
-        });
       }
-      // Sneak onto the new block (sneaking does not walk off its far edge).
+      // Sneak onto a level solid block (sneaking refuses to step down into a skipped shallow dip).
       const dest = new Vec3(next.x + 0.5, floorY + 1, next.z + 0.5);
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
-      bot.setControlState('sneak', true);
+      bot.setControlState('sneak', solid(blockAt(next.x, floorY, next.z)));
       bot.setControlState('forward', true);
       const until = Date.now() + 1500;
       while (Date.now() < until && !ctx.signal.aborted && Math.hypot(bot.entity.position.x - dest.x, bot.entity.position.z - dest.z) > 0.4) await sleep(50);
