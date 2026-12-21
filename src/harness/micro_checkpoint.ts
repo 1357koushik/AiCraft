@@ -113,6 +113,7 @@ export async function saveLiveMicroCheckpoint(opts: {
 /** Tracks live milestones during a judged run and saves each micro-checkpoint once. */
 export class MicroCheckpointRecorder {
   private readonly saved = new Set<MicroMilestone>();
+  private readonly failed = new Set<MicroMilestone>();
   private readonly logBuffer: string[] = [];
   private saving = false;
 
@@ -139,10 +140,11 @@ export class MicroCheckpointRecorder {
 
   async check(snapshot: PlayerSnapshot | null): Promise<MicroMilestone[]> {
     if (this.saving) return [];
+    const skip = new Set<MicroMilestone>([...this.saved, ...this.failed]);
     const due = detectMicroMilestones({
       snapshot,
       logLines: this.logBuffer,
-      alreadySaved: this.saved,
+      alreadySaved: skip,
     });
     if (!due.length) return [];
     this.saving = true;
@@ -164,7 +166,8 @@ export class MicroCheckpointRecorder {
           savedNow.push(milestone);
           this.opts.log(`[micro-checkpoint] saved ${milestone} -> ${dir}`);
         } catch (err) {
-          this.opts.log(`[micro-checkpoint] failed saving ${milestone}: ${(err as Error).message}`);
+          this.failed.add(milestone);
+          this.opts.log(`[micro-checkpoint] failed saving ${milestone} (skipping further retries): ${(err as Error).message}`);
         }
       }
     } finally {

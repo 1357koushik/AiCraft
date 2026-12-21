@@ -197,11 +197,15 @@ export function parsePlanLogProgress(
 /** Determines whether the bot is currently in an intentional sleep or active furnace smelting wait. */
 export function detectIntentionalExclusion(input: {
   isSleeping?: boolean;
+  activeStation?: string | null;
   skillStack: string[];
   activeStep: ActiveStepInfo | null;
   lastLogLines: string[];
 }): 'sleep' | 'smelting' | null {
   if (input.isSleeping || input.skillStack.includes('sleep')) return 'sleep';
+  if (input.activeStation && /^(furnace|smoker|blast_furnace)$/.test(input.activeStation)) {
+    return 'smelting';
+  }
   const station = input.activeStep?.skill === 'use_station' ? String(input.activeStep.args?.station ?? '') : '';
   if (
     input.skillStack.includes('use_station') &&
@@ -308,6 +312,7 @@ export function startHeartbeatWatchdog(opts: {
     const bot = opts.getBot();
     const excluded = detectIntentionalExclusion({
       isSleeping: Boolean((bot as any)?.isSleeping),
+      activeStation: body.activeStation,
       skillStack: body.skillStack,
       activeStep: body.activeStep,
       lastLogLines: lg.tail,

@@ -47,6 +47,8 @@ class BodyControl extends EventEmitter {
   skillStack: string[] = [];
   /** Active plan step metadata, maintained by runPlan. */
   activeStep: ActiveStepInfo | null = null;
+  /** Active cooking station name ('furnace'|'smoker'|'blast_furnace') while smelting, maintained by use_station. */
+  activeStation: string | null = null;
   /** What guard is protecting (the owner or a spot), so a flee never leads a mob there. Null when not guarding. */
   guardSpot: { x: number; y: number; z: number } | null = null;
   /**

@@ -109,5 +109,19 @@ describe('mid-stage micro-checkpoints', () => {
       }),
     ).rejects.toThrow();
     expect(errCmds).toEqual(['save-off', 'save-all flush', 'save-on']);
+
+    // Ensure a failed milestone is not retried on every subsequent poll tick.
+    const retryCmds: string[] = [];
+    const retryRecorder = new MicroCheckpointRecorder({
+      seed: '42',
+      runId: 'plan_test_3',
+      worldDir: path.join(root, 'missing_world'),
+      rcon: { command: async (c: string) => { retryCmds.push(c); return 'ok'; } },
+      log: () => undefined,
+      root,
+    });
+    await retryRecorder.check({ name: 'dragonai', online: true, dimension: 'minecraft:the_nether', items: {} });
+    await retryRecorder.check({ name: 'dragonai', online: true, dimension: 'minecraft:the_nether', items: {} });
+    expect(retryCmds.length).toBe(3); // only one save-off/save-all flush/save-on attempt
   });
 });

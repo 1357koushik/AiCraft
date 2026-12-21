@@ -216,6 +216,15 @@ describe('heartbeat watchdog', () => {
     expect(
       detectIntentionalExclusion({
         isSleeping: false,
+        activeStation: 'furnace',
+        skillStack: ['obtain', 'use_station'],
+        activeStep: { index: 4, total: 12, skill: 'obtain', args: { item: 'food' }, startedAt: '', startedAtMs: start },
+        lastLogLines: Array.from({ length: 20 }, () => '[micro-checkpoint] spam'),
+      }),
+    ).toBe('smelting');
+    expect(
+      detectIntentionalExclusion({
+        isSleeping: false,
         skillStack: ['explore_for'],
         activeStep: { index: 1, total: 1, skill: 'explore_for', args: { target: 'fortress' }, startedAt: '', startedAtMs: start },
         lastLogLines: [],

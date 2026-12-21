@@ -488,6 +488,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
     taken += n;
   };
 
+  body.activeStation = args.station;
   try {
     await ensureOpen(bot, block, s, ctx);
     evidence.push(`opened ${block.name}: input ${at(s.win, 0)?.name ?? '-'}, fuel ${at(s.win, 1)?.name ?? '-'}, output ${at(s.win, 2)?.name ?? '-'}`);
@@ -579,6 +580,7 @@ async function runCooking(ctx: SkillContext, args: UseStationArgs, recipe: Stati
       rejected = (err as Error).message;
     }
   } finally {
+    body.activeStation = null;
     // Take back everything we put there that did not get used, plus any output, then close.
     if (s.win) {
       try {

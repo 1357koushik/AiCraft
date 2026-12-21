@@ -117,7 +117,10 @@ export function writeCheckpoint(o: { root?: string; worldDir: string; placesFile
       : checkpointPath(o.root ?? CHECKPOINT_ROOT, o.manifest.name, o.manifest.seed);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  fs.cpSync(o.worldDir, path.join(dir, 'world'), { recursive: true });
+  fs.cpSync(o.worldDir, path.join(dir, 'world'), {
+    recursive: true,
+    filter: (src) => path.basename(src) !== 'session.lock',
+  });
   fs.rmSync(path.join(dir, 'world', 'session.lock'), { force: true });
   if (o.placesFile && fs.existsSync(o.placesFile)) fs.copyFileSync(o.placesFile, path.join(dir, 'places.json'));
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(o.manifest, null, 2));
