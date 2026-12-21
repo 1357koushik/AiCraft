@@ -10,6 +10,8 @@ import { burnTicks, useStationSkill } from './use_station.js';
 import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY } from './descend.js';
 import { compass, exploreForSkill, nearestBiomeXZ, walkXZ } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
+import { buildBlazeBunker } from './blaze_spawner.js';
+import { buildEndermanRoof } from './enderman_farm.js';
 import { restSkill } from './rest.js';
 import { Vec3 } from 'vec3';
 import { goTo, setAllowPillar, sleep } from './world.js';
@@ -1610,6 +1612,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   if (item === 'ender_pearl') {
     await stepDownToWarpedFloor(bot.entity.position.x, bot.entity.position.z);
     await healIfLow(job, 18, 'before the first round of endermen');
+    if (inNether && !job.ctx.signal.aborted) {
+      const roofOk = await buildEndermanRoof(job.ctx, bot.entity.position);
+      if (roofOk) note(`built 3x3 Enderman roof at y+2 above ${bot.entity.position.floored()}`);
+    }
+  }
+  if (item === 'blaze_rod' && spawnerAt && !job.ctx.signal.aborted) {
+    await buildBlazeBunker(job.ctx, spawnerAt, note);
   }
   const beforeHunt = held(bot, [item]);
   let r = await step(job, `${need} ${item}`, huntSkill, {

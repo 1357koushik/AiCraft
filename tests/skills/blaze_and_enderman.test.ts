@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { Vec3 } from 'vec3';
+import { planBlazeBunkerWalls, shouldRebuildBlazeBunker } from '../../src/skills/blaze_spawner.js';
+import { hasLavaNearPos, isSafePearlDrop, planEndermanRoof } from '../../src/skills/enderman_farm.js';
+
+describe('blaze spawner corner bunker helpers', () => {
+  it('plans a 2-high L-shaped shield wall between stand position and spawner', () => {
+    const stand = new Vec3(0, 64, 0);
+    const spawner = new Vec3(6, 65, 0);
+    const walls = planBlazeBunkerWalls(spawner, stand);
+    expect(walls).toHaveLength(4);
+    expect(walls.map((p) => [p.x, p.y, p.z])).toEqual([
+      [1, 64, 0],
+      [1, 65, 0],
+      [1, 64, 1],
+      [1, 65, 1],
+    ]);
+
+    const empty = () => ({ name: 'air', boundingBox: 'empty' });
+    expect(shouldRebuildBlazeBunker(empty, walls)).toBe(true);
+
+    const partial = (p: Vec3) =>
+      p.x === 1 && p.z === 0 && (p.y === 64 || p.y === 65)
+        ? { name: 'cobblestone', boundingBox: 'block' }
+        : { name: 'air', boundingBox: 'empty' };
+    expect(shouldRebuildBlazeBunker(partial, walls)).toBe(false);
+  });
+});
+
+describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
+  it('plans a 9-block 3x3 ceiling at y+2 centered above the bot', () => {
+    const roof = planEndermanRoof(new Vec3(10.2, 64.0, -5.7));
+    expect(roof).toHaveLength(9);
+    expect(roof[0]).toEqual(new Vec3(10, 66, -6));
+    expect(roof.every((p) => p.y === 66)).toBe(true);
+  });
+
+  it('detects nearby lava and restricts pickup near lava strictly to ender_pearl', () => {
+    const at = new Vec3(0, 64, 0);
+    const withLava = (p: Vec3) =>
+      p.x === 2 && p.y === 63 && p.z === 0
+        ? { name: 'lava', boundingBox: 'empty' }
+        : { name: 'netherrack', boundingBox: 'block' };
+    const noLava = () => ({ name: 'warped_nylium', boundingBox: 'block' });
+
+    expect(hasLavaNearPos(withLava, at, 3)).toBe(true);
+    expect(hasLavaNearPos(noLava, at, 3)).toBe(false);
+
+    expect(isSafePearlDrop('ender_pearl', true)).toBe(true);
+    expect(isSafePearlDrop('warped_stem', true)).toBe(false);
+    expect(isSafePearlDrop('netherrack', true)).toBe(false);
+    expect(isSafePearlDrop('warped_stem', false)).toBe(true);
+    expect(isSafePearlDrop(undefined, false)).toBe(false);
+  });
+});

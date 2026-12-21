@@ -8,6 +8,7 @@ import { HOSTILE, bestWeaponInHand, creeperFusing, lowerShield, shieldBetweenSwi
 import { lootTableItems } from '../knowledge/harvest.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
+import { hasLavaNearPos, isSafePearlDrop } from './enderman_farm.js';
 import { dropJunk, JUNK_KEEP } from './junk.js';
 import { CREEPER_BACKOFF, creeperBackStep, creeperStrike } from './guard.js';
 import { countItems, goTo, sleep, stopMotion, stopPathfinder, stripNs } from './world.js';
@@ -499,8 +500,12 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           if ((bot.health ?? 20) < HUNT_MIN_HEALTH) dropAc.abort();
         }, 200) : null;
         const keep = [args.item, args.animal].filter((x): x is string => Boolean(x));
+        const dropNearLava = args.item === 'ender_pearl' && typeof bot.blockAt === 'function' && hasLavaNearPos((p) => bot.blockAt(p), at, 3);
         const wanted = args.item
-          ? (n: string) => keep.includes(n) || (!(n in JUNK_KEEP) && !/^(wooden|stone)_pickaxe$/.test(n))
+          ? (n: string) =>
+              args.item === 'ender_pearl' && dropNearLava
+                ? isSafePearlDrop(n, true)
+                : keep.includes(n) || (!(n in JUNK_KEEP) && !/^(wooden|stone)_pickaxe$/.test(n))
           : undefined;
         let r;
         try {
