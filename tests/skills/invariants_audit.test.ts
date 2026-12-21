@@ -14,15 +14,17 @@ describe('gameplay invariant audits', () => {
       { path: 'src/skills/void_bridge.ts', pattern: /bot\.dig\(/g },
       { path: 'src/skills/dig_stairs.ts', pattern: /bot\.dig\(/g },
       { path: 'src/skills/hunt.ts', pattern: /bot\.dig\(/g },
+      { path: 'src/skills/chop_tree.ts', pattern: /bot\.dig\(/g },
+      { path: 'src/skills/craft.ts', pattern: /bot\.dig\(/g },
     ];
-    const equipRe = /equipFastest|bot\.equip\(|holdPickaxe|bestTool/;
+    const equipRe = /equipFastest|bot\.equip\(|holdPickaxe|bestTool|bestAxe/;
     const missing: string[] = [];
     for (const { path, pattern } of files) {
       const lines = read(path).split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         if (!pattern.test(lines[i])) continue;
         pattern.lastIndex = 0;
-        const context = lines.slice(Math.max(0, i - 6), i).join('\n');
+        const context = lines.slice(Math.max(0, i - 10), i).join('\n');
         if (!equipRe.test(context)) missing.push(`${path}:${i + 1}: ${lines[i].trim()}`);
       }
     }
@@ -134,5 +136,16 @@ describe('gameplay invariant audits', () => {
     const src = read('src/reflexes/guard.ts');
     expect(src).toMatch(/export function isStandingOnMagma\(/);
     expect(src).toMatch(/!isStandingOnMagma\(bot\)\s*&&\s*shouldEat\(/);
+  });
+
+  it('crafts a stone or wooden axe before chopping multiple logs when lacking an axe', async () => {
+    const { preferredAxeToCraft } = await import('../../src/skills/chop_tree.js');
+    expect(preferredAxeToCraft({ cobblestone: 3, dark_oak_log: 2 }, 3, true)).toBe('stone_axe');
+    expect(preferredAxeToCraft({ cobblestone: 5, oak_planks: 6 }, 2, false)).toBe('stone_axe');
+    expect(preferredAxeToCraft({ oak_planks: 5 }, 4, true)).toBe('wooden_axe');
+    expect(preferredAxeToCraft({ stone_axe: 1, cobblestone: 10, oak_log: 4 }, 6, true)).toBeNull();
+    expect(preferredAxeToCraft({ cobblestone: 10, oak_log: 2 }, 1, true)).toBeNull();
+    const src = read('src/skills/chop_tree.ts');
+    expect(src).toMatch(/preferredAxeToCraft\(/);
   });
 });

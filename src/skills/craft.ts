@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { placeStation } from './use_station.js';
+import { equipFastest } from './dig_stairs.js';
 import type { Bot } from 'mineflayer';
 import { goals } from 'mineflayer-pathfinder';
 import { getAllRecipesForItem } from '../actions/crafting.js';
@@ -239,7 +240,10 @@ export const craftSkill: SkillDefinition<CraftArgs> = {
       const at = table.position.clone();
       try {
         const placedTable = bot.blockAt(at);
-        if (placedTable?.name === 'crafting_table') await bot.dig(placedTable, true);
+        if (placedTable?.name === 'crafting_table') {
+          await equipFastest(bot, placedTable);
+          await bot.dig(placedTable, true);
+        }
         await pickUpDrops(ctx, { radius: 4, around: at.offset(0.5, 0.5, 0.5), wanted: (n: string) => n === 'crafting_table', windowMs: 3000 }).catch(() => undefined);
         if (bot.blockAt(at)?.name !== 'crafting_table') broken.push({ x: at.x, y: at.y, z: at.z, block: 'crafting_table' });
         evidence.push(`took the crafting table back: ${hasTableItem(bot) ? 'in the bag' : 'not picked up'}`);

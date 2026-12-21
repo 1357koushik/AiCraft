@@ -53,6 +53,8 @@ function main(): void {
   let prevTs: number | null = null;
   let furnaceCrafts = 0;
   let tableCrafts = 0;
+  let bedCrafts = 0;
+  let coalNoProgress = 0;
   let noPaths = 0;
   let drownReflex = 0;
   let deaths: string[] = [];
@@ -83,6 +85,8 @@ function main(): void {
     }
     if (/1 furnace: craft/.test(msg)) furnaceCrafts++;
     if (/1 crafting_table: craft/.test(msg)) tableCrafts++;
+    if (/1 \w+_bed: craft/.test(msg)) bedCrafts++;
+    if (/coal_ore: no_progress/.test(msg)) coalNoProgress++;
     if (/no_path/.test(msg)) noPaths++;
     if (/\[reflex\] drowning: took over/.test(msg)) drownReflex++;
     if (/\[death\] respawned/.test(msg)) deaths.push(`${m[1]} ${msg}`);
@@ -99,8 +103,10 @@ function main(): void {
     }
   }
 
-  if (furnaceCrafts > 2) findings.push(`Repeated furnace crafting: ${furnaceCrafts}x`);
-  if (tableCrafts > 3) findings.push(`Repeated crafting_table crafting: ${tableCrafts}x`);
+  if (furnaceCrafts > 1) findings.push(`Repeated furnace crafting: ${furnaceCrafts}x`);
+  if (tableCrafts > 1) findings.push(`Repeated crafting_table crafting: ${tableCrafts}x`);
+  if (bedCrafts > 1) findings.push(`Repeated bed crafting: ${bedCrafts}x`);
+  if (coalNoProgress > 0) findings.push(`Coal mining hit no_progress: ${coalNoProgress}x (consider charcoal/planks fallback)`);
   if (noPaths >= 10) findings.push(`High pathfinding churn: ${noPaths}x no_path`);
   if (drownReflex >= 4) findings.push(`Extended swimming/water hazard: ${drownReflex}x drowning reflex (check boat crafting)`);
   if (deaths.length) findings.push(`Deaths (${deaths.length}): ${deaths.join(' | ')}`);
@@ -116,6 +122,10 @@ function main(): void {
     let maxStationaryPos = '';
     let woolAtNight = false;
     let swordIdleCount = 0;
+    let prevLogTotal = 0;
+    let bareHandLogGains = 0;
+    let bareHandLogWithCobble = 0;
+    let bareHandWithPickaxeUnderground = 0;
 
     for (const line of tlLines) {
       let ev: any;
@@ -148,6 +158,19 @@ function main(): void {
         woolAtNight = true;
       }
       if (/sword$/.test(ev.player.equipment?.mainhand ?? '') && /_nether$/.test(ev.player.dimension ?? '')) swordIdleCount++;
+      const mainhand = ev.player.equipment?.mainhand ?? '';
+      const hasAxe = Object.entries(items).some(([k, v]) => k.endsWith('_axe') && Number(v) > 0);
+      const hasPickaxe = Object.entries(items).some(([k, v]) => k.endsWith('_pickaxe') && Number(v) > 0);
+      const logTotal = Object.entries(items).reduce((a, [k, v]) => a + (k.endsWith('_log') ? Number(v) : 0), 0);
+      const cobbleTotal = Number(items.cobblestone ?? 0) + Number(items.cobbled_deepslate ?? 0);
+      if (logTotal > prevLogTotal && !hasAxe) {
+        bareHandLogGains += logTotal - prevLogTotal;
+        if (cobbleTotal >= 3) bareHandLogWithCobble += logTotal - prevLogTotal;
+      }
+      prevLogTotal = logTotal;
+      if (!mainhand && hasPickaxe && ev.player.dimension === 'minecraft:overworld' && pos[1] < 55) {
+        bareHandWithPickaxeUnderground++;
+      }
     }
     if (maxStationaryMs > 120_000) {
       findings.push(`Longest stationary window: ${fmtDur(maxStationaryMs)} at ${maxStationaryAt} pos=[${maxStationaryPos}]`);
@@ -157,6 +180,12 @@ function main(): void {
     }
     if (swordIdleCount > 120) {
       findings.push(`High sword-held Nether snapshots (${swordIdleCount}s) — verify tool switching when digging`);
+    }
+    if (bareHandLogGains >= 2) {
+      findings.push(`Chopped ${bareHandLogGains} log(s) with no axe (${bareHandLogWithCobble} while holding 3+ cobble) — craft stone/wooden axe first`);
+    }
+    if (bareHandWithPickaxeUnderground > 30) {
+      findings.push(`Empty mainhand underground for ${bareHandWithPickaxeUnderground}s while holding a pickaxe`);
     }
   }
 

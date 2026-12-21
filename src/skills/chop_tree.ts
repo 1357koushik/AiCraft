@@ -5,8 +5,10 @@ import { goals } from 'mineflayer-pathfinder';
 import { resolveTag } from '../knowledge/vanilla.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
 import { SAFE_SCAFFOLD_ITEMS } from '../actions/techniques.js';
-import { Precondition, ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome } from './contract.js';
+import { Precondition, ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { pickUpDrops } from './collect_drops.js';
+import { craftSkill } from './craft.js';
+import { equipFastest } from './dig_stairs.js';
 import { DIG_REACH, GoalReachBlock, canHold, countItems, eyeDistance, goTo, posKey, sleep, stopOnAbort, stopPathfinder, stripNs } from './world.js';
 
 /**
@@ -120,6 +122,78 @@ function bestAxe(bot: Bot, block: any): any | null {
   return best;
 }
 
+/**
+ * Chooses whether to craft an axe before chopping `countToChop` more logs.
+ * Returns `'stone_axe'` when 3+ stone and enough wood/sticks exist for >= 2 logs (4x faster than hands and reused all run),
+ * `'wooden_axe'` when lacking stone for >= 4 logs with enough wood, or `null` if an axe is already held or not worthwhile.
+ */
+export function preferredAxeToCraft(inv: Record<string, number>, countToChop: number, hasTable = false): 'stone_axe' | 'wooden_axe' | null {
+  if (Object.entries(inv).some(([k, v]) => k.endsWith('_axe') && v > 0)) return null;
+  const stone = (inv.cobblestone ?? 0) + (inv.cobbled_deepslate ?? 0) + (inv.blackstone ?? 0);
+  const planks = Object.entries(inv).reduce((a, [k, v]) => a + (k.endsWith('_planks') ? v : 0), 0);
+  const logs = Object.entries(inv).reduce((a, [k, v]) => a + ((k.endsWith('_log') || k.endsWith('_stem')) ? v : 0), 0);
+  const sticks = inv.stick ?? 0;
+  const tablePlankNeed = hasTable || (inv.crafting_table ?? 0) >= 1 ? 0 : 4;
+  const stickPlankNeed = sticks >= 2 ? 0 : 2;
+  const totalPlanks = planks + logs * 4;
+  if (countToChop >= 2 && stone >= 3 && totalPlanks >= stickPlankNeed + tablePlankNeed) return 'stone_axe';
+  if (countToChop >= 4 && totalPlanks >= 3 + stickPlankNeed + tablePlankNeed) return 'wooden_axe';
+  return null;
+}
+
+function inventoryCounts(bot: Bot): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const it of bot.inventory.items()) counts[it.name] = (counts[it.name] ?? 0) + it.count;
+  return counts;
+}
+
+function hasTableNear(bot: Bot): boolean {
+  const id = (bot.registry as any).blocksByName?.crafting_table?.id;
+  if (id === undefined) return false;
+  return Boolean(bot.findBlock({ matching: id, maxDistance: 12 }));
+}
+
+async function ensureAxeForChop(ctx: SkillContext, countToChop: number, evidence: string[]): Promise<boolean> {
+  const bot = ctx.bot;
+  const counts = inventoryCounts(bot);
+  const table = hasTableNear(bot);
+  const axe = preferredAxeToCraft(counts, countToChop, table);
+  if (!axe) return false;
+  const log = ctx.log ?? console.log;
+  const hasTable = table || (counts.crafting_table ?? 0) >= 1;
+  const planksNow = () => Object.entries(inventoryCounts(bot)).reduce((a, [k, v]) => a + (k.endsWith('_planks') ? v : 0), 0);
+  const neededPlanks = (hasTable ? 0 : 4) + ((counts.stick ?? 0) >= 2 ? 0 : 2) + (axe === 'wooden_axe' ? 3 : 0);
+  if (planksNow() < neededPlanks) {
+    const pRes = await runSkill(craftSkill, ctx, { item: '#planks', count: Math.ceil((neededPlanks - planksNow()) / 4) * 4 });
+    if (pRes.status !== 'done') {
+      log(`[chop_tree] crafting planks for ${axe} failed: ${pRes.message}`);
+      return false;
+    }
+  }
+  if (!hasTable) {
+    const tRes = await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
+    if (tRes.status !== 'done') {
+      log(`[chop_tree] crafting crafting_table for ${axe} failed: ${tRes.message}`);
+      return false;
+    }
+  }
+  if ((inventoryCounts(bot).stick ?? 0) < 2) {
+    const sRes = await runSkill(craftSkill, ctx, { item: 'stick', count: 4 });
+    if (sRes.status !== 'done') {
+      log(`[chop_tree] crafting stick for ${axe} failed: ${sRes.message}`);
+      return false;
+    }
+  }
+  const aRes = await runSkill(craftSkill, ctx, { item: axe, count: 1 });
+  if (aRes.status === 'done') {
+    log(`[chop_tree] crafted ${axe} for faster wood chopping`);
+    evidence.push(`crafted ${axe}`);
+    return true;
+  }
+  log(`[chop_tree] crafting ${axe} failed: ${aRes.message}`);
+  return false;
+}
+
 function scaffoldItem(bot: Bot): any | null {
   const rank = (n: string) => (n === 'dirt' || n === 'coarse_dirt' ? 0 : n === 'cobblestone' || n === 'cobbled_deepslate' ? 1 : n.endsWith('_planks') ? 3 : 2);
   const items = bot.inventory.items().filter((i) => SAFE_SCAFFOLD_ITEMS.has(i.name));
@@ -221,6 +295,7 @@ async function dismantle(ctx: SkillContext, placed: Vec3[]): Promise<void> {
     if (!b || b.boundingBox !== 'block') continue;
     if (eyeDistance(bot, top) > DIG_REACH) continue;
     try {
+      await equipFastest(bot, b);
       await bot.dig(b, true);
     } catch {
       return;
@@ -261,6 +336,7 @@ async function gatherScaffold(ctx: SkillContext, n: number, avoid: Vec3): Promis
     if (!live) continue;
     const before = countItems(bot, (x) => SAFE_SCAFFOLD_ITEMS.has(x));
     try {
+      await equipFastest(bot, live);
       await bot.dig(live, true);
     } catch {
       continue;
@@ -400,8 +476,11 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
     let anyLogs = false;
     let anyReached = false;
     let full = false;
+    let triedAxeCraft = false;
 
     try {
+      // Craft a stone/wooden axe upfront if resources are already on hand (4x faster than bare hands).
+      if (!args.log && (await ensureAxeForChop(ctx, target - held(), evidence))) triedAxeCraft = true;
       for (let guard = 0; guard < 40 && held() < target; guard++) {
         if (ctx.signal.aborted || watchdog.stuck) break;
         if (!canTakeLog(bot, args)) {
@@ -423,6 +502,10 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
         evidence.push(`tree ${trees} at ${tree.base}: cut ${res.cut}, held +${gain}`);
         if (gain > 0) watchdog.report(held());
         else failed.add(posKey(tree.base));
+        if (!triedAxeCraft && !args.log && held() > start && target - held() >= 2) {
+          triedAxeCraft = true;
+          await ensureAxeForChop(ctx, target - held(), evidence);
+        }
         if (full) break;
       }
     } finally {
