@@ -9,3 +9,8 @@
 - **Ground-Truth Verification**: Live milestone verification requires independent observer evidence (e.g. external spectator observer NDJSON logs), not internal client assertions alone.
 - **Safety Precedence**: Survival emergencies (lava, drowning, falling, explosive threats) take immediate preemptive priority over ongoing tasks.
 - **Continuous Efficiency Auditing**: After every completed or failed run (not just PASS/FAIL checks), run `npx tsx scripts/audit_run.ts <run-dir>` to catch silent stalls, stationary windows, missed beds/boats, repeated crafting, excessive `no_path` churn, and wrong held tools. Lock confirmed bug classes in `tests/skills/invariants_audit.test.ts`.
+
+## Verification & Reporting Honesty
+- **Do not claim "done" or "working" from unit tests alone**: When a change affects live processes, running servers, or real user interaction, verify that the running process actually loaded the new revision and confirm the expected behavior in real runtime logs/output before reporting it as done.
+- **Read real config, never guess probe inputs**: Never hardcode or guess credentials, ports, paths, or flags when probing live services (e.g. read `rcon.password`, `rcon.port`, and `server-port` directly from each `runtime/server*/server.properties`). Treat unexpected `offline` / `empty` / error results as a probe bug to inspect, not as ground truth.
+- **Report live vs pending instances explicitly**: Whenever a code change lands while background runs or servers are active, clearly list which live instances already run the new revision and which are still on an older revision until restarted.
