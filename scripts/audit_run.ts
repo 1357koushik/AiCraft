@@ -5,6 +5,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { auditRunDir, fmtDur, writeAuditFiles } from '../src/harness/audit.js';
+import { writeReplaySummary } from '../src/harness/replay_summary.js';
 
 function latestRunDir(): string {
   const base = resolve('logs/runs');
@@ -32,7 +33,8 @@ function main(): void {
   const report = auditRunDir(dir);
   if (write) {
     const out = writeAuditFiles(dir, report);
-    console.log(`[audit] wrote ${out.jsonPath} and ${out.mdPath}`);
+    const replayPath = writeReplaySummary(dir, report);
+    console.log(`[audit] wrote ${out.jsonPath}, ${out.mdPath}, and ${replayPath}`);
   }
 
   console.log(`\n=== Audit: ${report.runDir} ===`);

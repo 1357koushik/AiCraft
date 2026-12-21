@@ -9,7 +9,8 @@ import { travel } from './go_to.js';
 import { sleep } from './world.js';
 import { settleInventory } from '../actions/reliable_craft.js';
 import { activateBlockWithTimeout, placeBlockWithTimeout } from '../utils/bot_timeout.js';
-import { recordPlacedStation, recoverTrackedStation, shouldRecoverStation } from './station_tracker.js';
+import { emitTimelineEvent } from '../utils/timeline_sink.js';
+import { recordPlacedStation, recoverTrackedStation, shouldRecoverStation, StationPurpose } from './station_tracker.js';
 
 /**
  * sleep: use a bed to skip the night.
@@ -365,7 +366,13 @@ export const sleepSkill: SkillDefinition<SleepArgs> = {
     let respawnSet = false;
     const onMsg = (text: string) => {
       heard.push(text);
-      if (isRespawnSetMessage(text)) respawnSet = true;
+      if (isRespawnSetMessage(text)) {
+        respawnSet = true;
+        emitTimelineEvent('respawn_set', {
+          pos: bot.entity?.position ? [Math.floor(bot.entity.position.x), Math.floor(bot.entity.position.y), Math.floor(bot.entity.position.z)] : null,
+          context: 'sleep',
+        });
+      }
     };
     bot.on('messagestr', onMsg);
     try {
@@ -513,16 +520,27 @@ export function craftableBedColor(counts: Record<string, number>): string | null
 }
 
 /** True when a self-placed bed should be broken and picked back up after sleeping through the night. */
-export function shouldRecoverPlacedBed(hadBedNearbyBefore: boolean, heldBedBefore: string | null, sleepStatus: string): boolean {
-  return !hadBedNearbyBefore && Boolean(heldBedBefore) && shouldRecoverStation(heldBedBefore!, sleepStatus, {});
+export function shouldRecoverPlacedBed(
+  hadBedNearbyBefore: boolean,
+  heldBedBefore: string | null,
+  sleepStatus: string,
+  purpose: StationPurpose = 'travel',
+): boolean {
+  return !hadBedNearbyBefore && Boolean(heldBedBefore) && shouldRecoverStation(heldBedBefore!, sleepStatus, {}, undefined, purpose);
 }
 
 /**
- * Tries to skip an overworld night in a few seconds with a nearby or held bed, breaking and reclaiming a placed bed at dawn.
+ * Tries to skip an overworld night in a few seconds with a nearby or held bed, breaking and reclaiming a placed bed at dawn
+ * (unless `purpose === 'staging'`, which intentionally preserves the bed as a respawn point).
  * Returns true if night became morning; returns false cleanly so callers can fall back to `shelter`.
  */
-export async function trySleepThroughNight(ctx: SkillContext, evidence: string[]): Promise<boolean> {
+export async function trySleepThroughNight(
+  ctx: SkillContext,
+  evidence: string[],
+  opts: { purpose?: StationPurpose } = {},
+): Promise<boolean> {
   const bot = ctx.bot;
+  const purpose = opts.purpose ?? 'travel';
   if (dimensionOf(bot) !== 'overworld' || !isNightTime(bot.time?.timeOfDay, thunder(bot))) return false;
   const nearBefore = nearbyBeds(bot, 24);
   const heldBefore = heldBedItem(bot);
@@ -534,12 +552,62 @@ export async function trySleepThroughNight(ctx: SkillContext, evidence: string[]
     return false;
   }
   evidence.push(`slept through night in ${heldBefore ?? 'nearby bed'}`);
-  if (shouldRecoverPlacedBed(nearBefore.length > 0, heldBefore, r.status) && !ctx.signal.aborted) {
+  if (shouldRecoverPlacedBed(nearBefore.length > 0, heldBefore, r.status, purpose) && !ctx.signal.aborted) {
     const placed = nearbyBeds(bot, 8)[0];
     const b: any = placed ? bot.blockAt(placed.pos) : null;
     if (b && BED_RE.test(b.name)) {
       await recoverTrackedStation(ctx, b.position, b.name, evidence);
     }
+  } else if (purpose === 'staging' && heldBefore) {
+    const placed = nearbyBeds(bot, 8)[0];
+    if (placed) {
+      recordPlacedStation(bot, heldBefore, placed.pos, 'staging');
+      ctx.log(`[station] kept_staging ${heldBefore} at (${placed.pos.x},${placed.pos.y},${placed.pos.z}) (respawn point preserved)`);
+    }
   }
   return true;
+}
+
+/**
+ * Best-effort respawn-point staging (e.g. before entering a Nether portal from the Overworld):
+ * places a held bed safely if none is nearby, clicks it to set respawn (works even during daytime),
+ * and records it with `purpose: 'staging'` so it is preserved instead of broken.
+ */
+export async function stageRespawnBed(ctx: SkillContext, evidence: string[], context = 'pre_nether'): Promise<boolean> {
+  const bot = ctx.bot;
+  if (dimensionOf(bot) !== 'overworld') return false;
+  let bed: BedInfo | null = nearbyBeds(bot, 24)[0] ?? null;
+  let bedName = bed ? (bot.blockAt(bed.pos)?.name ?? 'bed') : heldBedItem(bot);
+  if (!bed && bedName) {
+    const placed = await placeBedNearby(ctx, bedName, evidence);
+    if ('fail' in placed) {
+      ctx.log(`[portal] could not stage respawn bed: ${placed.fail.message}`);
+      return false;
+    }
+    bed = bedInfo(bot, placed.pos);
+    if (bed) recordPlacedStation(bot, bedName, bed.pos, 'staging');
+  }
+  if (!bed) return false;
+  const live = bot.blockAt(bed.pos);
+  if (!live || !BED_RE.test(live.name)) return false;
+  let confirmed = false;
+  const onMsg = (text: string) => {
+    if (isRespawnSetMessage(text)) confirmed = true;
+  };
+  bot.on('messagestr', onMsg);
+  try {
+    await activateBlockWithTimeout(bot, live).catch(() => undefined);
+    for (let i = 0; i < 15 && !confirmed; i++) await sleep(100);
+    if (confirmed || bot.isSleeping) {
+      if (bot.isSleeping) await bot.wake().catch(() => undefined);
+      recordPlacedStation(bot, bedName ?? live.name, bed.pos, 'staging');
+      emitTimelineEvent('respawn_set', { pos: [bed.pos.x, bed.pos.y, bed.pos.z], bed: bedName ?? live.name, context });
+      ctx.log(`[station] kept_staging ${bedName ?? live.name} at (${bed.pos.x},${bed.pos.y},${bed.pos.z}) (respawn point set: ${context})`);
+      evidence.push(`staged respawn point at ${bed.pos} (${context})`);
+      return true;
+    }
+  } finally {
+    bot.off('messagestr', onMsg);
+  }
+  return false;
 }

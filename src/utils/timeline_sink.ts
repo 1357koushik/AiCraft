@@ -14,7 +14,7 @@ export function setTimelineSink(sink: TimelineEventSink | null): void {
 export function emitTimelineEvent(kind: string, payload: Record<string, unknown>): void {
   if (!activeSink) return;
   try {
-    activeSink({ at: new Date().toISOString(), kind, ...payload });
+    activeSink({ at: new Date().toISOString(), ...payload, kind });
   } catch {
     // Metrics must never break skill execution.
   }

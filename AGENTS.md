@@ -9,6 +9,7 @@
 - **Ground-Truth Verification**: Live milestone verification requires independent observer evidence (e.g. external spectator observer NDJSON logs), not internal client assertions alone.
 - **Safety Precedence**: Survival emergencies (lava, drowning, falling, explosive threats) take immediate preemptive priority over ongoing tasks.
 - **Continuous Efficiency Auditing**: After every completed or failed run (not just PASS/FAIL checks), run `npx tsx scripts/audit_run.ts <run-dir>` to catch silent stalls, stationary windows, missed beds/boats, repeated crafting, excessive `no_path` churn, and wrong held tools. Lock confirmed bug classes in `tests/skills/invariants_audit.test.ts`.
+- **Mandatory Post-Run Play Quality Review**: After every finished or aborted run, read `replay_summary.md` and `audit.md` in the run folder to identify suboptimal play patterns (spatial loops, lost drops, missing respawn staging, wasted swims or smelting). Before patching a single skill bug, add a *general detector* for that failure class to `src/harness/audit.ts` or `src/harness/heartbeat_watchdog.ts` so the harness catches the entire class automatically in future runs.
 
 ## Verification & Reporting Honesty
 - **Do not claim "done" or "working" from unit tests alone**: When a change affects live processes, running servers, or real user interaction, verify that the running process actually loaded the new revision and confirm the expected behavior in real runtime logs/output before reporting it as done.

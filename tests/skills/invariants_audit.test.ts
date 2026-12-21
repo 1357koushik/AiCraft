@@ -252,6 +252,84 @@ describe('gameplay invariant audits', () => {
     expect(stationSrc).toMatch(/recoverTrackedStation\(/);
   });
 
+  it('behavior: recoverTrackedStation walks to a nearby drop, verifies +1 inventory gain, flags misses, and preserves staging beds', async () => {
+    const {
+      recordPlacedStation,
+      recoverTrackedStation,
+      shouldRecoverStation,
+    } = await import('../../src/skills/station_tracker.js');
+    const { emitTimelineEvent, setTimelineSink } = await import('../../src/utils/timeline_sink.js');
+    const { Vec3 } = await import('vec3');
+
+    // Staging respawn bed must not be recovered automatically.
+    expect(shouldRecoverStation('white_bed', 'done', {}, undefined, 'staging')).toBe(false);
+    expect(shouldRecoverStation('white_bed', 'done', {}, undefined, 'travel')).toBe(true);
+
+    const events: Record<string, unknown>[] = [];
+    setTimelineSink((e) => events.push(e));
+    try {
+      // Scenario 1: bed drops 4 blocks away; walking to it yields +1 inventory delta -> recovered.
+      let bedBroken = false;
+      let bedCount = 0;
+      let walkedToDrop = false;
+      const logs1: string[] = [];
+      const bot1: any = {
+        entity: { position: new Vec3(0, 64, 0) },
+        blockAt: (p: any) => (!bedBroken && p.x === 2 && p.y === 64 && p.z === 0 ? { name: 'white_bed', position: new Vec3(2, 64, 0) } : { name: 'air' }),
+        dig: async () => { bedBroken = true; },
+        inventory: { items: () => (bedCount > 0 ? [{ name: 'white_bed', count: bedCount }] : []) },
+        entities: {
+          drop1: {
+            name: 'item',
+            isValid: true,
+            position: new Vec3(6, 64, 0),
+            getDroppedItem: () => ({ name: 'white_bed', count: 1 }),
+          },
+        },
+      };
+      recordPlacedStation(bot1, 'white_bed', { x: 2, y: 64, z: 0 }, 'travel');
+      const ok = await recoverTrackedStation(
+        { bot: bot1, signal: new AbortController().signal, log: (l: string) => logs1.push(l) },
+        { x: 2, y: 64, z: 0 },
+        'white_bed',
+        [],
+        {
+          pickupFn: async () => { /* simulate initial sweep missing the far drop */ },
+          walkToDropFn: async () => { walkedToDrop = true; bedCount = 1; },
+        },
+      );
+      expect(walkedToDrop).toBe(true);
+      expect(ok).toBe(true);
+      expect(logs1.some((l) => l.includes('[station] recovered white_bed'))).toBe(true);
+      expect(events.some((e) => e.kind === 'station_recovered' && e.delta === 1)).toBe(true);
+
+      // Scenario 2: drop cannot be collected (count stays 0) -> returns false & emits recovery_missed.
+      let tableBroken = false;
+      const logs2: string[] = [];
+      const bot2: any = {
+        entity: { position: new Vec3(0, 64, 0) },
+        blockAt: (p: any) => (!tableBroken && p.x === 1 && p.y === 64 && p.z === 0 ? { name: 'crafting_table', position: new Vec3(1, 64, 0) } : { name: 'air' }),
+        dig: async () => { tableBroken = true; },
+        inventory: { items: () => [] },
+        entities: {},
+      };
+      recordPlacedStation(bot2, 'crafting_table', { x: 1, y: 64, z: 0 }, 'travel');
+      const missed = await recoverTrackedStation(
+        { bot: bot2, signal: new AbortController().signal, log: (l: string) => logs2.push(l) },
+        { x: 1, y: 64, z: 0 },
+        'crafting_table',
+        [],
+        { pickupFn: async () => undefined },
+      );
+      expect(missed).toBe(false);
+      expect(logs2.some((l) => l.includes('[station] recovery_missed crafting_table'))).toBe(true);
+      expect(events.some((e) => e.kind === 'station_recovery_missed' && e.station === 'crafting_table')).toBe(true);
+      void emitTimelineEvent;
+    } finally {
+      setTimelineSink(null);
+    }
+  });
+
   it('uses centralized bot_timeout wrappers for blocking Mineflayer calls in core skills', async () => {
     const { BotTimeoutError, withTimeout } = await import('../../src/utils/bot_timeout.js');
     await expect(withTimeout('placeBlock', new Promise(() => undefined), 20, 'test')).rejects.toBeInstanceOf(BotTimeoutError);

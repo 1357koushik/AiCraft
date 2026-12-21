@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { findSpatialLoops, SpatialLoopResult, TrajectorySample } from './spatial_loop.js';
 
 export interface AuditStepRow {
   step: string;
@@ -37,6 +38,12 @@ export interface GateFailure {
   message: string;
 }
 
+export interface TacticalAuditSummary {
+  respawnCheckStatus: 'PASS' | 'WARN' | 'N/A';
+  respawnSetCount: number;
+  hadBedBeforeNether: boolean;
+}
+
 export interface AuditMetrics {
   furnaceCrafts: number;
   tableCrafts: number;
@@ -67,6 +74,9 @@ export interface AuditMetrics {
   placedStations: number;
   recoveredStations: number;
   unrecoveredStations: number;
+  unrecoveredStationDrops: number;
+  spatialLoops: SpatialLoopResult[];
+  tactical: TacticalAuditSummary;
   stepBlowups: StepBlowup[];
   exploreMetrics: ExploreProgressMetric[];
   logGaps: string[];
@@ -172,6 +182,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let microSmeltCycles = 0;
   let placedStationsLog = 0;
   let recoveredStationsLog = 0;
+  let recoveryMissedLog = 0;
+  let respawnSetCount = 0;
+  const stationBreaksToVerify: Array<{ ms: number; blockName: string; kind: 'bed' | 'station' }> = [];
 
   // Water swim intervals detected from plan.log when snapshot lacks air/inWater.
   let waterLogWindowStartMs: number | null = null;
@@ -249,7 +262,16 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       if (Number(smeltMatch[1]) <= 2) microSmeltCycles++;
     }
     if (/\bplaced (?:crafting_table|furnace|smoker|blast_furnace|\w+_bed) at\b/.test(msg)) placedStationsLog++;
-    if (/\brecovered (?:crafting_table|furnace|smoker|blast_furnace|\w+_bed)\b/.test(msg)) recoveredStationsLog++;
+    if (/\[station\] recovered\b/.test(msg) || /\brecovered (?:crafting_table|furnace|smoker|blast_furnace|\w+_bed): in the bag\b/.test(msg)) {
+      recoveredStationsLog++;
+    }
+    const missedMatch = /\[station\] recovery_missed (\S+)/.exec(msg) ?? /\brecovered (crafting_table|furnace|smoker|blast_furnace|\w+_bed): not picked up\b/.exec(msg);
+    if (missedMatch) {
+      recoveryMissedLog++;
+      const name = missedMatch[1];
+      stationBreaksToVerify.push({ ms, blockName: name, kind: /_bed$/.test(name) ? 'bed' : 'station' });
+    }
+    if (/respawn point set|spawn point set/i.test(msg)) respawnSetCount++;
   }
   closeWaterLogWindow();
 
@@ -318,6 +340,10 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let bareHandLogWithCobble = 0;
   let bareHandWithPickaxeUnderground = 0;
   let bareHandWithPickaxeNether = 0;
+  let recoveryMissedTimeline = 0;
+  let hadBedBeforeNether = false;
+  let enteredNether = false;
+  const trajectorySamples: TrajectorySample[] = [];
 
   if (existsSync(tlPath)) {
     const tlLines = readFileSync(tlPath, 'utf8').split(/\r?\n/).filter(Boolean);
@@ -340,6 +366,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
         commit = ev.verdict.commit;
         dirty = typeof ev.verdict?.dirty === 'boolean' ? ev.verdict.dirty : dirty;
       }
+      if (ev.kind === 'station_recovery_missed') {
+        recoveryMissedTimeline++;
+      } else if (ev.kind === 'respawn_set') {
+        respawnSetCount++;
+      }
       if (ev.kind !== 'snapshot' || !ev.player?.pos) continue;
       const ms = Date.parse(ev.at);
       if (!Number.isFinite(ms)) continue;
@@ -350,6 +381,13 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       const air = typeof ev.player.air === 'number' ? ev.player.air : undefined;
       const inWater = typeof ev.player.inWater === 'boolean' ? ev.player.inWater : undefined;
       snapshots.push({ ms, at: ev.at, pos, dim, mainhand, items, air, inWater });
+      trajectorySamples.push({ ms, pos, dim, items });
+      if (dim.includes('overworld') && Object.entries(items).some(([k, v]) => k.endsWith('_bed') && Number(v) > 0)) {
+        hadBedBeforeNether = true;
+      }
+      if (dim.includes('the_nether') && prevItems !== null && !enteredNether) {
+        enteredNether = true;
+      }
 
       if (!lastMovePos) {
         lastMovePos = pos;
@@ -465,6 +503,35 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     }
   }
 
+  // Spatial-loop detection (rolling 150s–180s window, excluding combat/sleep/smelting steps)
+  const isExcludedAt = (ms: number) =>
+    steps.some((s) => /(shelter|sleep|use_station|hunt|fight_dragon)/.test(s.detail) && ms >= s.startMs && ms <= s.endMs);
+  const didStepCompleteBetween = (a: number, b: number) => steps.some((s) => s.endMs > a && s.endMs <= b);
+  const spatialLoops = findSpatialLoops(trajectorySamples, {}, isExcludedAt, didStepCompleteBetween);
+
+  // Verify any logged unrecovered station break against timeline.ndjson (+1 inventory gain within 15s)
+  let unrecoveredFromTimeline = 0;
+  for (const br of stationBreaksToVerify) {
+    const beforeSnap = [...snapshots].reverse().find((s) => s.ms <= br.ms);
+    const windowAfter = snapshots.filter((s) => s.ms >= br.ms && s.ms <= br.ms + 15_000);
+    const countOf = (items: Record<string, number>) =>
+      br.kind === 'bed'
+        ? Object.entries(items).reduce((sum, [k, v]) => sum + (/_bed$/.test(k) ? Number(v) : 0), 0)
+        : Number(items[br.blockName] ?? 0);
+    const beforeN = beforeSnap ? countOf(beforeSnap.items) : 0;
+    const gained = windowAfter.some((s) => countOf(s.items) >= beforeN + 1);
+    if (!gained) unrecoveredFromTimeline++;
+  }
+  const unrecoveredStationDrops = Math.max(recoveryMissedLog, recoveryMissedTimeline, unrecoveredFromTimeline);
+
+  const respawnCheckStatus: TacticalAuditSummary['respawnCheckStatus'] =
+    !enteredNether || !hadBedBeforeNether ? 'N/A' : respawnSetCount > 0 ? 'PASS' : 'WARN';
+  const tactical: TacticalAuditSummary = {
+    respawnCheckStatus,
+    respawnSetCount,
+    hadBedBeforeNether,
+  };
+
   // Per-step time blowups
   const stepBlowups: StepBlowup[] = [];
   for (const s of steps) {
@@ -557,6 +624,15 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   if (unrecoveredStations > 0) {
     findings.push(`Unrecovered placed utility station(s): ${unrecoveredStations} left behind (${placedStations} placed, ${recoveredStations} recovered)`);
   }
+  if (unrecoveredStationDrops > 0) {
+    findings.push(`Unrecovered station drop(s): ${unrecoveredStationDrops} broken station(s) lacked +1 pickup within 15s`);
+  }
+  for (const lp of spatialLoops) {
+    findings.push(`Spatial loop detected at ${lp.at} (${lp.dim}): ${lp.reason}`);
+  }
+  if (tactical.respawnCheckStatus === 'WARN') {
+    findings.push(`Tactical warning: entered Nether while carrying a bed in Overworld with no respawn point set`);
+  }
   for (const em of exploreMetrics) {
     if (em.distanceTraveled >= 80 && em.efficiency < 0.25) {
       findings.push(
@@ -615,6 +691,22 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       message: `Hit ${noPaths} no_path occurrences`,
     });
   }
+  if (spatialLoops.length > 0) {
+    gateFailures.push({
+      rule: 'spatial_loop',
+      value: spatialLoops.length,
+      threshold: '0',
+      message: `Detected ${spatialLoops.length} spatial loop(s): ${spatialLoops[0].reason}`,
+    });
+  }
+  if (unrecoveredStationDrops > 0) {
+    gateFailures.push({
+      rule: 'unrecovered_station_drop',
+      value: unrecoveredStationDrops,
+      threshold: '0',
+      message: `${unrecoveredStationDrops} broken portable station(s) did not gain +1 in inventory within 15s`,
+    });
+  }
 
   return {
     runDir: dir,
@@ -652,6 +744,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       placedStations,
       recoveredStations,
       unrecoveredStations,
+      unrecoveredStationDrops,
+      spatialLoops,
+      tactical,
       stepBlowups,
       exploreMetrics,
       logGaps,
@@ -712,7 +807,8 @@ export function formatAuditMarkdown(report: AuditReport): string {
     '## Key Metrics',
     '',
     `- Crafts: table=${m.tableCrafts}, furnace=${m.furnaceCrafts}, bed=${m.bedCrafts}`,
-    `- Stations: placed=${m.placedStations}, recovered=${m.recoveredStations}, unrecovered=${m.unrecoveredStations}`,
+    `- Stations: placed=${m.placedStations}, recovered=${m.recoveredStations}, unrecovered=${m.unrecoveredStations}, missedDrops=${m.unrecoveredStationDrops}`,
+    `- Spatial loops: ${m.spatialLoops.length} · Respawn staged before Nether: ${m.tactical.respawnCheckStatus} (events=${m.tactical.respawnSetCount})`,
     `- Smelting: cycles=${m.smeltCycles}, microCycles=${m.microSmeltCycles}`,
     `- Pathing & hazards: noPaths=${m.noPaths}, drownReflex=${m.drownReflex}, deaths=${m.deaths}`,
     `- Max stationary: ${fmtDur(m.maxStationaryMs)}${m.maxStationaryAt ? ` at ${m.maxStationaryAt} [${m.maxStationaryPos}]` : ''}`,

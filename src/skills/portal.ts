@@ -10,7 +10,8 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { setAllowPortal, sleep } from './world.js';
 import { shelterSkill } from './shelter.js';
-import { trySleepThroughNight } from './sleep.js';
+import { trySleepThroughNight, stageRespawnBed } from './sleep.js';
+import { getTrackedStations } from './station_tracker.js';
 import { descendSkill } from './descend.js';
 import { getPlaces, hasActivePlaces } from '../memory/places.js';
 import { BRIDGE_BLOCKS, bridgeToward } from './void_bridge.js';
@@ -552,6 +553,14 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
     const portal = bottom ? bot.blockAt(bottom) : findBlockNamed(bot, blockName, blockName === 'nether_portal' ? 128 : 48);
     if (!portal) return { status: 'failed', cause: 'not_found_nearby', message: `No ${blockName} within 128 blocks.`, evidence };
     const targetDim = args.action === 'enter_end' ? 'the_end' : startDim.includes('the_nether') ? 'overworld' : 'the_nether';
+    // Stage a respawn bed safely near the Overworld portal before entering the Nether (keeps bed as staging anchor).
+    if (targetDim === 'the_nether' && startDim.includes('overworld') && !ctx.signal.aborted) {
+      const hasStagedBed = getTrackedStations(bot, 'bed').some((s) => s.purpose === 'staging' && s.pos.distanceTo(portal.position) <= 32);
+      const carriesBed = bot.inventory.items().some((i) => /_bed$/.test(i.name));
+      if (!hasStagedBed && carriesBed) {
+        await stageRespawnBed(ctx, evidence, 'pre_nether').catch(() => undefined);
+      }
+    }
     // Standing in the portal already (the bot came out of it): the game will not send it through again until it has
     // left the portal, so step out first and come back in. Seed 7's stage 4 stood in its arrival portal for 15 s.
     const inPortal = () => [bot.entity.position, bot.entity.position.offset(0, 1, 0)].some((p) => bot.blockAt(p)?.name === blockName);

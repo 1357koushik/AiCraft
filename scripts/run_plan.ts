@@ -14,6 +14,7 @@ import { loadPlanFile, runPlanSpec } from '../src/harness/plan_runner.js';
 import { BatchRunResult, formatBatchMarkdown, summarizeBatch } from '../src/harness/batch.js';
 import { resolveParallelism, runWorkerPool, spawnTsxWorker } from '../src/harness/worker_pool.js';
 import { auditRunDir, writeAuditFiles } from '../src/harness/audit.js';
+import { writeReplaySummary } from '../src/harness/replay_summary.js';
 import type { Verdict } from '../src/oracle/session.js';
 import { logDir } from '../src/utils/paths.js';
 
@@ -38,7 +39,8 @@ function auditFinishedRun(runDir: string, efficiencyGate: boolean): { efficiency
   try {
     const report = auditRunDir(runDir);
     const out = writeAuditFiles(runDir, report);
-    console.log(`[audit] wrote ${out.jsonPath} and ${out.mdPath} (gate: ${report.efficiencyPassed ? 'PASS' : 'FAIL'})`);
+    const replayPath = writeReplaySummary(runDir, report);
+    console.log(`[audit] wrote ${out.jsonPath}, ${out.mdPath}, and ${replayPath} (gate: ${report.efficiencyPassed ? 'PASS' : 'FAIL'})`);
     if (!report.efficiencyPassed) {
       const rules = report.gateFailures.map((g) => `${g.rule}: ${g.message}`);
       console.log(`[audit] efficiency gate ${efficiencyGate ? 'FAILED' : 'WARNED (--no-efficiency-gate)'}: ${rules.join(' | ')}`);

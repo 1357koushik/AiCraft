@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Bot } from 'mineflayer';
 import { body, ReflexTransition, ActiveStepInfo } from '../reflexes/body.js';
 import { codeVersion } from './version.js';
+import { evaluateSpatialWindow, SpatialLoopResult, trailingSpatialWindow, TrajectorySample } from './spatial_loop.js';
 
 export interface WatchdogConfig {
   /** Maximum time the bot may move < 0.5 blocks (excluding sleep / smelting). Default 120s. */
@@ -31,24 +32,30 @@ export interface HeartbeatSample {
   lastProgressLogMs: number | null;
   lastProgressLogLine: string | null;
   startedAtMs: number;
-  /** Active intentional exemption if the bot is sleeping or actively smelting in a furnace. */
-  excluded: 'sleep' | 'smelting' | null;
+  /** Latest timestamp when an intentional wait (sleep/smelting/combat) ended, preventing instant post-smelt false aborts. */
+  lastExcludedEndedAtMs?: number;
+  /** Rolling trajectory samples from timeline.ndjson for spatial-loop detection. */
+  trajectory?: TrajectorySample[];
+  /** Active intentional exemption if the bot is sleeping, smelting, or in combat. */
+  excluded: 'sleep' | 'smelting' | 'combat' | null;
 }
 
 export interface HeartbeatVerdict {
-  trigger: 'stationary' | 'log_stall' | null;
+  trigger: 'stationary' | 'log_stall' | 'loop' | null;
   reason?: string;
   elapsedSinceMoveMs: number;
   elapsedSinceLogMs: number;
-  excluded: 'sleep' | 'smelting' | null;
+  loop?: SpatialLoopResult;
+  excluded: 'sleep' | 'smelting' | 'combat' | null;
 }
 
 export interface WatchdogDump {
   triggeredAt: string;
-  triggerType: 'stationary' | 'log_stall';
+  triggerType: 'stationary' | 'log_stall' | 'loop';
   reason: string;
   elapsedSinceMoveMs: number;
   elapsedSinceLogMs: number;
+  loop?: SpatialLoopResult;
   commit?: string;
   dirty?: boolean;
   activeStep: (ActiveStepInfo & { elapsedSec: number }) | null;
@@ -88,8 +95,9 @@ export function evaluateHeartbeat(
   config: WatchdogConfig = {},
 ): HeartbeatVerdict {
   const cfg = { ...DEFAULT_WATCHDOG_CONFIG, ...config };
-  const moveRef = sample.lastMoveMs ?? sample.startedAtMs;
-  const logRef = sample.lastProgressLogMs ?? sample.startedAtMs;
+  const exclEnd = sample.lastExcludedEndedAtMs ?? 0;
+  const moveRef = Math.max(sample.lastMoveMs ?? sample.startedAtMs, exclEnd);
+  const logRef = Math.max(sample.lastProgressLogMs ?? sample.startedAtMs, exclEnd);
   const elapsedSinceMoveMs = Math.max(0, nowMs - moveRef);
   const elapsedSinceLogMs = Math.max(0, nowMs - logRef);
 
@@ -119,6 +127,20 @@ export function evaluateHeartbeat(
       excluded: null,
     };
   }
+  if (sample.trajectory && sample.trajectory.length >= 2) {
+    const window = trailingSpatialWindow(sample.trajectory);
+    const loop = evaluateSpatialWindow(window);
+    if (loop?.looped) {
+      return {
+        trigger: 'loop',
+        reason: loop.reason ?? 'spatial loop with zero progress',
+        elapsedSinceMoveMs,
+        elapsedSinceLogMs,
+        loop,
+        excluded: null,
+      };
+    }
+  }
   return {
     trigger: null,
     elapsedSinceMoveMs,
@@ -127,16 +149,17 @@ export function evaluateHeartbeat(
   };
 }
 
-/** Parses UTC timestamped snapshots from timeline.ndjson text to extract the latest movement time and trailing events. */
+/** Parses UTC timestamped snapshots from timeline.ndjson text to extract the latest movement time, rolling trajectory, and trailing events. */
 export function parseTimelineProgress(
   content: string,
   moveEpsilon = DEFAULT_WATCHDOG_CONFIG.moveEpsilon,
   tailSize = DEFAULT_WATCHDOG_CONFIG.tailSize,
-): { lastMoveMs: number | null; lastMovePos: [number, number, number] | null; tail: unknown[] } {
+): { lastMoveMs: number | null; lastMovePos: [number, number, number] | null; trajectory: TrajectorySample[]; tail: unknown[] } {
   const lines = content.split(/\r?\n/).filter(Boolean);
   let lastMoveMs: number | null = null;
   let lastMovePos: [number, number, number] | null = null;
   const parsed: unknown[] = [];
+  const trajectory: TrajectorySample[] = [];
 
   for (const line of lines) {
     let ev: any;
@@ -150,6 +173,12 @@ export function parseTimelineProgress(
     const ms = Date.parse(ev.at);
     if (!Number.isFinite(ms)) continue;
     const pos = ev.player.pos as [number, number, number];
+    trajectory.push({
+      ms,
+      pos,
+      dim: String(ev.player.dimension ?? ''),
+      items: (ev.player.items ?? {}) as Record<string, number>,
+    });
     if (!lastMovePos) {
       lastMovePos = pos;
       lastMoveMs = ms;
@@ -164,6 +193,7 @@ export function parseTimelineProgress(
   return {
     lastMoveMs,
     lastMovePos,
+    trajectory: trailingSpatialWindow(trajectory),
     tail: parsed.slice(-tailSize),
   };
 }
@@ -198,10 +228,11 @@ export function parsePlanLogProgress(
 export function detectIntentionalExclusion(input: {
   isSleeping?: boolean;
   activeStation?: string | null;
+  bodyOwner?: string | null;
   skillStack: string[];
   activeStep: ActiveStepInfo | null;
   lastLogLines: string[];
-}): 'sleep' | 'smelting' | null {
+}): 'sleep' | 'smelting' | 'combat' | null {
   if (input.isSleeping || input.skillStack.includes('sleep')) return 'sleep';
   if (input.activeStation && /^(furnace|smoker|blast_furnace)$/.test(input.activeStation)) {
     return 'smelting';
@@ -217,14 +248,23 @@ export function detectIntentionalExclusion(input: {
   if (input.activeStep?.skill === 'shelter' && input.activeStep.args?.until === 'morning') {
     return 'sleep';
   }
+  if (
+    input.bodyOwner === 'fight' ||
+    input.bodyOwner === 'flee' ||
+    input.skillStack.includes('fight_dragon') ||
+    input.skillStack.includes('hunt')
+  ) {
+    return 'combat';
+  }
   return null;
 }
 
 export function buildWatchdogDump(opts: {
-  triggerType: 'stationary' | 'log_stall';
+  triggerType: 'stationary' | 'log_stall' | 'loop';
   reason: string;
   elapsedSinceMoveMs: number;
   elapsedSinceLogMs: number;
+  loop?: SpatialLoopResult;
   bot: Bot | null;
   nowMs?: number;
   lastTimelineEvents: unknown[];
@@ -251,6 +291,7 @@ export function buildWatchdogDump(opts: {
     reason: opts.reason,
     elapsedSinceMoveMs: opts.elapsedSinceMoveMs,
     elapsedSinceLogMs: opts.elapsedSinceLogMs,
+    ...(opts.loop ? { loop: opts.loop } : {}),
     commit: ver.commit,
     dirty: ver.dirty,
     activeStep: step
@@ -291,6 +332,8 @@ export function startHeartbeatWatchdog(opts: {
   const startedAtMs = Date.now();
   let stopped = false;
   let fired = false;
+  let wasExcluded = false;
+  let lastExcludedEndedAtMs = 0;
 
   const timer = setInterval(() => {
     if (stopped || fired) return;
@@ -313,10 +356,15 @@ export function startHeartbeatWatchdog(opts: {
     const excluded = detectIntentionalExclusion({
       isSleeping: Boolean((bot as any)?.isSleeping),
       activeStation: body.activeStation,
+      bodyOwner: body.reason,
       skillStack: body.skillStack,
       activeStep: body.activeStep,
       lastLogLines: lg.tail,
     });
+    if (wasExcluded && !excluded) {
+      lastExcludedEndedAtMs = nowMs;
+    }
+    wasExcluded = excluded !== null;
     const verdict = evaluateHeartbeat(
       {
         lastMoveMs: tl.lastMoveMs,
@@ -324,6 +372,8 @@ export function startHeartbeatWatchdog(opts: {
         lastProgressLogMs: lg.lastProgressLogMs,
         lastProgressLogLine: lg.lastProgressLogLine,
         startedAtMs,
+        lastExcludedEndedAtMs,
+        trajectory: tl.trajectory,
         excluded,
       },
       nowMs,
@@ -336,6 +386,7 @@ export function startHeartbeatWatchdog(opts: {
       reason: verdict.reason,
       elapsedSinceMoveMs: verdict.elapsedSinceMoveMs,
       elapsedSinceLogMs: verdict.elapsedSinceLogMs,
+      loop: verdict.loop,
       bot,
       nowMs,
       lastTimelineEvents: tl.tail,
