@@ -250,8 +250,8 @@ function chargingGhast(bot: Bot): any | null {
  * True when the ambient rim step-back should step off a Nether ledge; yields while another guard/reflex holds
  * the body (`fight`/`flee`/`eat`/`lava`) so `stepOffRim` does not spin the bot away mid-swing (seed 20261109 magma cube).
  */
-export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRangedNear: boolean, activeReason: string | null, health = 20, activeSkill: string | null = null): boolean {
-  if (!inNether || elapsedMs <= 2000 || !hasRangedNear) return false;
+export function shouldStepOffRimNow(inNether: boolean, elapsedMs: number, hasRangedNear: boolean, activeReason: string | null, health = 20, activeSkill: string | null = null, bridging = false): boolean {
+  if (!inNether || elapsedMs <= 2000 || !hasRangedNear || bridging) return false;
   if (health <= 12 || activeSkill === 'shelter') return false;
   return !activeReason || !/^(fight|flee|eat|lava|drowning|fall|void|cover)$/.test(activeReason);
 }
@@ -725,7 +725,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     if (/the_end|the_nether/.test(dimension)) {
       // Any blaze or ghast about and the bot beside a drop: step back from the edge BEFORE freezing to shield a ghast fireball
       // so the explosion does not crater the netherrack rim underfoot (seed 7 doomed to fall by Ghast at y=76).
-      if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason, bot.health ?? 20, body.activeSkill)) {
+      if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason, bot.health ?? 20, body.activeSkill, body.bridging)) {
         lastRimStep = Date.now();
         if (offRimCell()) {
           await runLease('breath', async () => {

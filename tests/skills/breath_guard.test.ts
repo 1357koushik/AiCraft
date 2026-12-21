@@ -5,6 +5,11 @@ const solid = { name: 'end_stone', boundingBox: 'block' };
 const air = { name: 'air', boundingBox: 'empty' };
 
 describe('dragon breath guard', () => {
+  it('skips rim step-off while deliberately bridging over lava or void', () => {
+    expect(shouldStepOffRimNow(true, 5000, true, null, 20, 'obtain', false)).toBe(true);
+    expect(shouldStepOffRimNow(true, 5000, true, null, 20, 'obtain', true)).toBe(false);
+  });
+
   it('finds the cloud the bot stands in, and a dragon fireball close by, not ones farther off', () => {
     const me = { x: 0, y: 64, z: 0 };
     expect(hazardAt(me, [{ kind: 'cloud', pos: { x: 2, y: 64, z: 0 }, radius: 3 }])?.kind).toBe('cloud');

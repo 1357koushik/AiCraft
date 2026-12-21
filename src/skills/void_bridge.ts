@@ -82,6 +82,10 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
   body.bridging = true;
   try {
     while (!ctx.signal.aborted) {
+      if (body.reflexActive) {
+        await sleep(100);
+        continue;
+      }
       const pos = bot.entity.position;
       const curDist = Math.hypot(pos.x - target.x, pos.z - target.z);
       if (curDist < bestDist - 1.5 || placed > lastPlaced) {
