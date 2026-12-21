@@ -9,7 +9,7 @@ import { ProgressWatchdog } from '../skills/contract.js';
 import { installArmorUpkeep } from './armor.js';
 import { installVoidGuard } from './void_guard.js';
 import { installBreathGuard, isBurning } from './breath_guard.js';
-import { techniquePillarUp } from '../actions/techniques.js';
+import { pillarUp } from '../skills/pillar.js';
 import { installFallGuard } from './fall_guard.js';
 import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, hasCoverSupport, takeCover } from './cover.js';
@@ -1520,7 +1520,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           await sleep(50);
         }
         setShield(bot, false);
-        const r = await techniquePillarUp(bot, pillarHeight);
+        const r = await pillarUp(bot, pillarHeight);
         await bestWeaponInHand(bot);
         // Apply full 20s cooldown on success or ceiling obstruction so flee/fight runs instead of thumping overhead blocks every 2s.
         lastPillarAt =

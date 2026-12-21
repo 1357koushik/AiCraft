@@ -88,6 +88,61 @@ export interface WatchdogDump {
 const LOG_TS_RE = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s+(.*)$/;
 const REFLEX_NOISE_RE = /^\[reflex\] .*: (?:took over|released)$/;
 
+/**
+ * Incremental append-only file reader that tracks byte offset and trailing partial line,
+ * avoiding full-file `readFileSync` + re-parsing on every watchdog tick. Handles truncation cleanly.
+ */
+export class IncrementalLineReader {
+  private offset = 0;
+  private remainder = '';
+
+  get byteOffset(): number {
+    return this.offset;
+  }
+
+  readNewLines(filePath: string): { lines: string[]; reset: boolean } {
+    let size = 0;
+    try {
+      if (!fs.existsSync(filePath)) return { lines: [], reset: false };
+      size = fs.statSync(filePath).size;
+    } catch {
+      return { lines: [], reset: false };
+    }
+    let reset = false;
+    if (size < this.offset) {
+      this.offset = 0;
+      this.remainder = '';
+      reset = true;
+    }
+    if (size === this.offset) return { lines: [], reset };
+
+    const toRead = size - this.offset;
+    const buf = Buffer.allocUnsafe(toRead);
+    let bytesRead = 0;
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(filePath, 'r');
+      bytesRead = fs.readSync(fd, buf, 0, toRead, this.offset);
+    } catch {
+      return { lines: [], reset };
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // ignore close failure
+        }
+      }
+    }
+    if (bytesRead <= 0) return { lines: [], reset };
+    this.offset += bytesRead;
+    const chunk = this.remainder + buf.subarray(0, bytesRead).toString('utf8');
+    const parts = chunk.split(/\r?\n/);
+    this.remainder = parts.pop() ?? '';
+    return { lines: parts.filter(Boolean), reset };
+  }
+}
+
 /** Returns true when a plan.log message represents real progress (ignores pure reflex takeover/release churn). */
 export function isProgressLogMessage(msg: string): boolean {
   if (!msg.trim()) return false;
@@ -391,23 +446,111 @@ export function startHeartbeatWatchdog(opts: {
   let wasExcluded = false;
   let lastExcludedEndedAtMs = 0;
 
+  const tlReader = new IncrementalLineReader();
+  const logReader = new IncrementalLineReader();
+
+  let lastMoveMs: number | null = null;
+  let lastMovePos: [number, number, number] | null = null;
+  let trajectory: TrajectorySample[] = [];
+  let navBlocks: NavBlockEvent[] = [];
+  let tacticEvents: TacticEvent[] = [];
+  let tlTail: unknown[] = [];
+
+  let lastProgressLogMs: number | null = null;
+  let lastProgressLogLine: string | null = null;
+  let logTail: string[] = [];
+
   const timer = setInterval(() => {
     if (stopped || fired) return;
     const nowMs = Date.now();
-    let tlContent = '';
-    let logContent = '';
-    try {
-      if (fs.existsSync(opts.timelinePath)) tlContent = fs.readFileSync(opts.timelinePath, 'utf8');
-    } catch {
-      // transient read failure
+
+    const tlRead = tlReader.readNewLines(opts.timelinePath);
+    if (tlRead.reset) {
+      lastMoveMs = null;
+      lastMovePos = null;
+      trajectory = [];
+      navBlocks = [];
+      tacticEvents = [];
+      tlTail = [];
     }
-    try {
-      if (fs.existsSync(opts.logFilePath)) logContent = fs.readFileSync(opts.logFilePath, 'utf8');
-    } catch {
-      // transient read failure
+    for (const line of tlRead.lines) {
+      let ev: any;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      tlTail.push(ev);
+      if (tlTail.length > cfg.tailSize) tlTail.splice(0, tlTail.length - cfg.tailSize);
+      const ms = Date.parse(ev?.at);
+      if (Number.isFinite(ms) && ev?.kind === 'place_nav_block' && Array.isArray(ev.pos)) {
+        navBlocks.push({
+          ms,
+          at: ev.at,
+          pos: ev.pos as [number, number, number],
+          block: String(ev.block ?? ''),
+          reason: String(ev.reason ?? ''),
+          dropBelow: Number(ev.dropBelow ?? 0),
+          hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' ? ev.hazardBelow : null,
+        });
+        if (navBlocks.length > 80) navBlocks.splice(0, navBlocks.length - 80);
+        continue;
+      }
+      if (Number.isFinite(ms) && ev?.kind === 'tactic_event') {
+        tacticEvents.push({
+          ms,
+          at: ev.at,
+          from: String(ev.from ?? ''),
+          to: String(ev.to ?? ''),
+          reason: String(ev.reason ?? ''),
+          ...(Array.isArray(ev.pos) ? { pos: ev.pos as [number, number, number] } : {}),
+        });
+        if (tacticEvents.length > 40) tacticEvents.splice(0, tacticEvents.length - 40);
+        continue;
+      }
+      if (ev?.kind !== 'snapshot' || !Array.isArray(ev.player?.pos)) continue;
+      if (!Number.isFinite(ms)) continue;
+      const pos = ev.player.pos as [number, number, number];
+      trajectory.push({
+        ms,
+        pos,
+        dim: String(ev.player.dimension ?? ''),
+        items: (ev.player.items ?? {}) as Record<string, number>,
+      });
+      if (!lastMovePos) {
+        lastMovePos = pos;
+        lastMoveMs = ms;
+      } else {
+        const dist = Math.hypot(pos[0] - lastMovePos[0], pos[1] - lastMovePos[1], pos[2] - lastMovePos[2]);
+        if (dist >= cfg.moveEpsilon) {
+          lastMovePos = pos;
+          lastMoveMs = ms;
+        }
+      }
     }
-    const tl = parseTimelineProgress(tlContent, cfg.moveEpsilon, cfg.tailSize);
-    const lg = parsePlanLogProgress(logContent, cfg.tailSize);
+    if (tlRead.lines.length > 0 && trajectory.length > 0) {
+      trajectory = trailingSpatialWindow(trajectory);
+    }
+
+    const logRead = logReader.readNewLines(opts.logFilePath);
+    if (logRead.reset) {
+      lastProgressLogMs = null;
+      lastProgressLogLine = null;
+      logTail = [];
+    }
+    for (const line of logRead.lines) {
+      logTail.push(line);
+      if (logTail.length > cfg.tailSize) logTail.splice(0, logTail.length - cfg.tailSize);
+      const m = LOG_TS_RE.exec(line);
+      if (!m) continue;
+      const ms = Date.parse(m[1]);
+      if (!Number.isFinite(ms)) continue;
+      if (isProgressLogMessage(m[2])) {
+        lastProgressLogMs = ms;
+        lastProgressLogLine = line;
+      }
+    }
+
     const bot = opts.getBot();
     const excluded = detectIntentionalExclusion({
       isSleeping: Boolean((bot as any)?.isSleeping),
@@ -415,7 +558,7 @@ export function startHeartbeatWatchdog(opts: {
       bodyOwner: body.reason,
       skillStack: body.skillStack,
       activeStep: body.activeStep,
-      lastLogLines: lg.tail,
+      lastLogLines: logTail,
     });
     if (wasExcluded && !excluded) {
       lastExcludedEndedAtMs = nowMs;
@@ -423,14 +566,14 @@ export function startHeartbeatWatchdog(opts: {
     wasExcluded = excluded !== null;
     const verdict = evaluateHeartbeat(
       {
-        lastMoveMs: tl.lastMoveMs,
-        lastMovePos: tl.lastMovePos,
-        lastProgressLogMs: lg.lastProgressLogMs,
-        lastProgressLogLine: lg.lastProgressLogLine,
+        lastMoveMs,
+        lastMovePos,
+        lastProgressLogMs,
+        lastProgressLogLine,
         startedAtMs,
         lastExcludedEndedAtMs,
-        trajectory: tl.trajectory,
-        navBlocks: tl.navBlocks,
+        trajectory,
+        navBlocks,
         excluded,
       },
       nowMs,
@@ -445,12 +588,12 @@ export function startHeartbeatWatchdog(opts: {
       elapsedSinceLogMs: verdict.elapsedSinceLogMs,
       loop: verdict.loop,
       constructionWaste: verdict.constructionWaste,
-      recentNavBlocks: tl.navBlocks.slice(-30),
-      recentTacticEvents: tl.tacticEvents.slice(-30),
+      recentNavBlocks: navBlocks.slice(-30),
+      recentTacticEvents: tacticEvents.slice(-30),
       bot,
       nowMs,
-      lastTimelineEvents: tl.tail,
-      lastPlanLogLines: lg.tail,
+      lastTimelineEvents: [...tlTail],
+      lastPlanLogLines: [...logTail],
     });
     const dumpPath = path.join(opts.runDir, 'watchdog_dump.json');
     try {

@@ -1,5 +1,5 @@
 import type { Bot } from 'mineflayer';
-import { techniquePillarUp } from '../actions/techniques.js';
+import { pillarUp } from '../skills/pillar.js';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
 import { canPreemptReflex } from './state_machine.js';
@@ -798,7 +798,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         bot.clearControlStates();
         if (bot.entity.position.distanceTo(from) < 0.8 && h.kind === 'cloud' && hazardAt(bot.entity.position, hazardsOf(bot))) {
           onEvent({ reflex: 'breath', detail: 'could not walk out of the breath: pillaring up out of it' });
-          await techniquePillarUp(bot, 2).catch(() => undefined);
+          await pillarUp(bot, 2).catch(() => undefined);
         }
       } finally {
         bot.clearControlStates();

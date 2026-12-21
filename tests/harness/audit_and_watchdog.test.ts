@@ -7,6 +7,7 @@ import {
   buildWatchdogDump,
   detectIntentionalExclusion,
   evaluateHeartbeat,
+  IncrementalLineReader,
   isProgressLogMessage,
   parsePlanLogProgress,
   parseTimelineProgress,
@@ -352,5 +353,34 @@ describe('revision tracking', () => {
     expect(lock?.commit).toBe('bdcd9bf');
     expect(lock?.dirty).toBe(false);
     claim.release();
+  });
+
+  it('reads only newly appended complete lines incrementally and resets cleanly on truncation', () => {
+    const dir = makeTmpDir();
+    const fp = path.join(dir, 'timeline.ndjson');
+    const reader = new IncrementalLineReader();
+
+    fs.writeFileSync(fp, 'line1\nlin');
+    expect(reader.readNewLines(fp)).toEqual({ lines: ['line1'], reset: false });
+    expect(reader.readNewLines(fp)).toEqual({ lines: [], reset: false });
+
+    fs.appendFileSync(fp, 'e2\nline3\n');
+    expect(reader.readNewLines(fp)).toEqual({ lines: ['line2', 'line3'], reset: false });
+
+    // Truncation / file replacement resets offset cleanly.
+    fs.writeFileSync(fp, 'fresh\n');
+    expect(reader.readNewLines(fp)).toEqual({ lines: ['fresh'], reset: true });
+  });
+
+  it('removes legacy techniques.ts imports from guard.ts and breath_guard.ts in favor of pillar.ts', async () => {
+    const { pickPillarItem } = await import('../../src/skills/pillar.js');
+    const guardSrc = fs.readFileSync('src/reflexes/guard.ts', 'utf8');
+    const breathSrc = fs.readFileSync('src/reflexes/breath_guard.ts', 'utf8');
+    expect(guardSrc).not.toMatch(/actions\/techniques/);
+    expect(breathSrc).not.toMatch(/actions\/techniques/);
+    expect(guardSrc).toMatch(/skills\/pillar\.js/);
+    expect(breathSrc).toMatch(/skills\/pillar\.js/);
+    const fakeBot: any = { inventory: { items: () => [{ name: 'stick', count: 4 }, { name: 'cobblestone', count: 8 }] } };
+    expect(pickPillarItem(fakeBot)?.name).toBe('cobblestone');
   });
 });
