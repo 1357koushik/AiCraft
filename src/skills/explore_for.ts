@@ -819,6 +819,10 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (!ranBreakout) plateauStalls = reach > prevReach + 8 ? 0 : plateauStalls + 1;
       const maxFailed = inNether ? 24 : MAX_FAILED_LEGS;
       if (failedInRow >= maxFailed || shouldAbortNetherStall(inNether, plateauStalls, breakoutsWithoutGain)) break;
+      if (inNether && target.structure && Date.now() - startedAt >= 900_000) {
+        evidence.push(`stopped Nether ${target.label} search after 15 min so hub-travel can try another quadrant`);
+        break;
+      }
       try {
         await scanPlacesNow(bot, places);
       } catch {

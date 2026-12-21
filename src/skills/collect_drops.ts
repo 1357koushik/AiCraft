@@ -48,6 +48,15 @@ function dropsInRange(bot: Bot, origin: Vec3, radius: number, wanted?: (name: st
     const here = bot.blockAt(d.pos);
     const below = bot.blockAt(d.pos.offset(0, -1, 0));
     if (isLava(here?.name) || isLava(below?.name) || here?.name === 'fire') return false;
+    if (String((bot.game as any)?.dimension ?? '').includes('nether')) {
+      const below2 = bot.blockAt(d.pos.offset(0, -2, 0));
+      if (isLava(below2?.name)) return false;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const adj = bot.blockAt(d.pos.offset(dx, 0, dz));
+        const adjBelow = bot.blockAt(d.pos.offset(dx, -1, dz));
+        if (isLava(adj?.name) || isLava(adjBelow?.name)) return false;
+      }
+    }
     return true;
   });
 }
