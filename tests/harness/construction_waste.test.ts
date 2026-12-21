@@ -133,6 +133,20 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(res.cardinalDirs).toEqual(['E']);
   });
 
+  it('ignores tiny separated bridge + diagonal floor_fill clusters (5 blocks total)', () => {
+    const start = Date.parse('2026-12-21T13:05:35.000Z');
+    const blocks: NavBlockEvent[] = [
+      { ms: start, at: new Date(start).toISOString(), pos: [-21, 57, 10], block: 'cobblestone', reason: 'bridge', dropBelow: 10, hazardBelow: null },
+      { ms: start + 1000, at: new Date(start + 1000).toISOString(), pos: [-21, 57, 9], block: 'cobblestone', reason: 'bridge', dropBelow: 15, hazardBelow: 'lava' },
+      { ms: start + 2000, at: new Date(start + 2000).toISOString(), pos: [-21, 57, 8], block: 'cobblestone', reason: 'bridge', dropBelow: 15, hazardBelow: 'lava' },
+      { ms: start + 120_000, at: new Date(start + 120_000).toISOString(), pos: [4, 60, 5], block: 'cobblestone', reason: 'floor_fill', dropBelow: 0, hazardBelow: null },
+      { ms: start + 122_000, at: new Date(start + 122_000).toISOString(), pos: [5, 60, 4], block: 'cobblestone', reason: 'floor_fill', dropBelow: 0, hazardBelow: null },
+    ];
+    const res = evaluateConstructionWaste(blocks, {}, start + 123_000);
+    expect(res.multiDirBridge).toBe(false);
+    expect(res.unnecessaryBridging).toBe(false);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);

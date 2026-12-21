@@ -48,7 +48,7 @@ export const DEFAULT_CONSTRUCTION_WASTE_CONFIG: Required<ConstructionWasteConfig
   minDirSpan: 2,
   minBlocksPerDir: 2,
   shallowDropMax: 2,
-  minUnnecessaryCount: 2,
+  minUnnecessaryCount: 4,
 };
 
 export interface ConstructionWasteResult {
@@ -159,15 +159,15 @@ export function evaluateConstructionWaste(
       const clusterCy = arms.reduce((s, a) => s + a.cy, 0) / arms.length;
       const clusterCz = arms.reduce((s, a) => s + a.cz, 0) / arms.length;
       const localArms = arms.filter(
-        (a) => Math.hypot(a.cx - clusterCx, a.cz - clusterCz) <= cfg.clusterRadius && Math.abs(a.cy - clusterCy) <= 4,
+        (a) => Math.hypot(a.cx - clusterCx, a.cz - clusterCz) <= Math.min(cfg.clusterRadius, 12) && Math.abs(a.cy - clusterCy) <= 4,
       );
       const localDirs = [...new Set(localArms.map((a) => a.dir))].sort();
       const hasNS = localDirs.includes('N') || localDirs.includes('S');
       const hasEW = localDirs.includes('E') || localDirs.includes('W');
-      if (hasNS && hasEW) {
+      const countBlocks = localArms.reduce((s, a) => s + a.blocks.length, 0);
+      if (hasNS && hasEW && countBlocks >= 8) {
         multiDirBridge = true;
         cardinalDirs = localDirs;
-        const countBlocks = localArms.reduce((s, a) => s + a.blocks.length, 0);
         reasons.push(
           `multi-direction bridge/breakout radiating along [${cardinalDirs.join(', ')}] around (${Math.round(clusterCx)}, ${Math.round(clusterCz)}) (${countBlocks} blocks)`,
         );
