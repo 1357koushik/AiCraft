@@ -41,7 +41,7 @@ describe('gameplay invariant audits', () => {
     expect(window).toMatch(/setTimeout/);
   });
 
-  it('checks bed crafting (planks + table + logging) and sleeping before walling up in shelter.ts', () => {
+  it('checks bed crafting through shared craftWithTableDeps and sleeping before walling up in shelter.ts', () => {
     const src = read('src/skills/shelter.ts');
     const sleepIdx = src.indexOf('trySleepThroughNight(');
     const wallIdx = src.indexOf('runShelter(');
@@ -49,17 +49,12 @@ describe('gameplay invariant audits', () => {
     expect(wallIdx).toBeGreaterThan(-1);
     expect(sleepIdx).toBeLessThan(wallIdx);
     expect(src).toMatch(/craftableBedColor\(/);
-    // craftSkill never expands raw logs into planks, so shelter.ts must craft #planks and table first and log failures.
-    const planksIdx = src.indexOf("item: '#planks'");
-    const bedIdx = src.indexOf('item: `${color}_bed`');
-    expect(planksIdx).toBeGreaterThan(-1);
-    expect(bedIdx).toBeGreaterThan(-1);
-    expect(planksIdx).toBeLessThan(bedIdx);
-    expect(src).toMatch(/item:\s*'crafting_table'/);
+    expect(src).toMatch(/craftWithTableDeps\(/);
+    expect(src).toMatch(/item:\s*`?\$\{color\}_bed`?|target:\s*`\$\{color\}_bed`/);
     expect(src).not.toMatch(/runSkill\(craftSkill,[\s\S]{0,120}\.catch\(\(\) => undefined\)/);
   });
 
-  it('crafts a boat from held planks or logs (converting logs to matching planks and logging failures)', async () => {
+  it('crafts a boat through shared craftWithTableDeps from held planks or logs without swallowing errors', async () => {
     const { boatPlankItem, craftableBoatName } = await import('../../src/skills/boat.js');
     expect(craftableBoatName({ oak_planks: 5 })).toBe('oak_boat');
     expect(craftableBoatName({ spruce_planks: 4 })).toBeNull();
@@ -72,12 +67,7 @@ describe('gameplay invariant audits', () => {
     expect(boatPlankItem('bamboo_raft')).toBe('bamboo_planks');
 
     const src = read('src/skills/boat.ts');
-    const plankCraftIdx = src.indexOf('item: plankItem');
-    const boatCraftIdx = src.indexOf('item: toCraft');
-    expect(plankCraftIdx).toBeGreaterThan(-1);
-    expect(boatCraftIdx).toBeGreaterThan(-1);
-    expect(plankCraftIdx).toBeLessThan(boatCraftIdx);
-    expect(src).toMatch(/item:\s*'crafting_table'/);
+    expect(src).toMatch(/craftWithTableDeps\(/);
     expect(src).not.toMatch(/runSkill\(craftSkill,[\s\S]{0,120}\.catch\(\(\) => undefined\)/);
   });
 
@@ -170,5 +160,97 @@ describe('gameplay invariant audits', () => {
     expect(shouldRecoverPlacedFurnace('furnace', 'done', { raw_gold: 2 }, 'raw_iron')).toBe(false);
     expect(shouldRecoverPlacedFurnace('furnace', 'partial', {}, 'beef')).toBe(false);
     expect(shouldRecoverPlacedFurnace('stonecutter', 'done', {}, 'cobblestone')).toBe(false);
+  });
+
+  it('behavior: craftWithTableDeps runs planks -> crafting_table -> planks -> target for beds and boats and logs failures', async () => {
+    const { craftWithTableDeps } = await import('../../src/skills/craft_deps.js');
+    const logs: string[] = [];
+    const inv: Record<string, number> = { oak_log: 3, white_wool: 3 };
+    let hasTable = false;
+    const called: Array<{ item: string; count: number }> = [];
+    const ctx: any = { bot: {}, signal: new AbortController().signal, log: (l: string) => logs.push(l) };
+
+    const bedRes = await craftWithTableDeps(ctx, {
+      label: 'shelter',
+      target: 'white_bed',
+      count: 1,
+      plankItem: '#planks',
+      minPlanks: 3,
+      havePlanks: (c) => c.oak_planks ?? 0,
+      haveTablePlanks: (c) => c.oak_planks ?? 0,
+      hasTable: () => hasTable,
+      getCounts: () => inv,
+      execCraft: async (_c, args) => {
+        called.push(args);
+        if (args.item === '#planks') inv.oak_planks = (inv.oak_planks ?? 0) + args.count;
+        if (args.item === 'crafting_table') {
+          inv.oak_planks = (inv.oak_planks ?? 0) - 4;
+          hasTable = true;
+        }
+        return { status: 'done', message: `crafted ${args.item}`, evidence: [] };
+      },
+    });
+    expect(bedRes.ok).toBe(true);
+    expect(called.map((c) => c.item)).toEqual(['#planks', 'crafting_table', '#planks', 'white_bed']);
+
+    // Error propagation & logging contract: never swallow craft failures silently.
+    const boatLogs: string[] = [];
+    const boatRes = await craftWithTableDeps(
+      { bot: {}, signal: new AbortController().signal, log: (l: string) => boatLogs.push(l) } as any,
+      {
+        label: 'boat',
+        target: 'oak_boat',
+        plankItem: 'oak_planks',
+        minPlanks: 5,
+        havePlanks: () => 0,
+        hasTable: () => false,
+        getCounts: () => ({ oak_log: 2 }),
+        execCraft: async (_c, args) => {
+          if (args.item === 'oak_boat') return { status: 'failed', cause: 'missing_item', message: 'missing oak_planks', evidence: [] };
+          return { status: 'done', message: 'ok', evidence: [] };
+        },
+      },
+    );
+    expect(boatRes.ok).toBe(false);
+    expect(boatLogs.some((l) => l.includes('[boat] oak_boat failed (failed): missing oak_planks'))).toBe(true);
+  });
+
+  it('behavior: placed crafting_table and bed follow the same track-and-recover lifecycle as furnaces', async () => {
+    const { shouldRecoverPlacedBed } = await import('../../src/skills/sleep.js');
+    expect(shouldRecoverPlacedBed(false, 'white_bed', 'done')).toBe(true);
+    expect(shouldRecoverPlacedBed(true, 'white_bed', 'done')).toBe(false);
+    expect(shouldRecoverPlacedBed(false, null, 'done')).toBe(false);
+    expect(shouldRecoverPlacedBed(false, 'white_bed', 'partial')).toBe(false);
+
+    const sleepSrc = read('src/skills/sleep.ts');
+    expect(sleepSrc).toMatch(/shouldRecoverPlacedBed\(/);
+    expect(sleepSrc).toMatch(/pickUpDrops\(/);
+
+    const craftSrc = read('src/skills/craft.ts');
+    expect(craftSrc).toMatch(/placedTable\?\.name === 'crafting_table'/);
+    expect(craftSrc).toMatch(/pickUpDrops\(/);
+  });
+
+  it('keeps timeout guards around every bot.placeBlock and bot.mount call in core skills', () => {
+    const files = [
+      'src/skills/place.ts',
+      'src/skills/use_station.ts',
+      'src/skills/shelter.ts',
+      'src/skills/sleep.ts',
+      'src/skills/boat.ts',
+    ];
+    const missing: string[] = [];
+    for (const rel of files) {
+      const src = read(rel);
+      const re = /bot\.(placeBlock|mount)\(/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(src))) {
+        const win = src.slice(Math.max(0, m.index - 260), m.index + 320);
+        if (!/Promise\.race/.test(win) || !/setTimeout/.test(win)) {
+          missing.push(`${rel}: ${m[0]}`);
+        }
+      }
+    }
+    expect(missing, `Blocking Mineflayer calls without timeout guard:\n${missing.join('\n')}`).toEqual([]);
   });
 });

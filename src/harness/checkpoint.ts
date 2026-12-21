@@ -24,14 +24,16 @@ export const CHECKPOINT_ROOT = path.join('runtime', 'checkpoints');
 export interface CheckpointManifest {
   name: string;
   seed: string;
-  kind: 'saved' | 'prepared';
+  kind: 'saved' | 'prepared' | 'micro';
   createdAt: string;
-  /** saved: the run whose world this is. */
+  /** saved: the run whose world this is. micro: the run that captured this milestone. */
   sourceRunId?: string;
   /** saved: the verdict status (always PASS). */
   verdict?: string;
   /** prepared: the scenario whose setup built it. */
   recipe?: string;
+  /** micro: intermediate milestone identifier (e.g. nether_entered, fortress_found). */
+  milestone?: string;
   /** What the bot carried, where it stood, and in which dimension, at the end. */
   inventory?: Record<string, number>;
   dimension?: string;
@@ -46,6 +48,13 @@ export function checkpointPath(root: string, name: string, seed: string): string
   return path.join(root, name, seed);
 }
 
+/** The folder of an intermediate micro-checkpoint, isolated under `<root>/micro/<name>/<seed>`. */
+export function microCheckpointPath(root: string, name: string, seed: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error(`Micro-checkpoint name must be letters, digits, _ or - (got "${name}")`);
+  if (!/^[A-Za-z0-9_-]+$/.test(seed)) throw new Error(`Micro-checkpoint seed must be letters, digits, _ or - (got "${seed}")`);
+  return path.join(root, 'micro', name, seed);
+}
+
 /** Problems with a manifest, or [] when it is valid. */
 export function validateManifest(m: unknown): string[] {
   const errs: string[] = [];
@@ -53,10 +62,11 @@ export function validateManifest(m: unknown): string[] {
   if (!o || typeof o !== 'object') return ['manifest is not an object'];
   if (typeof o.name !== 'string' || !o.name) errs.push('name missing');
   if (typeof o.seed !== 'string' || !o.seed) errs.push('seed missing');
-  if (o.kind !== 'saved' && o.kind !== 'prepared') errs.push('kind must be "saved" or "prepared"');
+  if (o.kind !== 'saved' && o.kind !== 'prepared' && o.kind !== 'micro') errs.push('kind must be "saved", "prepared", or "micro"');
   if (typeof o.createdAt !== 'string' || Number.isNaN(Date.parse(o.createdAt))) errs.push('createdAt missing or not a date');
   if (o.kind === 'saved' && (typeof o.sourceRunId !== 'string' || o.verdict !== 'PASS')) errs.push('a saved checkpoint needs sourceRunId and verdict PASS');
   if (o.kind === 'prepared' && typeof o.recipe !== 'string') errs.push('a prepared checkpoint needs its recipe');
+  if (o.kind === 'micro' && (typeof o.sourceRunId !== 'string' || typeof o.milestone !== 'string' || !o.milestone)) errs.push('a micro checkpoint needs sourceRunId and milestone');
   return errs;
 }
 
@@ -75,7 +85,13 @@ export function refuseToSave(verdict: Pick<Verdict, 'status' | 'assists'>): stri
 export function resolveCheckpoint(value: string, seed: string | undefined, root = CHECKPOINT_ROOT): { worldDir: string; dir: string; manifest: CheckpointManifest } {
   if (value.includes('{seed}') && !seed) throw new Error(`Checkpoint "${value}" needs a seed, and the run has none.`);
   const filled = value.replace(/\{seed\}/g, seed ?? '');
-  const dir = path.isAbsolute(filled) || filled.startsWith('.') || filled.includes(path.sep + 'checkpoints') ? filled : path.join(root, filled);
+  let dir: string;
+  if (filled.startsWith('micro:')) {
+    const rest = filled.slice('micro:'.length);
+    dir = path.join(root, 'micro', rest);
+  } else {
+    dir = path.isAbsolute(filled) || filled.startsWith('.') || filled.includes(path.sep + 'checkpoints') ? filled : path.join(root, filled);
+  }
   const manifestFile = path.join(dir, 'manifest.json');
   if (!fs.existsSync(manifestFile)) throw new Error(`Checkpoint ${dir} has no manifest.json (make it with --save-checkpoint or npm run checkpoint).`);
   let manifest: CheckpointManifest;
@@ -95,7 +111,10 @@ export function resolveCheckpoint(value: string, seed: string | undefined, root 
 export function writeCheckpoint(o: { root?: string; worldDir: string; placesFile?: string; manifest: CheckpointManifest }): string {
   const errs = validateManifest(o.manifest);
   if (errs.length) throw new Error(`Not saving checkpoint: ${errs.join('; ')}`);
-  const dir = checkpointPath(o.root ?? CHECKPOINT_ROOT, o.manifest.name, o.manifest.seed);
+  const dir =
+    o.manifest.kind === 'micro'
+      ? microCheckpointPath(o.root ?? CHECKPOINT_ROOT, o.manifest.name, o.manifest.seed)
+      : checkpointPath(o.root ?? CHECKPOINT_ROOT, o.manifest.name, o.manifest.seed);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   fs.cpSync(o.worldDir, path.join(dir, 'world'), { recursive: true });

@@ -14,6 +14,7 @@ import { goTo, sleep, stopMotion } from './world.js';
 import { goals } from 'mineflayer-pathfinder';
 import { craftSkill } from './craft.js';
 import { bagCounts } from './store.js';
+import { craftWithTableDeps } from './craft_deps.js';
 import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 import { chopTreeSkill } from './chop_tree.js';
 
@@ -488,11 +489,18 @@ async function placeAt(ctx: Ctx, cell: Cell, evidence: string[]): Promise<PlaceR
   const face = new Vec3(cell.x - ref.x, cell.y - ref.y, cell.z - ref.z);
   bot.setControlState('sneak', true);
   let said = '';
+  let placeTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await (bot.placeBlock(refBlock, face) as Promise<void>).catch((e: Error) => {
+    await Promise.race([
+      bot.placeBlock(refBlock, face) as Promise<void>,
+      new Promise<never>((_, reject) => {
+        placeTimer = setTimeout(() => reject(new Error('placeBlock timed out after 5 s')), 5000);
+      }),
+    ]).catch((e: Error) => {
       said = e.message;
     });
   } finally {
+    if (placeTimer) clearTimeout(placeTimer);
     bot.setControlState('sneak', false);
   }
   // placeBlock already waited for the server's answer about this cell; only a slow update needs a short extra wait.
@@ -817,30 +825,17 @@ function hasCraftingTable(bot: Bot): boolean {
 
 /** Ensures planks (and a table, when missing) are crafted before raw `craftSkill` asks for `${color}_bed`. */
 async function craftBedBeforeSleep(ctx: Parameters<typeof runSkill>[1], color: string): Promise<boolean> {
-  const bot = ctx.bot;
-  const logFail = (label: string, r: SkillOutcome) => {
-    if (r.status !== 'done') ctx.log(`[shelter] ${label} failed (${r.status}): ${r.message}`);
-  };
-  if (!hasCraftingTable(bot) && !ctx.signal.aborted) {
-    const counts = bagCounts(bot);
-    if (maxSamePlankCount(counts) < 4) {
-      const rp = await runSkill(craftSkill, ctx, { item: '#planks', count: 4 });
-      logFail('planks for bed table', rp);
-    }
-    if (!ctx.signal.aborted) {
-      const rt = await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
-      logFail('crafting_table for bed', rt);
-    }
-  }
-  if (!ctx.signal.aborted && maxSamePlankCount(bagCounts(bot)) < 3) {
-    // craftSkill never expands intermediate ingredients, so raw logs must become planks first (stage5_20261109_37).
-    const rp = await runSkill(craftSkill, ctx, { item: '#planks', count: 3 });
-    logFail('planks for bed', rp);
-  }
-  if (ctx.signal.aborted) return false;
-  const rb = await runSkill(craftSkill, ctx, { item: `${color}_bed`, count: 1 });
-  logFail(`${color}_bed`, rb);
-  return rb.status === 'done';
+  const res = await craftWithTableDeps(ctx, {
+    label: 'shelter',
+    target: `${color}_bed`,
+    count: 1,
+    plankItem: '#planks',
+    minPlanks: 3,
+    havePlanks: maxSamePlankCount,
+    haveTablePlanks: maxSamePlankCount,
+    hasTable: () => hasCraftingTable(ctx.bot),
+  });
+  return res.ok;
 }
 
 export const shelterSkill: SkillDefinition<ShelterArgs> = {

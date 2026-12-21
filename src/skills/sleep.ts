@@ -8,6 +8,8 @@ import { equipItem } from './equip.js';
 import { travel } from './go_to.js';
 import { sleep } from './world.js';
 import { settleInventory } from '../actions/reliable_craft.js';
+import { pickUpDrops } from './collect_drops.js';
+import { equipFastest } from './dig_stairs.js';
 
 /**
  * sleep: use a bed to skip the night.
@@ -319,11 +321,18 @@ async function placeBedNearby(ctx: SkillContext, item: string, evidence: string[
     if (!floor) return fail('unreachable', 'The floor under the bed spot is not loaded.');
     let lastError = '';
     bot.setControlState('sneak', true);
+    let placeTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await (bot.placeBlock(floor, new Vec3(0, 1, 0)) as Promise<void>).catch((e: Error) => {
+      await Promise.race([
+        bot.placeBlock(floor, new Vec3(0, 1, 0)) as Promise<void>,
+        new Promise<never>((_, reject) => {
+          placeTimer = setTimeout(() => reject(new Error('placeBlock timed out after 5 s')), 5000);
+        }),
+      ]).catch((e: Error) => {
         lastError = e.message;
       });
     } finally {
+      if (placeTimer) clearTimeout(placeTimer);
       bot.setControlState('sneak', false);
     }
     await settleInventory(bot);
@@ -509,6 +518,11 @@ export function craftableBedColor(counts: Record<string, number>): string | null
   return null;
 }
 
+/** True when a self-placed bed should be broken and picked back up after sleeping through the night. */
+export function shouldRecoverPlacedBed(hadBedNearbyBefore: boolean, heldBedBefore: string | null, sleepStatus: string): boolean {
+  return !hadBedNearbyBefore && Boolean(heldBedBefore) && sleepStatus === 'done';
+}
+
 /**
  * Tries to skip an overworld night in a few seconds with a nearby or held bed, breaking and reclaiming a placed bed at dawn.
  * Returns true if night became morning; returns false cleanly so callers can fall back to `shelter`.
@@ -526,12 +540,15 @@ export async function trySleepThroughNight(ctx: SkillContext, evidence: string[]
     return false;
   }
   evidence.push(`slept through night in ${heldBefore ?? 'nearby bed'}`);
-  if (!nearBefore.length && heldBefore && !ctx.signal.aborted) {
+  if (shouldRecoverPlacedBed(nearBefore.length > 0, heldBefore, r.status) && !ctx.signal.aborted) {
     const placed = nearbyBeds(bot, 8)[0];
     const b: any = placed ? bot.blockAt(placed.pos) : null;
     if (b && BED_RE.test(b.name)) {
+      const bedPos = b.position.clone();
+      await equipFastest(bot, b).catch(() => undefined);
       await bot.dig(b, true).catch(() => undefined);
-      await sleep(250);
+      await pickUpDrops(ctx, { radius: 4, around: bedPos.offset(0.5, 0.5, 0.5), wanted: (n: string) => BED_RE.test(n), windowMs: 3000 }).catch(() => undefined);
+      evidence.push(`recovered ${heldBefore}: ${heldBedItem(bot) ? 'in the bag' : 'not picked up'}`);
     }
   }
   return true;

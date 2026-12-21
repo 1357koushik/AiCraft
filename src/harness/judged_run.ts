@@ -3,6 +3,7 @@ import { installVehicleFix } from '../connection/vehicle_fix.js';
 import { manifestFromRun, refuseToSave, resolveCheckpoint, writeCheckpoint } from './checkpoint.js';
 import { startStallWatch } from './stall_watch.js';
 import { startHeartbeatWatchdog } from './heartbeat_watchdog.js';
+import { MicroCheckpointRecorder } from './micro_checkpoint.js';
 import { codeVersion, formatCodeVersion } from './version.js';
 export { codeVersion };
 import path from 'path';
@@ -180,7 +181,7 @@ async function connectBot(port: number, username: string): Promise<Bot> {
 export async function runJudged(
   spec: JudgedSpec,
   body: (ctx: BodyContext) => Promise<BodyOutput>,
-  opts: { botName?: string; log?: (l: string) => void; extraFiles?: Record<string, unknown>; saveCheckpoint?: string } = {}
+  opts: { botName?: string; log?: (l: string) => void; extraFiles?: Record<string, unknown>; saveCheckpoint?: string; saveMicroCheckpoints?: boolean } = {}
 ): Promise<JudgedOutput> {
   const log = opts.log ?? ((l: string) => console.log(l));
   const botName = opts.botName ?? 'dragonai';
@@ -197,8 +198,10 @@ export async function runJudged(
   const fileLog = fs.createWriteStream(path.join(runDir, `${spec.kind}.log`));
   // A frozen main thread runs nothing else: catch it, write where it was stuck, and end the run (see stall_watch.ts).
   const stopStallWatch = startStallWatch(path.join(runDir, 'stall.txt'));
+  let microRecorder: MicroCheckpointRecorder | null = null;
   const runLog = (line: string) => {
     fileLog.write(`${new Date().toISOString()} ${line}\n`);
+    microRecorder?.onLogLine(line);
     log(line);
   };
   runLog(`[version] ${formatCodeVersion(codeVersion())}`);
@@ -299,6 +302,17 @@ export async function runJudged(
     let places = new PlacesMemory(placesFile);
     setActivePlaces(places);
     stopPlaces = startPlacesScan(reflexBot, places, { log: runLog });
+    const wantMicro = Boolean(opts.saveMicroCheckpoints || process.env.AICRAFT_MICRO_CHECKPOINTS === '1');
+    if (wantMicro && spec.seed) {
+      microRecorder = new MicroCheckpointRecorder({
+        seed: spec.seed,
+        runId,
+        worldDir: running.worldDir,
+        placesFile,
+        rcon: running.rcon,
+        log: runLog,
+      });
+    }
 
     const abort = new AbortController();
     const deadline = setTimeout(() => abort.abort(new Error('time limit')), spec.timeoutSec * 1000);
@@ -415,7 +429,8 @@ export async function runJudged(
     const poller = (async () => {
       while (polling) {
         try {
-          await session.poll();
+          const live = await session.poll();
+          if (microRecorder) await microRecorder.check(live.snapshot);
         } catch {
           // A failed poll is recorded by finish(); keep going.
         }

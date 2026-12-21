@@ -352,10 +352,18 @@ export async function placeStation(ctx: SkillContext, name: string, evidence: st
     if (!held) return null;
     if (body.reflexActive) await body.waitForRelease(ctx.signal);
     await bot.equip(held, 'hand');
+    let placeTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await bot.placeBlock(spot.refBlock, spot.placeVector);
+      await Promise.race([
+        bot.placeBlock(spot.refBlock, spot.placeVector) as Promise<void>,
+        new Promise<never>((_, reject) => {
+          placeTimer = setTimeout(() => reject(new Error('placeBlock timed out after 5 s')), 5000);
+        }),
+      ]);
     } catch {
       // Mineflayer can time out waiting for the block update although the server placed it; the world decides.
+    } finally {
+      if (placeTimer) clearTimeout(placeTimer);
     }
     let placed = bot.blockAt(spot.placePos);
     for (let t = 0; t < 5 && placed?.name !== name; t++) {

@@ -7,6 +7,7 @@ import { equipItem } from './equip.js';
 import { sleep } from './world.js';
 import { craftSkill } from './craft.js';
 import { bagCounts } from './store.js';
+import { craftWithTableDeps } from './craft_deps.js';
 import { chopTreeSkill } from './chop_tree.js';
 
 /**
@@ -274,25 +275,15 @@ export async function crossWaterByBoat(
     if (!toCraft) return { used: false, stopped: false };
     // craftSkill never expands intermediate ingredients, so raw logs must become planks first (mirrors shelter.ts bed bug).
     const plankItem = boatPlankItem(toCraft);
-    if (needTable && !ctx.signal.aborted) {
-      const counts = bagCounts(bot);
-      const planksNow = Object.entries(counts).reduce((m, [k, n]) => (k.endsWith('_planks') && n > m ? n : m), 0);
-      if (planksNow < 4) {
-        const rp = await runSkill(craftSkill, ctx, { item: '#planks', count: 4 });
-        if (rp.status !== 'done') ctx.log(`[boat] planks for boat table failed (${rp.status}): ${rp.message}`);
-      }
-      if (!ctx.signal.aborted) {
-        const rt = await runSkill(craftSkill, ctx, { item: 'crafting_table', count: 1 });
-        if (rt.status !== 'done') ctx.log(`[boat] crafting_table for boat failed (${rt.status}): ${rt.message}`);
-      }
-    }
-    const havePlanks = bagCounts(bot)[plankItem] ?? 0;
-    if (havePlanks < 5 && !ctx.signal.aborted) {
-      const rp = await runSkill(craftSkill, ctx, { item: plankItem, count: 5 - havePlanks });
-      if (rp.status !== 'done') ctx.log(`[boat] ${plankItem} for ${toCraft} failed (${rp.status}): ${rp.message}`);
-    }
-    const rb = await runSkill(craftSkill, ctx, { item: toCraft, count: 1 });
-    if (rb.status !== 'done') ctx.log(`[boat] crafting ${toCraft} failed (${rb.status}): ${rb.message}`);
+    await craftWithTableDeps(ctx, {
+      label: 'boat',
+      target: toCraft,
+      count: 1,
+      plankItem,
+      minPlanks: 5,
+      havePlanks: (counts) => counts[plankItem] ?? 0,
+      hasTable: () => !needTable,
+    });
     boatItem = heldBoatName(bot.inventory.items());
     if (!boatItem) return { used: false, stopped: false };
   }
