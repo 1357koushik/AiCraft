@@ -82,6 +82,40 @@ export function pickSaferRimCell(blockAt: BlockAt, feet: { x: number; y: number;
 }
 
 /**
+ * When trapped beside a drop facing a charging ghast (explosion knockback ignores shield and sneak),
+ * picks a cardinal cell between the bot and the ghast where placing a blast-resistant block gives immediate cover.
+ */
+export function pickGhastCoverCell(
+  blockAt: BlockAt,
+  feet: { x: number; y: number; z: number },
+  ghastPos: { x: number; z: number },
+): { anchor: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } } | null {
+  const solid = (x: number, y: number, z: number) => blockAt(x, y, z)?.boundingBox === 'block';
+  const open = (x: number, y: number, z: number) => !solid(x, y, z);
+  const gx = ghastPos.x - (feet.x + 0.5);
+  const gz = ghastPos.z - (feet.z + 0.5);
+  const gLen = Math.hypot(gx, gz) || 1;
+  const ux = gx / gLen;
+  const uz = gz / gLen;
+  const dirs = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as Array<[number, number]>)
+    .map(([dx, dz]) => ({ dx, dz, dot: dx * ux + dz * uz }))
+    .filter((d) => d.dot > 0.2)
+    .sort((a, b) => b.dot - a.dot);
+  for (const { dx, dz } of dirs) {
+    const cx = feet.x + dx;
+    const cz = feet.z + dz;
+    const fy = feet.y;
+    if (solid(cx, fy, cz) && open(cx, fy + 1, cz)) {
+      return { anchor: { x: cx, y: fy, z: cz }, target: { x: cx, y: fy + 1, z: cz } };
+    }
+    if (open(cx, fy, cz) && solid(cx, fy - 1, cz)) {
+      return { anchor: { x: cx, y: fy - 1, z: cz }, target: { x: cx, y: fy, z: cz } };
+    }
+  }
+  return null;
+}
+
+/**
  * When still beside a drop facing a charging ghast and no neighbor strictly lowers drop count (e.g. a 1-wide rim),
  * pick an adjacent solid, open cell most perpendicular to the ghast line so the blast does not crater underfoot.
  */
@@ -557,7 +591,20 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
           }
           bot.clearControlStates();
         }
-        if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
+        if (besideDrop(bot, bot.entity.position.floored())) {
+          bot.setControlState('sneak', true);
+          const cover = pickGhastCoverCell(blockAt, bot.entity.position.floored(), ghast.position);
+          const BLAST_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'blackstone', 'basalt', 'stone', 'andesite', 'diorite', 'granite', 'netherrack'];
+          const blockItem = BLAST_BLOCKS.map((n) => bot.inventory.items().find((i: any) => i.name === n)).find(Boolean);
+          const anchor = cover ? bot.blockAt(new Vec3(cover.anchor.x, cover.anchor.y, cover.anchor.z)) : null;
+          if (cover && blockItem && anchor) {
+            try {
+              onEvent({ reflex: 'breath', detail: `ghast rim cover: placing ${blockItem.name} at ${cover.target.x} ${cover.target.y} ${cover.target.z}` });
+              await bot.equip(blockItem, 'hand');
+              await Promise.race([bot.placeBlock(anchor, new Vec3(0, 1, 0)).catch(() => undefined), new Promise((r) => setTimeout(r, 350))]);
+            } catch { /* keep shielding */ }
+          }
+        }
       }
       await bot.lookAt(ghast.position.offset(0, 2, 0), true);
       bot.activateItem(true);

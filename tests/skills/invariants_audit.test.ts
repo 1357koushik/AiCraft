@@ -16,6 +16,7 @@ describe('gameplay invariant audits', () => {
       { path: 'src/skills/hunt.ts', pattern: /bot\.dig\(/g },
       { path: 'src/skills/chop_tree.ts', pattern: /bot\.dig\(/g },
       { path: 'src/skills/craft.ts', pattern: /bot\.dig\(/g },
+      { path: 'src/skills/use_station.ts', pattern: /bot\.dig\(/g },
     ];
     const equipRe = /equipFastest|bot\.equip\(|holdPickaxe|bestTool|bestAxe/;
     const missing: string[] = [];
@@ -147,5 +148,27 @@ describe('gameplay invariant audits', () => {
     expect(preferredAxeToCraft({ cobblestone: 10, oak_log: 2 }, 1, true)).toBeNull();
     const src = read('src/skills/chop_tree.ts');
     expect(src).toMatch(/preferredAxeToCraft\(/);
+  });
+
+  it('places blast-resistant cover against a charging ghast when trapped on a Nether rim', async () => {
+    const { pickGhastCoverCell } = await import('../../src/reflexes/breath_guard.js');
+    const blockAt = (x: number, y: number, z: number) =>
+      y === 80 && x >= 117 && x <= 119 && z === 63 ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+    expect(pickGhastCoverCell(blockAt, { x: 118, y: 81, z: 63 }, { x: 130, z: 63 })).toEqual({
+      anchor: { x: 119, y: 80, z: 63 },
+      target: { x: 119, y: 81, z: 63 },
+    });
+    const src = read('src/reflexes/breath_guard.ts');
+    expect(src).toMatch(/pickGhastCoverCell\(/);
+  });
+
+  it('recovers a self-placed furnace once smelting completes and no sibling raw inputs remain', async () => {
+    const { shouldRecoverPlacedFurnace } = await import('../../src/skills/use_station.js');
+    expect(shouldRecoverPlacedFurnace('furnace', 'done', {}, 'beef')).toBe(true);
+    expect(shouldRecoverPlacedFurnace('furnace', 'done', { porkchop: 3 }, 'beef')).toBe(false);
+    expect(shouldRecoverPlacedFurnace('furnace', 'done', {}, 'raw_iron')).toBe(true);
+    expect(shouldRecoverPlacedFurnace('furnace', 'done', { raw_gold: 2 }, 'raw_iron')).toBe(false);
+    expect(shouldRecoverPlacedFurnace('furnace', 'partial', {}, 'beef')).toBe(false);
+    expect(shouldRecoverPlacedFurnace('stonecutter', 'done', {}, 'cobblestone')).toBe(false);
   });
 });

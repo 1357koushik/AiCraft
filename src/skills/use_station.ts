@@ -9,6 +9,8 @@ import { ContainerError, closeContainer, moveBetween, openContainer } from './co
 import { travel } from './go_to.js';
 import { body } from '../reflexes/body.js';
 import { sleep } from './world.js';
+import { pickUpDrops } from './collect_drops.js';
+import { equipFastest } from './dig_stairs.js';
 import { bagCounts } from './store.js';
 import { WINDOW_LAYOUTS, runSpecialStation } from './windows.js';
 
@@ -820,6 +822,21 @@ async function runFuelOnly(ctx: SkillContext, args: UseStationArgs, fuel: string
   return { status: 'failed', cause: 'blocked', message: `Could not add ${fuel} to the ${args.station} (fuel slot may be full).`, evidence };
 }
 
+const RAW_FOOD_SET = new Set(['beef', 'porkchop', 'mutton', 'chicken', 'rabbit', 'cod', 'salmon', 'potato', 'kelp']);
+const RAW_ORE_SET = new Set(['raw_iron', 'raw_gold', 'raw_copper', 'iron_ore', 'gold_ore', 'copper_ore']);
+
+/** True when a self-placed furnace/smoker/blast_furnace is done smelting and no sibling raw inputs remain to share its burn time. */
+export function shouldRecoverPlacedFurnace(station: string, status: string, inv: Record<string, number>, currentInput: string | undefined): boolean {
+  if (status !== 'done' || !/^(furnace|smoker|blast_furnace)$/.test(station)) return false;
+  if (currentInput && RAW_FOOD_SET.has(currentInput)) {
+    return !Object.entries(inv).some(([k, v]) => RAW_FOOD_SET.has(k) && v > 0);
+  }
+  if (currentInput && RAW_ORE_SET.has(currentInput)) {
+    return !Object.entries(inv).some(([k, v]) => RAW_ORE_SET.has(k) && v > 0);
+  }
+  return true;
+}
+
 export const useStationSkill: SkillDefinition<UseStationArgs> = {
   name: 'use_station',
   summary:
@@ -849,7 +866,23 @@ export const useStationSkill: SkillDefinition<UseStationArgs> = {
     }
     const recipe = r.plan!.recipe!;
     const out = args.station === 'stonecutter' ? await runCutting(ctx, args, recipe, block, evidence) : await runCooking(ctx, args, recipe, block, evidence);
-    if (acq.placed) out.worldDelta = { placed: [acq.placed], broken: [] };
+    const broken: { x: number; y: number; z: number; block: string }[] = [];
+    if (acq.placed && !ctx.signal.aborted && shouldRecoverPlacedFurnace(args.station, out.status, bag(ctx.bot), args.input)) {
+      const atPos = new Vec3(acq.placed.x, acq.placed.y, acq.placed.z);
+      try {
+        const live = ctx.bot.blockAt(atPos);
+        if (live?.name === args.station) {
+          await equipFastest(ctx.bot, live);
+          await ctx.bot.dig(live, true);
+          await pickUpDrops(ctx, { radius: 4, around: atPos.offset(0.5, 0.5, 0.5), wanted: (n: string) => n === args.station, windowMs: 3000 }).catch(() => undefined);
+          if (ctx.bot.blockAt(atPos)?.name !== args.station) broken.push(acq.placed);
+          evidence.push(`recovered ${args.station}: ${hasItem(ctx.bot, args.station) ? 'in the bag' : 'not picked up'}`);
+        }
+      } catch {
+        // leave it in place rather than fail the completed smelt
+      }
+    }
+    if (acq.placed) out.worldDelta = { placed: [acq.placed], broken };
     return out;
   },
 };
