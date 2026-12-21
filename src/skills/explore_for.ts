@@ -272,6 +272,15 @@ export function legMadeProgress(movedHoriz: number, endPos: { x: number; z: numb
   return !recent.some((p) => Math.hypot(endPos.x - p.x, endPos.z - p.z) < minMove);
 }
 
+/**
+ * Next Nether plateau breakout direction index: stay locked on `triedIdx` when it gained reach
+ * instead of rotating 90 degrees into a perpendicular bridge.
+ */
+export function nextBreakoutIdx(triedIdx: number, gainedReach: boolean, dirCount = 4): number {
+  const safe = ((triedIdx % dirCount) + dirCount) % dirCount;
+  return gainedReach ? safe : (safe + 1) % dirCount;
+}
+
 export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number, maxDist = 1024): boolean {
   return inNether && legs >= 4 && plateauLegs >= 4 && reach < maxDist * 0.75;
 }
@@ -908,9 +917,10 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         });
         let gainedReach = false;
         let bestMoved = 0;
+        let lastTriedIdx = breakoutIdx;
         for (const baseAngle of tryAngles) {
           if (ctx.signal.aborted || end === 'stopped') break;
-          breakoutIdx = (dirs.indexOf(baseAngle) + 1) % dirs.length;
+          lastTriedIdx = dirs.indexOf(baseAngle);
           const ux = Math.cos(baseAngle);
           const uz = Math.sin(baseAngle);
           const dirStart = bot.entity.position.clone();
@@ -936,6 +946,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           if (dirMoved >= 8) break;
         }
         const breakMoved = Math.max(bestMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
+        breakoutIdx = nextBreakoutIdx(lastTriedIdx, breakMoved >= 8 && gainedReach, dirs.length);
         if (breakMoved >= 8 && gainedReach) {
           okLegs++;
           failedInRow = 0;

@@ -85,4 +85,11 @@ describe('crossesChasm', () => {
       { dx: 256, dz: 0 },
     ]);
   });
+
+  it('keeps breakoutIdx locked on a winning cardinal direction and only rotates on stall', async () => {
+    const { nextBreakoutIdx } = await import('../../src/skills/explore_for.js');
+    expect(nextBreakoutIdx(0, true, 4)).toBe(0); // east won -> keep heading east
+    expect(nextBreakoutIdx(0, false, 4)).toBe(1); // east stalled -> rotate to south
+    expect(nextBreakoutIdx(3, false, 4)).toBe(0); // wrap around cleanly
+  });
 });
