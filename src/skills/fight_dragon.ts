@@ -10,7 +10,8 @@ import { goToSkill, travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { sleep } from './world.js';
-import { consumeWithTimeout } from '../utils/bot_timeout.js';
+import { consumeWithTimeout, digWithTimeout, placeBlockWithTimeout } from '../utils/bot_timeout.js';
+import { equipFastest } from './dig_stairs.js';
 
 /**
  * fight_dragon: End combat skill that bridges void gaps from the obsidian spawn platform toward (0, y, 0),
@@ -300,6 +301,212 @@ export function crystalPlan<T extends { position: Vec3 }>(crystals: T[], botPos:
   return [...crystals].sort((a, b) => Number(caged(a)) - Number(caged(b)) || a.position.distanceTo(botPos) - b.position.distanceTo(botPos));
 }
 
+/** Lists `iron_bars` blocks forming a crystal's cage, sorted nearest to `fromPos` first. */
+export function findCrystalCageBars(blockAt: (p: Vec3) => any, crystal: Vec3, fromPos?: Vec3): Vec3[] {
+  const c = crystal.floored();
+  const out: Vec3[] = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = 0; dy <= 1; dy++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (dx === 0 && dy === 0 && dz === 0) continue;
+        const p = c.offset(dx, dy, dz);
+        if (blockAt(p)?.name === 'iron_bars') out.push(p);
+      }
+    }
+  }
+  if (fromPos) out.sort((a, b) => a.distanceTo(fromPos) - b.distanceTo(fromPos));
+  return out;
+}
+
+/** Picks a solid standable floor cell 3-5 blocks beside a caged crystal tower with clear headroom above. */
+export function pickPillarBaseForTower(
+  blockAt: (p: Vec3) => any,
+  crystalPos: Vec3,
+  botPos: Vec3,
+): { x: number; y: number; z: number } | null {
+  const cx = Math.floor(crystalPos.x);
+  const cz = Math.floor(crystalPos.z);
+  const baseY = Math.floor(botPos.y);
+  let best: { x: number; y: number; z: number; score: number } | null = null;
+  for (const r of [3, 4, 5]) {
+    for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r - 1, r - 1], [-(r - 1), r - 1], [r - 1, -(r - 1)], [-(r - 1), -(r - 1)]]) {
+      const tx = cx + dx;
+      const tz = cz + dz;
+      for (let dy = -3; dy <= 3; dy++) {
+        const y = baseY + dy;
+        const floor = blockAt(new Vec3(tx, y - 1, tz));
+        const feet = blockAt(new Vec3(tx, y, tz));
+        const head = blockAt(new Vec3(tx, y + 1, tz));
+        if (!floor || floor.boundingBox !== 'block' || floor.name === 'obsidian') continue;
+        if (!feet || !FLUID_OR_AIR.test(feet.name ?? '') || !head || !FLUID_OR_AIR.test(head.name ?? '')) continue;
+        let clearUp = true;
+        for (let cy = y + 2; cy <= Math.min(Math.floor(crystalPos.y), y + 48); cy++) {
+          const b = blockAt(new Vec3(tx, cy, tz));
+          if (b && b.boundingBox === 'block') {
+            clearUp = false;
+            break;
+          }
+        }
+        if (!clearUp) continue;
+        const distFromBot = Math.hypot(tx + 0.5 - botPos.x, tz + 0.5 - botPos.z);
+        const distFromCrystal = Math.hypot(tx - cx, tz - cz);
+        const score = Math.abs(distFromCrystal - 3) * 4 + distFromBot * 0.25 + Math.abs(dy) * 0.5;
+        if (!best || score < best.score) best = { x: tx, y, z: tz, score };
+        break;
+      }
+    }
+  }
+  return best ? { x: best.x, y: best.y, z: best.z } : null;
+}
+
+/** True when all uncaged crystals are cleared and we should climb/break a caged crystal. */
+export function shouldAssaultCagedCrystal(
+  hasOpenCrystals: boolean,
+  isCaged: boolean,
+  scaffoldCount: number,
+  hasPickaxe: boolean,
+): boolean {
+  return !hasOpenCrystals && isCaged && scaffoldCount >= 24 && hasPickaxe;
+}
+
+/** Counts total solid scaffold blocks available for pillaring/bridging/shielding. */
+function totalScaffoldCount(bot: Bot): number {
+  const bag = bagCounts(bot);
+  return BRIDGE_SCAFFOLDS.reduce((sum, name) => sum + (bag[name] ?? 0), 0);
+}
+
+/**
+ * Assaults a caged End crystal: walks beside the obsidian tower, places safety water at the base (when carried),
+ * pillars up alongside the tower, breaks 1-2 iron bars, places a blast-shield block in front of feet, triggers
+ * the crystal, and descends cleanly.
+ */
+async function breakCagedCrystal(
+  ctx: SkillContext,
+  crystal: any,
+  evidence: string[],
+): Promise<boolean> {
+  const bot = ctx.bot;
+  const blockAt = (p: Vec3) => bot.blockAt(p);
+  const cPos: Vec3 = crystal.position;
+  const base = pickPillarBaseForTower(blockAt, cPos, bot.entity.position);
+  if (!base) {
+    evidence.push(`no safe pillar base found beside caged crystal at ${cPos.floored()}`);
+    return false;
+  }
+
+  ctx.log(`[fight_dragon] caged crystal at ${cPos.floored()}: approaching pillar base ${base.x},${base.y},${base.z}`);
+  await travel(ctx, base.x + 0.5, base.y, base.z + 0.5, 2, 12000);
+  if (ctx.signal.aborted || isCrystalGone(bot, crystal)) return isCrystalGone(bot, crystal);
+
+  // Place a water pool beside the pillar base if holding a water bucket so a descent or fling lands safely.
+  const waterItem = bot.inventory.items().find((i) => i.name === 'water_bucket');
+  if (waterItem && !String((bot as any).game?.dimension ?? '').includes('nether')) {
+    try {
+      await bot.equip(waterItem, 'hand');
+      await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+      bot.activateItem();
+      await sleep(250);
+    } catch {
+      // proceed carefully with fall_guard backup
+    }
+  }
+
+  const targetY = Math.floor(cPos.y) + 1;
+  const maxSteps = Math.min(55, Math.max(4, targetY - Math.floor(bot.entity.position.y) + 4));
+  let placed = 0;
+  for (let step = 0; step < maxSteps && !ctx.signal.aborted && !isCrystalGone(bot, crystal); step++) {
+    if (body.reflexActive) {
+      await sleep(150);
+      step--;
+      continue;
+    }
+    if (bot.entity.position.y >= targetY - 1) break;
+    const scaffold = pickBridgeScaffold(bot);
+    if (!scaffold) {
+      evidence.push(`ran out of scaffold blocks while pillaring to caged crystal at ${cPos.floored()}`);
+      return false;
+    }
+    const feet = bot.entity.position.floored();
+    const below = bot.blockAt(feet.offset(0, -1, 0));
+    if (!below || below.boundingBox !== 'block') break;
+    await equipItem(bot, scaffold, 'hand');
+    bot.setControlState('jump', true);
+    const jumpUntil = Date.now() + 320;
+    while (Date.now() < jumpUntil && bot.entity.position.y < feet.y + 1.02 && !ctx.signal.aborted) {
+      await sleep(20);
+    }
+    try {
+      await placeBlockWithTimeout(bot, below, new Vec3(0, 1, 0), 1500);
+      placed++;
+    } catch {
+      // retry next iteration if jump timing missed
+    } finally {
+      bot.setControlState('jump', false);
+    }
+    await sleep(60);
+  }
+  ctx.log(`[fight_dragon] pillared ${placed} block(s) beside caged crystal at ${cPos.floored()} (y=${bot.entity.position.y.toFixed(1)})`);
+
+  // Break 1-2 iron bars facing us.
+  const bars = findCrystalCageBars(blockAt, cPos, bot.entity.position).slice(0, 2);
+  for (const barPos of bars) {
+    if (ctx.signal.aborted || isCrystalGone(bot, crystal)) break;
+    const barBlock = bot.blockAt(barPos);
+    if (!barBlock || barBlock.name !== 'iron_bars') continue;
+    try {
+      await equipFastest(bot, barBlock);
+      await bot.lookAt(barPos.offset(0.5, 0.5, 0.5), true);
+      await digWithTimeout(bot, barBlock, true, 5000);
+    } catch (err) {
+      ctx.log(`[fight_dragon] iron_bars break warning at ${barPos}: ${(err as Error).message}`);
+    }
+  }
+
+  // Place a solid blast-shield block right between our feet and the crystal to absorb explosion damage.
+  const shieldScaffold = pickBridgeScaffold(bot);
+  if (shieldScaffold) {
+    const meF = bot.entity.position.floored();
+    const dx = Math.sign(Math.floor(cPos.x) - meF.x);
+    const dz = Math.sign(Math.floor(cPos.z) - meF.z);
+    const stepX = Math.abs(cPos.x - bot.entity.position.x) >= Math.abs(cPos.z - bot.entity.position.z) ? dx : 0;
+    const stepZ = stepX === 0 ? dz : 0;
+    const shieldCell = meF.offset(stepX, 0, stepZ);
+    const anchor = bot.blockAt(shieldCell.offset(0, -1, 0));
+    const existing = bot.blockAt(shieldCell);
+    if (anchor && anchor.boundingBox === 'block' && existing && FLUID_OR_AIR.test(existing.name ?? '')) {
+      try {
+        await equipItem(bot, shieldScaffold, 'hand');
+        await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 1500);
+      } catch {
+        // non-fatal; trigger crystal cautiously
+      }
+    }
+  }
+
+  // Trigger the crystal (prefer bow shot, else melee swing when bar is open).
+  if (!isCrystalGone(bot, crystal)) {
+    if (hasBowAndArrows(bot) && !(await equipItem(bot, 'bow', 'hand'))) {
+      await shootBowAt(bot, crystal, 700, { longRange: false, stopIf: () => body.reflexActive, aimFrac: 0.9 });
+      await sleep(500);
+    }
+    if (!isCrystalGone(bot, crystal) && crystal.position.distanceTo(bot.entity.position) <= 5.5) {
+      await bestWeaponInHand(bot);
+      await bot.lookAt(crystal.position, true).catch(() => undefined);
+      try { bot.attack(crystal); } catch { /* gone */ }
+      await sleep(400);
+    }
+  }
+
+  const gone = isCrystalGone(bot, crystal);
+  if (gone) {
+    evidence.push(`broke caged end_crystal at ${cPos.floored()} after pillaring ${placed} block(s)`);
+    ctx.log(`[fight_dragon] broke caged crystal at ${cPos.floored()}`);
+  } else {
+    evidence.push(`caged end_crystal assault incomplete at ${cPos.floored()} after pillaring ${placed} block(s)`);
+  }
+  return gone;
+}
+
 /** The exit portal's blocks stand in the bedrock fountain at 0, 0 once the dragon is dead: that, and only that, is the win. */
 export function portalAtFountain(portalBlocks: Array<{ x: number; z: number }>): boolean {
   return portalBlocks.some((p) => Math.hypot(p.x + 0.5, p.z + 0.5) <= 3);
@@ -575,11 +782,26 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         }
       }
 
-      // 2. Break the remaining End crystals (open ones first, nearest first), or bridge the void first.
+      // 2. Break the remaining End crystals (open ones first, nearest first), or handle caged ones after open ones are gone.
       const me = bot.entity.position;
       const crystals = Object.values(bot.entities ?? {}).filter((e: any) => e?.name === 'end_crystal' && e.position && e.isValid !== false && e.position.distanceTo(me) <= 128 && !skipped.has(e.id));
-      const crystal: any = crystalPlan(crystals as any[], me, (c) => crystalCaged((p) => bot.blockAt(p), c.position))[0] ?? null;
+      const isCagedFn = (c: any) => crystalCaged((p) => bot.blockAt(p), c.position);
+      const orderedCrystals = crystalPlan(crystals as any[], me, isCagedFn);
+      const crystal: any = orderedCrystals[0] ?? null;
       if (crystal) {
+        const hasOpenCrystals = orderedCrystals.some((c: any) => !isCagedFn(c));
+        const targetCaged = isCagedFn(crystal);
+        const hasPickaxe = bot.inventory.items().some((i) => /_pickaxe$/.test(i.name));
+        if (shouldAssaultCagedCrystal(hasOpenCrystals, targetCaged, totalScaffoldCount(bot), hasPickaxe)) {
+          note(`caged_${crystal.id}`, `assaulting caged crystal at ${crystal.position.floored()}`);
+          const broke = await breakCagedCrystal(ctx, crystal, evidence);
+          if (broke) {
+            crystalsBroken++;
+          } else {
+            skipped.add(crystal.id);
+          }
+          continue;
+        }
         const d = crystal.position.distanceTo(bot.entity.position);
         const mode = crystalEngageMode(d, hasBowAndArrows(bot));
         if (mode === 'need_bow') {

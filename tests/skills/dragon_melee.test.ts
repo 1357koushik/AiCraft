@@ -49,3 +49,31 @@ describe('the perched dragon head', () => {
     expect(t.position.z).toBeCloseTo(6.5);
   });
 });
+
+describe('caged end crystal helpers', () => {
+  it('orders iron bars nearest-first, picks a clear tower base, and gates assault until open crystals are gone', async () => {
+    const { findCrystalCageBars, pickPillarBaseForTower, shouldAssaultCagedCrystal } = await import('../../src/skills/fight_dragon.js');
+    const c = new Vec3(40, 80, 0);
+    const barSet = new Set(['39,80,0', '41,80,0', '40,81,0']);
+    const blockAt = (p: Vec3) => {
+      const k = `${p.x},${p.y},${p.z}`;
+      if (barSet.has(k)) return { name: 'iron_bars', boundingBox: 'block' };
+      if (p.y === 63) return { name: 'end_stone', boundingBox: 'block' };
+      return { name: 'air', boundingBox: 'empty' };
+    };
+    const bars = findCrystalCageBars(blockAt, c, new Vec3(35, 80, 0));
+    expect(bars.length).toBe(3);
+    expect(bars[0].x).toBe(39);
+
+    const base = pickPillarBaseForTower(blockAt, c, new Vec3(30, 64, 0));
+    expect(base).not.toBeNull();
+    expect(base!.y).toBe(64);
+    expect(Math.hypot(base!.x - 40, base!.z)).toBeGreaterThanOrEqual(3);
+
+    expect(shouldAssaultCagedCrystal(true, true, 64, true)).toBe(false);
+    expect(shouldAssaultCagedCrystal(false, false, 64, true)).toBe(false);
+    expect(shouldAssaultCagedCrystal(false, true, 12, true)).toBe(false);
+    expect(shouldAssaultCagedCrystal(false, true, 64, false)).toBe(false);
+    expect(shouldAssaultCagedCrystal(false, true, 64, true)).toBe(true);
+  });
+});
