@@ -207,6 +207,10 @@ describe('land-before-bridge rule and drop probe', () => {
 
     const water = measureDropBelow((_x, y) => (y === 60 ? { name: 'water', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' }), { x: 0, y: 64, z: 0 });
     expect(water).toEqual({ dropBelow: 3, hazardBelow: 'water' });
+
+    const shallowLava = measureDropBelow((_x, y) => (y === 37 ? { name: 'lava', boundingBox: 'empty' } : y === 36 ? { name: 'netherrack', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }), { x: -4, y: 37, z: 35 });
+    expect(shallowLava).toEqual({ dropBelow: 0, hazardBelow: 'lava' });
+    expect(shouldBridgeCell(shallowLava.dropBelow, shallowLava.hazardBelow, false)).toBe(true);
   });
 
   it('refuses bridging when a solid walkable alternative exists or drop is shallow non-hazard', () => {

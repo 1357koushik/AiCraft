@@ -1,0 +1,27 @@
+{
+  "id": "micro_pearls_check",
+  "description": "Fast non-acceptance Nether micro-checkpoint test for warped_nylium climb-up, 3x3 Enderman roof, and lava-safe pearl pickup (starts in micro:nether_entered/{seed}).",
+  "seed": "20261109",
+  "checkpoint": "micro:nether_entered/{seed}",
+  "timeoutSec": 900,
+  "setup": [],
+  "plan": {
+    "notes": "No Overworld detour: verify warped_nylium climb, 3x3 Enderman roof, and lava-safe pearl pickup directly in the Nether.",
+    "steps": [
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "ender_pearl",
+          "count": 14
+        }
+      }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_nether",
+    "inventory": {
+      "ender_pearl": ">=14"
+    },
+    "maxDeaths": 0
+  }
+}

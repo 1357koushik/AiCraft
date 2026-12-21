@@ -17,6 +17,8 @@ export function measureDropBelow(
   const y0 = Math.floor(pos.y);
   const z = Math.floor(pos.z);
   const here = blockAt(x, y0, z)?.name ?? '';
+  if (/lava/.test(here)) return { dropBelow: 0, hazardBelow: 'lava' };
+  if (/water/.test(here)) return { dropBelow: 0, hazardBelow: 'water' };
   if (/magma/.test(here)) return { dropBelow: 0, hazardBelow: 'magma' };
   let dropBelow = 0;
   for (let d = 1; d <= maxScan; d++) {

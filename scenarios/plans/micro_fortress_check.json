@@ -1,0 +1,34 @@
+{
+  "id": "micro_fortress_check",
+  "description": "Fast non-acceptance Nether micro-checkpoint test for fortress cardinal corridor routing and blaze spawner corner bunker (starts in micro:nether_entered/{seed}).",
+  "seed": "7",
+  "checkpoint": "micro:nether_entered/{seed}",
+  "timeoutSec": 900,
+  "setup": [],
+  "plan": {
+    "notes": "No Overworld detour: verify straight cardinal fortress routing and blaze bunker directly in the Nether.",
+    "steps": [
+      {
+        "skill": "explore_for",
+        "args": {
+          "target": "fortress",
+          "maxDistance": 1024
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "blaze_rod",
+          "count": 8
+        }
+      }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_nether",
+    "inventory": {
+      "blaze_rod": ">=8"
+    },
+    "maxDeaths": 0
+  }
+}
