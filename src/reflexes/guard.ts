@@ -15,6 +15,7 @@ import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, hasCoverSupport, takeCover } from './cover.js';
 import { isCharging } from './breath_guard.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
+import { canPreemptReflex, ReflexStateMachine } from './state_machine.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
@@ -978,6 +979,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   installPauseWrappers(bot);
   ProgressWatchdog.isPaused = () => body.reflexActive;
   let busy = false;
+  const fsm = new ReflexStateMachine();
   const outOfReach = new Map<number, number>();
   let lastCoverAt = 0;
   let lastCoverPlaceFailAt = 0;
@@ -1011,6 +1013,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   const onDropped = (reason: string, heldMs: number) => onEvent({ reflex: reason, detail: `hold dropped after ${Math.round(heldMs / 1000)} s` });
   body.on('dropped', onDropped);
   const act = async (reason: string, fn: () => Promise<void>) => {
+    if (!canPreemptReflex(body.reason, reason) || !fsm.tryAcquire(reason)) return;
     busy = true;
     body.takeover(reason);
     stopEverything(bot);
@@ -1035,6 +1038,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         bot.setControlState('sneak', true);
       }
       body.release(reason);
+      fsm.release(reason);
       busy = false;
       onEvent({ reflex: reason, detail: 'released' });
     }

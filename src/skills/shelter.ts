@@ -17,6 +17,7 @@ import { bagCounts } from './store.js';
 import { craftWithTableDeps } from './craft_deps.js';
 import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 import { chopTreeSkill } from './chop_tree.js';
+import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 
 /**
  * shelter: the "no bed at night" move. Seal the bot into a closed 1x1x2 space no mob can reach, wait there until
@@ -489,18 +490,11 @@ async function placeAt(ctx: Ctx, cell: Cell, evidence: string[]): Promise<PlaceR
   const face = new Vec3(cell.x - ref.x, cell.y - ref.y, cell.z - ref.z);
   bot.setControlState('sneak', true);
   let said = '';
-  let placeTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      bot.placeBlock(refBlock, face) as Promise<void>,
-      new Promise<never>((_, reject) => {
-        placeTimer = setTimeout(() => reject(new Error('placeBlock timed out after 5 s')), 5000);
-      }),
-    ]).catch((e: Error) => {
+    await placeBlockWithTimeout(bot, refBlock, face).catch((e: Error) => {
       said = e.message;
     });
   } finally {
-    if (placeTimer) clearTimeout(placeTimer);
     bot.setControlState('sneak', false);
   }
   // placeBlock already waited for the server's answer about this cell; only a slow update needs a short extra wait.

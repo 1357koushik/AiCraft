@@ -32,13 +32,10 @@ describe('gameplay invariant audits', () => {
     expect(missing, `Direct bot.dig() calls without nearby tool equip:\n${missing.join('\n')}`).toEqual([]);
   });
 
-  it('keeps a timeout guard around bot.placeBlock in place.ts', () => {
+  it('keeps a timeout guard around placeBlock in place.ts via bot_timeout', () => {
     const src = read('src/skills/place.ts');
-    const idx = src.indexOf('bot.placeBlock(');
-    expect(idx).toBeGreaterThan(-1);
-    const window = src.slice(Math.max(0, idx - 250), idx + 300);
-    expect(window).toMatch(/Promise\.race/);
-    expect(window).toMatch(/setTimeout/);
+    expect(src).toMatch(/placeBlockWithTimeout\(/);
+    expect(src).not.toMatch(/bot\.placeBlock\(/);
   });
 
   it('checks bed crafting through shared craftWithTableDeps and sleeping before walling up in shelter.ts', () => {
@@ -108,13 +105,10 @@ describe('gameplay invariant audits', () => {
     expect(src).toMatch(/Math\.max\(lastHurtAt,\s*lastHpDropAt\)/);
   });
 
-  it('keeps a timeout guard around bot.mount in boat.ts', () => {
+  it('keeps a timeout guard around mount in boat.ts via bot_timeout', () => {
     const src = read('src/skills/boat.ts');
-    const idx = src.indexOf('bot.mount(');
-    expect(idx).toBeGreaterThan(-1);
-    const window = src.slice(Math.max(0, idx - 200), idx + 250);
-    expect(window).toMatch(/Promise\.race/);
-    expect(window).toMatch(/setTimeout/);
+    expect(src).toMatch(/mountWithTimeout\(/);
+    expect(src).not.toMatch(/bot\.mount\(/);
   });
 
   it('uses real underwater digTime flags and adaptive timeout in the drowning reflex', () => {
@@ -217,40 +211,72 @@ describe('gameplay invariant audits', () => {
 
   it('behavior: placed crafting_table and bed follow the same track-and-recover lifecycle as furnaces', async () => {
     const { shouldRecoverPlacedBed } = await import('../../src/skills/sleep.js');
+    const {
+      recordPlacedStation,
+      findReusableTrackedStation,
+      shouldRecoverStation,
+      forgetTrackedStation,
+      getTrackedStations,
+    } = await import('../../src/skills/station_tracker.js');
+    const { Vec3 } = await import('vec3');
+
     expect(shouldRecoverPlacedBed(false, 'white_bed', 'done')).toBe(true);
     expect(shouldRecoverPlacedBed(true, 'white_bed', 'done')).toBe(false);
     expect(shouldRecoverPlacedBed(false, null, 'done')).toBe(false);
     expect(shouldRecoverPlacedBed(false, 'white_bed', 'partial')).toBe(false);
 
+    expect(shouldRecoverStation('crafting_table', 'done', {})).toBe(true);
+    expect(shouldRecoverStation('white_bed', 'done', {})).toBe(true);
+    expect(shouldRecoverStation('furnace', 'done', { porkchop: 2 }, 'beef')).toBe(false);
+    expect(shouldRecoverStation('furnace', 'done', {}, 'beef')).toBe(true);
+
+    const fakeBot: any = {
+      entity: { position: new Vec3(0, 64, 0) },
+      blockAt: (p: any) => (p.x === 2 && p.y === 64 && p.z === 0 ? { name: 'crafting_table' } : null),
+    };
+    recordPlacedStation(fakeBot, 'crafting_table', { x: 2, y: 64, z: 0 });
+    expect(findReusableTrackedStation(fakeBot, 'crafting_table', 16)?.pos).toEqual(new Vec3(2, 64, 0));
+    forgetTrackedStation(fakeBot, { x: 2, y: 64, z: 0 });
+    expect(getTrackedStations(fakeBot, 'crafting_table')).toEqual([]);
+
     const sleepSrc = read('src/skills/sleep.ts');
     expect(sleepSrc).toMatch(/shouldRecoverPlacedBed\(/);
-    expect(sleepSrc).toMatch(/pickUpDrops\(/);
+    expect(sleepSrc).toMatch(/recoverTrackedStation\(/);
 
     const craftSrc = read('src/skills/craft.ts');
-    expect(craftSrc).toMatch(/placedTable\?\.name === 'crafting_table'/);
-    expect(craftSrc).toMatch(/pickUpDrops\(/);
+    expect(craftSrc).toMatch(/recordPlacedStation\(/);
+    expect(craftSrc).toMatch(/recoverTrackedStation\(/);
+
+    const stationSrc = read('src/skills/use_station.ts');
+    expect(stationSrc).toMatch(/recordPlacedStation\(/);
+    expect(stationSrc).toMatch(/recoverTrackedStation\(/);
   });
 
-  it('keeps timeout guards around every bot.placeBlock and bot.mount call in core skills', () => {
+  it('uses centralized bot_timeout wrappers for blocking Mineflayer calls in core skills', async () => {
+    const { BotTimeoutError, withTimeout } = await import('../../src/utils/bot_timeout.js');
+    await expect(withTimeout('placeBlock', new Promise(() => undefined), 20, 'test')).rejects.toBeInstanceOf(BotTimeoutError);
+
     const files = [
       'src/skills/place.ts',
       'src/skills/use_station.ts',
       'src/skills/shelter.ts',
       'src/skills/sleep.ts',
       'src/skills/boat.ts',
+      'src/skills/equip.ts',
     ];
+    for (const rel of files) {
+      const src = read(rel);
+      expect(src, `${rel} should import bot_timeout.js`).toMatch(/from '\.\.\/utils\/bot_timeout\.js'/);
+    }
     const missing: string[] = [];
     for (const rel of files) {
       const src = read(rel);
       const re = /bot\.(placeBlock|mount)\(/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(src))) {
-        const win = src.slice(Math.max(0, m.index - 260), m.index + 320);
-        if (!/Promise\.race/.test(win) || !/setTimeout/.test(win)) {
-          missing.push(`${rel}: ${m[0]}`);
-        }
+        missing.push(`${rel}: raw ${m[0]}`);
       }
     }
-    expect(missing, `Blocking Mineflayer calls without timeout guard:\n${missing.join('\n')}`).toEqual([]);
+    expect(missing, `Raw un-wrapped blocking Mineflayer calls:\n${missing.join('\n')}`).toEqual([]);
   });
 });

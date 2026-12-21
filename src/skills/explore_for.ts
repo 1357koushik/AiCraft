@@ -10,6 +10,7 @@ import { goTo, setWalkFloor, sleep } from './world.js';
 import { crossWaterByBoat } from './boat.js';
 import { atSurface, digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
+import { ExploreMetricsTracker } from './explore_metrics.js';
 
 /**
  * explore_for: go looking for a kind of block ("iron_ore", "oak_log", "sand") or a village, until one is
@@ -523,6 +524,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     let failedInRow = 0;
     let reach = 0;
     const headings = new Set<string>();
+    const metrics = new ExploreMetricsTracker(target.label, String((bot.game as any)?.dimension ?? 'unknown'), startedAt);
 
     const isRejected = (p: Vec3) => rejected.some((r) => r.distanceTo(p) < 24);
     const states = stateIdsFor(bot, target.names);
@@ -565,6 +567,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       const where = `${compass(p.x - me.x, p.z - me.z)} of you, ${d.toFixed(0)} blocks away${dy <= -6 ? `, ${-dy} below you` : dy >= 6 ? `, ${dy} above you` : ''}`;
       const deep = dy <= -8 && /_ore$/.test(target.label) ? ` It is underground: explore_for only walks the surface and caves it can path into, so reaching it means mining down (a separate step, e.g. mine {block, count}).` : '';
       evidence.push(`found ${bot.blockAt(p)?.name ?? target.label} at ${fmtPos(p)}`, `walked ${walk.walked.toFixed(0)} blocks in ${legs} legs`, `end ${fmtPos(me)}`);
+      const fm = metrics.emit(walk.walked, reach, 'found');
+      ctx.log(`[explore_for] metrics: ${JSON.stringify(fm)}`);
       return {
         status: 'done',
         message: `Found ${target.label} at ${fmtPos(p)}, ${where} (${how}; walked ${walk.walked.toFixed(0)} blocks).${deep}`,
@@ -681,6 +685,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       const legCrossesChasm = inNether && crossesChasm(bot, wx, wz);
       if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow, 1)) {
         chasmSkipsInRow++;
+        metrics.recordChasmSkip();
         evidence.push(`left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         ctx.log(`[explore_for] left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         continue;
@@ -740,8 +745,10 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (end === 'arrived' || end === 'stopped' || legMadeProgress(movedLeg, nowEnd, recentEnds)) {
         okLegs++;
         failedInRow = 0;
+        metrics.recordLeg(true);
       } else {
         failedInRow++;
+        metrics.recordLeg(false);
         evidence.push(`leg to ${Math.floor(wx)} ${Math.floor(wz)} ended: ${end}`);
       }
       recentEnds.push(nowEnd);
@@ -811,12 +818,15 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           failedInRow = 0;
           plateauStalls = 0;
           breakoutsWithoutGain = 0;
+          metrics.recordBreakout(true);
         } else {
           breakoutsWithoutGain++;
+          metrics.recordBreakout(false);
         }
         plateauLegs = 0;
       }
       if (!ranBreakout) plateauStalls = reach > prevReach + 8 ? 0 : plateauStalls + 1;
+      metrics.emit(walk.walked, reach);
       const maxFailed = inNether ? 24 : MAX_FAILED_LEGS;
       if (failedInRow >= maxFailed || shouldAbortNetherStall(inNether, plateauStalls, breakoutsWithoutGain)) break;
       if (inNether && target.structure && Date.now() - startedAt >= 900_000) {
@@ -833,6 +843,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     }
 
     const searched = a.direction ? `heading ${a.direction}` : `in a spiral (${[...headings].join(', ') || 'no leg completed'})`;
+    const finalMetrics = metrics.emit(walk.walked, reach, okLegs === 0 && legs > 0 ? 'unreachable' : 'not_found_nearby');
+    ctx.log(`[explore_for] metrics: ${JSON.stringify(finalMetrics)}`);
     evidence.push(`walked ${walk.walked.toFixed(0)} blocks in ${legs} legs (${okLegs} completed)`, `seconds ${Math.round((Date.now() - startedAt) / 1000)}`);
     if (okLegs === 0 && legs > 0) {
       return {

@@ -28,6 +28,34 @@ import { shelterSkill } from './shelter.js';
 import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 import { eatSkill } from './eat.js';
 import { techniquePillarUp } from '../actions/techniques.js';
+import { chooseOption, heldCount as held, isCraftOnlyWood, isLog, minedDeep, woodOf } from './obtain_deps.js';
+import { ensureObtainTable } from './obtain_stations.js';
+import {
+  COOKED_FROM,
+  COOKED_MEATS,
+  FOOD_WALKS,
+  foodFor,
+  herdsNear,
+  HUNT_RADIUS,
+  MEALS,
+  mushroomPairCap,
+  RAW_FROM,
+  RAW_MEATS,
+  shouldSearchOverworldMushrooms,
+} from './obtain_food.js';
+export {
+  COOKED_FROM,
+  COOKED_MEATS,
+  foodFor,
+  herdsNear,
+  isCraftOnlyWood,
+  MEALS,
+  minedDeep,
+  mushroomPairCap,
+  RAW_MEATS,
+  shouldSearchOverworldMushrooms,
+  woodOf,
+};
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
@@ -70,24 +98,6 @@ class ObtainStop extends Error {
   }
 }
 
-function held(bot: Bot, names: string[]): number {
-  const items = bot.inventory.items();
-  const seen = new Set(items);
-  let n = 0;
-  for (const it of items) if (names.includes(it.name)) n += it.count;
-  // Armor reflex moves crafted shields/helmets into slots 5..8 or 45 (offhand), outside inventory.items().
-  const slots = (bot.inventory as any).slots as Array<any> | undefined;
-  if (slots) {
-    for (const s of [5, 6, 7, 8, 45]) {
-      const it = slots[s];
-      if (it && !seen.has(it) && names.includes(it.name)) n += it.count;
-    }
-  }
-  return n;
-}
-
-const isLog = (name: string) => /_(log|wood|stem|hyphae)$/.test(name) && !name.startsWith('stripped_');
-
 async function step(job: Job, label: string, def: SkillDefinition, args: Record<string, unknown>): Promise<SkillResult> {
   if (++job.steps > MAX_STEPS) throw new ObtainStop(`Gave up after ${MAX_STEPS} sub-steps.`, 'no_progress', 'split the task or choose a different route');
   if (job.ctx.signal.aborted) throw new ObtainStop('Cancelled.', 'interrupted');
@@ -116,42 +126,6 @@ async function step(job: Job, label: string, def: SkillDefinition, args: Record<
   if (r.status === 'failed' || r.status === 'partial') for (const e of (r.evidence ?? []).slice(-4)) job.evidence.push(`  ${def.name}: ${e}`);
   if (r.status === 'interrupted') throw new ObtainStop('Cancelled.', 'interrupted');
   return r;
-}
-
-/** Picks which member of an ingredient's options to go for: one held, else one craftable from what is held. */
-function chooseOption(bot: Bot, options: string[]): string {
-  let best = options[0];
-  let bestHeld = -1;
-  for (const o of options) {
-    const h = held(bot, [o]);
-    if (h > bestHeld) {
-      best = o;
-      bestHeld = h;
-    }
-  }
-  if (bestHeld > 0) return best;
-  // Planks and similar: prefer the variant whose source (its log) is held.
-  for (const o of options) {
-    const craft = waysToGet(o).find((w) => w.kind === 'craft');
-    if (craft && craft.kind === 'craft' && craft.inputs.every((i) => held(bot, i.options ?? [i.item]) >= i.count)) return o;
-  }
-  // Nothing held: prefer the variant whose source is nearby (a birch forest means birch planks), nearest first.
-  let nearest: { option: string; d: number } | null = null;
-  for (const o of options) {
-    const craft = waysToGet(o).find((w) => w.kind === 'craft');
-    const sources = craft && craft.kind === 'craft' ? craft.inputs.flatMap((i) => i.options ?? [i.item]) : [o];
-    const block = bot.findBlock({ matching: (b: any) => sources.includes(b.name), maxDistance: 48 });
-    if (block) {
-      const d = block.position.distanceTo(bot.entity.position);
-      if (!nearest || d < nearest.d) nearest = { option: o, d };
-    }
-  }
-  return nearest?.option ?? options[0];
-}
-
-/** The wood a log-like item is of: "stripped_birch_wood" -> "birch". */
-export function woodOf(name: string): string {
-  return name.replace(/^stripped_/, '').replace(/_(log|wood|stem|hyphae)$/, '');
 }
 
 async function acquire(job: Job, item: string, count: number, alternatives?: string[]): Promise<void> {
@@ -316,69 +290,8 @@ async function acquire(job: Job, item: string, count: number, alternatives?: str
   }
 }
 
-/** The cooked meat each farm animal gives. */
-export const COOKED_FROM: Record<string, string> = { cow: 'cooked_beef', mooshroom: 'cooked_beef', pig: 'cooked_porkchop', sheep: 'cooked_mutton', chicken: 'cooked_chicken' };
-
-/**
- * The cooked meat of the nearest farm animal in sight (cooked beef when none is): what `obtain {item: "food"}` makes.
- * The ladder never gathered food; stage 3 on seed 7 starved to 2 health deep down and a skeleton finished it.
- */
-export function foodFor(bot: any): string {
-  const me = bot.entity?.position;
-  let best: { item: string; d: number } | null = null;
-  for (const e of Object.values(bot.entities ?? {}) as any[]) {
-    const item = e?.name ? COOKED_FROM[e.name] : undefined;
-    if (!item || !e.position || !me) continue;
-    const d = e.position.distanceTo(me);
-    if (!best || d < best.d) best = { item, d };
-  }
-  return best?.item ?? 'cooked_beef';
-}
-
-/** hunt's search radius: the herd counted for food must be the one hunt will touch. */
-const HUNT_RADIUS = 46;
-/** The raw meat each farm animal drops, and every cooked meat. */
-const RAW_FROM: Record<string, string> = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' };
-export const RAW_MEATS = [...new Set(Object.values(RAW_FROM))];
-export const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_mutton', 'cooked_chicken'];
-/** What the food pseudo-item counts: cooked meat, or mushroom stew where there are no animals (the Nether). */
-export const MEALS = [...COOKED_MEATS, 'mushroom_stew'];
-
-/** How many of each farm animal kind are within `radius` of the bot. */
-export function herdsNear(bot: any, radius: number): Record<string, number> {
-  const me = bot.entity?.position;
-  const out: Record<string, number> = {};
-  for (const e of Object.values(bot.entities ?? {}) as any[]) {
-    if (!e?.name || !RAW_FROM[e.name] || !e.position || !me || e.position.distanceTo(me) > radius) continue;
-    out[e.name] = (out[e.name] ?? 0) + 1;
-  }
-  return out;
-}
-
-/**
- * `count` more cooked meat of any kind: hunt the biggest herd in sight (one of its kind left alive), cook what was
- * caught, and walk out 64 blocks at a time when nothing can be spared. One kind with two spared fell short on every seed
- * (3 sheep, 4 sheep, no pigs).
- */
 /** The lowest a Nether tunnel heads for, clear of the lava sea. */
 const NETHER_SAFE_Y = 40;
-
-/** Walks out for animals, in turn: further than six walks of 64 to 96, which found none near seed 42's portal. */
-const FOOD_WALKS: Array<[number, number]> = [[64, 0], [0, 64], [-64, 0], [0, -64], [96, 96], [-96, -96], [128, 0], [0, 128], [-128, 0], [0, -128]];
-
-/**
- * Whether `acquireFood` should forage mushrooms for stew after animal hunts come up short. In the Nether mushrooms
- * are common; in the overworld skip a 256-block mushroom hunt when no mushrooms are nearby and at least 4 meals are held (seed 7 stage 4).
- */
-export function shouldSearchOverworldMushrooms(inNether: boolean, allMushroomsNear: boolean, anyMushroomNear: boolean, heldMeals: number, dayOverworld: boolean): boolean {
-  if (inNether || allMushroomsNear) return true;
-  return dayOverworld && (anyMushroomNear || heldMeals < 8);
-}
-
-/** Caps the second mushroom half by what is actually held of the first so mismatched biomes don't waste minutes roaming. */
-export function mushroomPairCap(short: number, firstHeld: number): number {
-  return Math.max(0, Math.min(short, firstHeld));
-}
 
 /**
  * Returns the floor Y of the nearest valid Enderman on a different Nether shelf (>= minY and <= maxY) when the bot is
@@ -664,26 +577,14 @@ async function viaFilling(job: Job, item: string, fluid: string): Promise<void> 
   throw new ObtainStop(`Tried up to twelve ${fluid} sources, but no ${item} came of it.`, 'server_rejected');
 }
 
-/** True when `item` comes from an ore that is dug deep (diamond, redstone), directly or by smelting its raw form. */
-export function minedDeep(item: string): boolean {
-  return waysToGet(item).some((w) => w.kind === 'mine' && w.blocks.some((b: string) => deepTargetY(b) !== null));
-}
-
-/** Craft-only bark/stripped variants (`*_wood`, `*_hyphae`, `stripped_*`) do not generate in natural trees. */
-export function isCraftOnlyWood(name: string): boolean {
-  return /^stripped_|_(?:wood|hyphae)$/.test(name);
-}
-
 async function viaCrafting(job: Job, item: string, need: number, way: { station: string; makes: number; inputs: { item: string; count: number; options?: string[] }[] }): Promise<void> {
   const bot = job.ctx.bot;
   const times = Math.ceil(need / way.makes);
   // The station first: making a crafting table uses planks the recipe itself may need.
-  // The table near (or carried), checked again on every pass below: fetching an ingredient (iron) can take the bot far
-  // from it, and craft then made a new table out of the very planks the shield needed (stage 2 on seed 7).
+  // Reuses tracked/nearby stations before crafting duplicates (stage 2 on seed 7).
   const ensureTable = async () => {
     if (way.station !== 'crafting_table') return;
-    const tableNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === 'crafting_table', maxDistance: 24 }));
-    if (!tableNear && held(bot, ['crafting_table']) === 0) await acquire(job, 'crafting_table', 1);
+    await ensureObtainTable(bot, () => acquire(job, 'crafting_table', 1), 24);
   };
   await ensureTable();
   // Getting one ingredient can use up another (sticks are made from the planks the recipe also needs),

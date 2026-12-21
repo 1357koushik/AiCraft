@@ -8,7 +8,7 @@ import { craftReliably, CraftError } from '../actions/reliable_craft.js';
 import { Precondition, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { resolveTag } from '../knowledge/vanilla.js';
 import { goTo, GoalReachBlock, eyeDistance, sleep } from './world.js';
-import { pickUpDrops } from './collect_drops.js';
+import { recordPlacedStation, recoverTrackedStation, shouldRecoverStation } from './station_tracker.js';
 
 /**
  * craft: make `count` more of one item from ingredients the bot already holds.
@@ -193,7 +193,10 @@ export const craftSkill: SkillDefinition<CraftArgs> = {
       if (!table && !hasTableItem(bot) && canMakeTable(bot.inventory.items())) await makeTable(ctx, evidence);
       if (!table && hasTableItem(bot)) {
         table = await placeTable(ctx, evidence);
-        if (table) placedBlocks.push({ x: table.position.x, y: table.position.y, z: table.position.z, block: 'crafting_table' });
+        if (table) {
+          recordPlacedStation(bot, 'crafting_table', table.position);
+          placedBlocks.push({ x: table.position.x, y: table.position.y, z: table.position.z, block: 'crafting_table' });
+        }
       }
       if (!table) {
         return {
@@ -236,19 +239,10 @@ export const craftSkill: SkillDefinition<CraftArgs> = {
     const broken: { x: number; y: number; z: number; block: string }[] = [];
     // A table this craft set down goes back in the bag: left behind, each one cost a log, and deep down stage 2 on
     // seed 7 ran out of wood for the next and could not craft the furnace for its diamond pickaxe.
-    if (table && placedBlocks.length && item !== 'crafting_table' && !ctx.signal.aborted) {
+    if (table && placedBlocks.length && item !== 'crafting_table' && !ctx.signal.aborted && shouldRecoverStation('crafting_table', 'done', {})) {
       const at = table.position.clone();
-      try {
-        const placedTable = bot.blockAt(at);
-        if (placedTable?.name === 'crafting_table') {
-          await equipFastest(bot, placedTable);
-          await bot.dig(placedTable, true);
-        }
-        await pickUpDrops(ctx, { radius: 4, around: at.offset(0.5, 0.5, 0.5), wanted: (n: string) => n === 'crafting_table', windowMs: 3000 }).catch(() => undefined);
-        if (bot.blockAt(at)?.name !== 'crafting_table') broken.push({ x: at.x, y: at.y, z: at.z, block: 'crafting_table' });
-        evidence.push(`took the crafting table back: ${hasTableItem(bot) ? 'in the bag' : 'not picked up'}`);
-      } catch {
-        // leave it there
+      if (await recoverTrackedStation(ctx, at, 'crafting_table', evidence)) {
+        broken.push({ x: at.x, y: at.y, z: at.z, block: 'crafting_table' });
       }
     }
     const worldDelta = { placed: placedBlocks, broken };

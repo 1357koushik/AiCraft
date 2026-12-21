@@ -1,0 +1,123 @@
+import { describe, expect, it, afterEach } from 'vitest';
+import {
+  canPreemptReflex,
+  ReflexSignals,
+  ReflexStateMachine,
+  selectReflexState,
+} from '../../src/reflexes/state_machine.js';
+import { ExploreMetricsTracker } from '../../src/skills/explore_metrics.js';
+import { setTimelineSink } from '../../src/utils/timeline_sink.js';
+import { isCraftOnlyWood, woodOf } from '../../src/skills/obtain_deps.js';
+import { mushroomPairCap, shouldSearchOverworldMushrooms } from '../../src/skills/obtain_food.js';
+import { BotTimeoutError, withTimeout } from '../../src/utils/bot_timeout.js';
+
+afterEach(() => {
+  setTimelineSink(null);
+});
+
+const baseSignals = (over: Partial<ReflexSignals> = {}): ReflexSignals => ({
+  inLava: false,
+  underwater: false,
+  oxygenLevel: 20,
+  hurtRecentlyUnderwater: false,
+  explosiveEmergency: false,
+  health: 20,
+  food: 20,
+  threatNear: false,
+  fleeEnterHealth: 12,
+  cornered: false,
+  shieldNeeded: false,
+  canEat: true,
+  ...over,
+});
+
+describe('reflex priority state machine with hysteresis', () => {
+  it('orders survival emergencies strictly above combat and eating', () => {
+    expect(selectReflexState('idle', baseSignals({ inLava: true, underwater: true, explosiveEmergency: true, threatNear: true }))).toBe('lava');
+    expect(selectReflexState('idle', baseSignals({ underwater: true, oxygenLevel: 12, explosiveEmergency: true }))).toBe('drowning');
+    expect(selectReflexState('idle', baseSignals({ explosiveEmergency: true, threatNear: true }))).toBe('explosive');
+  });
+
+  it('uses hysteresis bands so flee/fight, drowning, and eating do not oscillate', () => {
+    // Drowning enters below 15, stays until oxygen recovers to 18.
+    expect(selectReflexState('idle', baseSignals({ underwater: true, oxygenLevel: 15 }))).toBe('idle');
+    expect(selectReflexState('idle', baseSignals({ underwater: true, oxygenLevel: 14 }))).toBe('drowning');
+    expect(selectReflexState('drowning', baseSignals({ underwater: true, oxygenLevel: 16 }))).toBe('drowning');
+    expect(selectReflexState('drowning', baseSignals({ underwater: true, oxygenLevel: 18 }))).toBe('idle');
+
+    // Flee enters at <= 12 HP, stays in flee at 13 HP (+2 HP margin), exits back to fight at 14 HP.
+    expect(selectReflexState('fight', baseSignals({ threatNear: true, health: 12 }))).toBe('flee');
+    expect(selectReflexState('flee', baseSignals({ threatNear: true, health: 13 }))).toBe('flee');
+    expect(selectReflexState('flee', baseSignals({ threatNear: true, health: 14 }))).toBe('fight');
+
+    // Eat enters at <= 14 food, stays until 19 food.
+    expect(selectReflexState('idle', baseSignals({ food: 15 }))).toBe('idle');
+    expect(selectReflexState('idle', baseSignals({ food: 14 }))).toBe('eat');
+    expect(selectReflexState('eat', baseSignals({ food: 17 }))).toBe('eat');
+    expect(selectReflexState('eat', baseSignals({ food: 19 }))).toBe('idle');
+  });
+
+  it('enforces strict single-owner priority leasing', () => {
+    const fsm = new ReflexStateMachine();
+    expect(fsm.tryAcquire('fight')).toBe(true);
+    expect(fsm.tryAcquire('eat')).toBe(false); // lower priority refused
+    expect(fsm.tryAcquire('lava')).toBe(true); // higher priority preempts
+    expect(canPreemptReflex('lava', 'fight')).toBe(false);
+    fsm.release('lava');
+    expect(fsm.state).toBe('idle');
+  });
+});
+
+describe('explore_for structured metrics sink', () => {
+  it('computes reach delta per minute, chasm rejections, skipped legs, and breakout outcomes and emits to timeline sink', () => {
+    const emitted: Record<string, unknown>[] = [];
+    setTimelineSink((entry) => emitted.push(entry));
+
+    const tracker = new ExploreMetricsTracker('nether_fortress', 'minecraft:the_nether', 1000);
+    tracker.recordChasmSkip();
+    tracker.recordLeg(true);
+    tracker.recordLeg(false);
+    tracker.recordBreakout(false);
+    tracker.recordBreakout(true);
+
+    const snap = tracker.snapshot(240, 120, 'found', 121_000);
+    expect(snap.elapsedSec).toBe(120);
+    expect(snap.reachDeltaPerMin).toBe(60);
+    expect(snap.chasmRejections).toBe(1);
+    expect(snap.skippedLegs).toBe(1);
+    expect(snap.breakoutAttempts).toBe(2);
+    expect(snap.breakoutGains).toBe(1);
+    expect(snap.okLegs).toBe(1);
+    expect(snap.failedLegs).toBe(1);
+
+    tracker.emit(240, 120, 'found');
+    expect(emitted.length).toBe(1);
+    expect(emitted[0].kind).toBe('explore_metrics');
+    expect(emitted[0].chasmRejections).toBe(1);
+    expect(emitted[0].outcome).toBe('found');
+  });
+});
+
+describe('extracted obtain modules and centralized bot_timeout', () => {
+  it('preserves extracted obtain_deps and obtain_food helper contracts', () => {
+    expect(woodOf('stripped_birch_wood')).toBe('birch');
+    expect(isCraftOnlyWood('oak_wood')).toBe(true);
+    expect(isCraftOnlyWood('oak_log')).toBe(false);
+    expect(shouldSearchOverworldMushrooms(false, false, false, 4, true)).toBe(true);
+    expect(shouldSearchOverworldMushrooms(false, false, false, 8, true)).toBe(false);
+    expect(mushroomPairCap(5, 2)).toBe(2);
+  });
+
+  it('rejects hanging operations with structured BotTimeoutError', async () => {
+    let caught: unknown;
+    try {
+      await withTimeout('mount', new Promise(() => undefined), 15, 'oak_boat');
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(BotTimeoutError);
+    expect((caught as BotTimeoutError).op).toBe('mount');
+    expect((caught as BotTimeoutError).timeoutMs).toBe(15);
+    expect((caught as BotTimeoutError).message).toContain('oak_boat');
+  });
+});

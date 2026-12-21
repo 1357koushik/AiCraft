@@ -9,6 +9,7 @@ import { craftSkill } from './craft.js';
 import { bagCounts } from './store.js';
 import { craftWithTableDeps } from './craft_deps.js';
 import { chopTreeSkill } from './chop_tree.js';
+import { mountWithTimeout } from '../utils/bot_timeout.js';
 
 /**
  * Boat helpers for crossing rivers and oceans during long travel (`go_to`, `explore_for`).
@@ -317,17 +318,7 @@ export async function crossWaterByBoat(
   let driverRef: { step: (dx: number, dz: number) => boolean } | null = null;
   let shoreAim: { x: number; z: number } | null = null;
   try {
-    let mountTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        bot.mount(boat),
-        new Promise<never>((_, reject) => {
-          mountTimer = setTimeout(() => reject(new Error('mount timed out after 5 s')), 5000);
-        }),
-      ]);
-    } finally {
-      if (mountTimer) clearTimeout(mountTimer);
-    }
+    await mountWithTimeout(bot, boat);
     ctx.log(`[boat] mounted ${boat.name} to cross water toward ${Math.floor(targetX)} ${Math.floor(targetZ)}`);
     // Rows for as long as it keeps moving (a boat covers about 8 blocks a second; 45 s ran out mid-ocean).
     const until = Date.now() + 180000;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Bot } from 'mineflayer';
 import { settleInventory, resyncWindow, withInventoryLock } from '../actions/reliable_craft.js';
+import { equipWithTimeout } from '../utils/bot_timeout.js';
 import { Precondition, SkillDefinition, SkillOutcome } from './contract.js';
 
 /**
@@ -75,7 +76,7 @@ export async function equipItem(bot: Bot, name: string, slot: EquipSlot): Promis
       const item = bot.inventory.items().find((i: any) => i.name === name && i.slot > 4 && i.slot < 45);
       if (!item) return `${name} is not in a bag or hotbar slot.`;
       try {
-        await Promise.race([bot.equip(item, slot as any), new Promise((_, rej) => setTimeout(() => rej(new Error('equip timed out after 6 s')), 6000))]);
+        await equipWithTimeout(bot, item, slot as any);
       } catch (err) {
         if (attempt === 1) {
           await clearCursor(bot);

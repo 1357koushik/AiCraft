@@ -5,6 +5,7 @@ import { startStallWatch } from './stall_watch.js';
 import { startHeartbeatWatchdog } from './heartbeat_watchdog.js';
 import { MicroCheckpointRecorder } from './micro_checkpoint.js';
 import { codeVersion, formatCodeVersion } from './version.js';
+import { setTimelineSink } from '../utils/timeline_sink.js';
 export { codeVersion };
 import path from 'path';
 import mineflayer, { Bot } from 'mineflayer';
@@ -286,6 +287,10 @@ export async function runJudged(
     }
     if (spec.setup?.length || spec.owner?.spawn) await bot.waitForTicks(20);
 
+    const timelinePath = path.join(runDir, 'timeline.ndjson');
+    setTimelineSink((entry) => {
+      fs.appendFileSync(timelinePath, `${JSON.stringify(entry)}\n`);
+    });
     const session = new OracleSession({
       rcon: running.rcon,
       logPath: running.logPath,
@@ -293,7 +298,7 @@ export async function runJudged(
       bot: botName,
       owners: ownerName ? [ownerName] : [],
       expect: spec.expect,
-      timelinePath: path.join(runDir, 'timeline.ndjson'),
+      timelinePath,
     });
     await session.begin();
 
@@ -482,6 +487,7 @@ export async function runJudged(
     log(`[${spec.kind}] error: ${message}`);
     verdict = errorVerdict(message);
   } finally {
+    setTimelineSink(null);
     stopWatchdog?.();
     stopReflexes?.();
     if (bot) stopWatchingDeaths(bot);
