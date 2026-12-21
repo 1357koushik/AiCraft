@@ -7,6 +7,7 @@ import { body } from '../reflexes/body.js';
 import { suspendLedgeStop } from '../reflexes/guard.js';
 import { goals } from 'mineflayer-pathfinder';
 import { pickBridgeBlock } from './void_bridge.js';
+import { measureDropBelow, recordNavBlockPlaced } from '../utils/nav_telemetry.js';
 
 /**
  * Digging a staircase up and out, toward a point. The pathfinder will not plan a way up through solid ground (the
@@ -183,6 +184,17 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
         if (!wetFloor) return { steps, stop: 'stuck', detail: 'the step is open and there is no block to fill it' };
       } else {
         const r = await runSkill(placeSkill, ctx, { item: block, x: plan.floor.x, y: plan.floor.y, z: plan.floor.z });
+        if (r.status === 'done') {
+          const probe = measureDropBelow(blockAt, plan.floor);
+          recordNavBlockPlaced({
+            pos: [plan.floor.x, plan.floor.y, plan.floor.z],
+            block,
+            reason: 'scaffolding',
+            dropBelow: probe.dropBelow,
+            hazardBelow: probe.hazardBelow,
+            skill: 'dig_stairs',
+          });
+        }
         if (r.status !== 'done' && !wetFloor) return { steps, stop: 'stuck', detail: `could not fill the step: ${r.message}` };
       }
     }
@@ -280,6 +292,9 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     const wantDy: -1 | 0 | 1 = at.y > target.y ? -1 : at.y < target.y ? 1 : 0;
     let plan: { clear: Cell[]; floor: Cell } | null = null;
     let used: { dx: number; dz: number } = { dx: 0, dz: 0 };
+    // Prefer solid-floor land steps before any gap-filling/bridge step so tunnels never build unnecessary bridges when walkable land exists.
+    let bestSolid: { p: { clear: Cell[]; floor: Cell }; h: { dx: number; dz: number } } | null = null;
+    let bestGap: { p: { clear: Cell[]; floor: Cell }; h: { dx: number; dz: number } } | null = null;
     for (const h of tunnelHeadings(at, target.x + 0.5, target.z + 0.5)) {
       if (prev && at.x + h.dx === prev.x && at.z + h.dz === prev.z) continue;
       if (blocked.has(`${at.x + h.dx},${at.z + h.dz}`)) continue;
@@ -289,31 +304,37 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           lastUnsafe = p.unsafe;
           continue;
         }
+        const isGap = !isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z));
         // A gap in the floor with nothing to fill it: another way, not a stop (a seed 20261109 tunnel ended at step 0).
-        if (!isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && !pickBridgeBlock(bagCounts(bot))) {
+        if (isGap && !pickBridgeBlock(bagCounts(bot))) {
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} and no block to fill it`;
           continue;
         }
         // A gap with nothing beside or under it to place against cannot be filled: another way (a level step, whose gap
         // sits beside the floor the bot stands on). Seed 7's tunnels tried a step down over open air, failed the
         // placement and gave up at their first step, and the search walked the cliff tops instead.
-        if (!isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z)) && !floorSupport(blockAt, p.floor)) {
+        if (isGap && !floorSupport(blockAt, p.floor)) {
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} with nothing to place against`;
           continue;
         }
-        const isGap = !isSolid(blockAt(p.floor.x, p.floor.y, p.floor.z));
         if (tooFarOverChasm(nether, isGap, deepGap(blockAt, p.floor), !isSolid(blockAt(p.floor.x, p.floor.y + 3, p.floor.z)), openBridgeRun)) {
           lastUnsafe = `open chasm ahead at ${p.floor.x} ${p.floor.y} ${p.floor.z}`;
           continue;
         }
-        // A gap over a deep drop is bridged only crouching (every Nether tunnel step crouches, below): seed 7's tunnel
-        // bridged west over a void at y 95 upright, turned at the end of its bridge, stepped past the last block and
-        // fell to its death; refused outright, seed 7 could not leave the chasms round its portal at all.
-        plan = p;
-        used = h;
-        break;
+        if (!isGap && !bestSolid) {
+          bestSolid = { p, h };
+          break;
+        }
+        if (isGap && !bestGap) {
+          bestGap = { p, h };
+        }
       }
-      if (plan) break;
+      if (bestSolid) break;
+    }
+    const chosen = bestSolid ?? bestGap;
+    if (chosen) {
+      plan = chosen.p;
+      used = chosen.h;
     }
     if (!plan && !leftWater && /water|lava/.test(lastUnsafe)) {
       leftWater = true;
@@ -341,6 +362,17 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
       const block = pickBridgeBlock(bagCounts(bot));
       if (!block) return { steps, stop: 'stuck', detail: 'a gap in the floor and no block to fill it' };
       const r = await runSkill(placeSkill, ctx, { item: block, x: plan.floor.x, y: plan.floor.y, z: plan.floor.z });
+      if (r.status === 'done') {
+        const probe = measureDropBelow(blockAt, plan.floor);
+        recordNavBlockPlaced({
+          pos: [plan.floor.x, plan.floor.y, plan.floor.z],
+          block,
+          reason: bridgedOpen ? 'bridge' : 'floor_fill',
+          dropBelow: probe.dropBelow,
+          hazardBelow: probe.hazardBelow,
+          skill: 'tunnelToward',
+        });
+      }
       if (r.status !== 'done') return { steps, stop: 'stuck', detail: `could not fill the floor: ${r.message}` };
     }
     const dest = new Vec3(plan.floor.x + 0.5, plan.floor.y + 1, plan.floor.z + 0.5);

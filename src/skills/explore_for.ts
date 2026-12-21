@@ -11,6 +11,7 @@ import { crossWaterByBoat } from './boat.js';
 import { atSurface, digStairsUp, leaveWater, skyAbove, tunnelToward } from './dig_stairs.js';
 import { findBlocksAsync, getPlaces, kindOf, scanPlacesNow, stateIdsFor, VILLAGE_BLOCKS } from '../memory/places.js';
 import { ExploreMetricsTracker } from './explore_metrics.js';
+import { recordTacticEvent } from '../utils/nav_telemetry.js';
 
 /**
  * explore_for: go looking for a kind of block ("iron_ore", "oak_log", "sand") or a village, until one is
@@ -686,6 +687,12 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (shouldSkipChasmLeg(inNether, legCrossesChasm, chasmSkipsInRow, 1)) {
         chasmSkipsInRow++;
         metrics.recordChasmSkip();
+        recordTacticEvent({
+          from: 'walk',
+          to: 'skip_leg',
+          reason: 'chasm',
+          pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)],
+        });
         evidence.push(`left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         ctx.log(`[explore_for] left out the leg to ${Math.floor(wx)} ${Math.floor(wz)}: it crosses a chasm`);
         continue;
@@ -701,6 +708,14 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       // Water, a cliff or a thicket in the way: step aside at an angle (never digging), then try the point again.
       // In the Nether skip backward +/-120 turns and skip sidesteps entirely when already facing a chasm leg.
       const sidesteps = inNether ? (legCrossesChasm ? [] : [60, -60]) : [60, -60, 120, -120];
+      if ((end === 'stuck' || end === 'no_path' || end === 'error') && sidesteps.length) {
+        recordTacticEvent({
+          from: 'walk',
+          to: 'sidestep',
+          reason: end,
+          pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)],
+        });
+      }
       for (const turn of end === 'stuck' || end === 'no_path' || end === 'error' ? sidesteps : []) {
         const me = bot.entity.position;
         const heading = Math.atan2(wz - me.z, wx - me.x) + (turn * Math.PI) / 180;
@@ -722,6 +737,12 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       // soul sand and basalt, walked 2729 blocks without reaching new ground, and never saw the fortress it had found
       // before.
       if (end !== 'arrived' && end !== 'stopped' && /nether/.test(String((bot.game as any)?.dimension ?? '')) && !ctx.signal.aborted) {
+        recordTacticEvent({
+          from: 'walk',
+          to: 'tunnel',
+          reason: end,
+          pos: [Math.round(bot.entity.position.x), Math.round(bot.entity.position.y), Math.round(bot.entity.position.z)],
+        });
         for (let t = 0; t < 2; t++) {
           const me2 = bot.entity.position;
           const flat = Math.hypot(wx - me2.x, wz - me2.z);
@@ -782,7 +803,14 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
         const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
         const safeAngles = ordered.filter((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
-        const tryAngles = [...safeAngles, ...ordered.filter((a) => !safeAngles.includes(a))];
+        // Prefer land/non-chasm directions only; do not radiate `+`/`T` bridges across multiple chasm directions from one spot.
+        const tryAngles = safeAngles.length ? safeAngles : ordered.slice(0, 1);
+        recordTacticEvent({
+          from: 'walk',
+          to: 'breakout',
+          reason: 'plateau',
+          pos: [Math.round(beforeBreak.x), Math.round(beforeBreak.y), Math.round(beforeBreak.z)],
+        });
         let gainedReach = false;
         let bestMoved = 0;
         for (const baseAngle of tryAngles) {

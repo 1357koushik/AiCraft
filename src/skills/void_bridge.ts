@@ -6,6 +6,18 @@ import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { nudgeFree, sleep } from './world.js';
 import { equipFastest } from './dig_stairs.js';
+import { measureDropBelow, recordNavBlockPlaced } from '../utils/nav_telemetry.js';
+
+/** Pure land-before-bridge rule: never bridge a shallow non-hazard drop when a solid walkable alternative exists. */
+export function shouldBridgeCell(
+  dropBelow: number,
+  hazardBelow: 'lava' | 'water' | null,
+  solidWalkableAltExists: boolean,
+): boolean {
+  if (solidWalkableAltExists) return false;
+  if (dropBelow <= 2 && !hazardBelow) return false;
+  return true;
+}
 
 /**
  * Bridging across the End void toward any target (the arrival platform floats apart from the main island, so a walk
@@ -152,6 +164,15 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
           return { placed, drops, stop: 'blocked' };
         }
         placed++;
+        const probe = measureDropBelow(blockAt, { x: next.x, y: floorY, z: next.z });
+        recordNavBlockPlaced({
+          pos: [next.x, floorY, next.z],
+          block: item,
+          reason: 'bridge',
+          dropBelow: probe.dropBelow,
+          hazardBelow: probe.hazardBelow,
+          skill: 'void_bridge',
+        });
       }
       // Sneak onto the new block (sneaking does not walk off its far edge).
       const dest = new Vec3(next.x + 0.5, floorY + 1, next.z + 0.5);

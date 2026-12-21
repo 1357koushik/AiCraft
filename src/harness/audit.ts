@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { findSpatialLoops, SpatialLoopResult, TrajectorySample } from './spatial_loop.js';
+import { ConstructionWasteResult, evaluateConstructionWaste, NavBlockEvent, TacticEvent } from './construction_waste.js';
 
 export interface AuditStepRow {
   step: string;
@@ -76,6 +77,9 @@ export interface AuditMetrics {
   unrecoveredStations: number;
   unrecoveredStationDrops: number;
   spatialLoops: SpatialLoopResult[];
+  constructionWaste: ConstructionWasteResult;
+  navBlockCount: number;
+  tacticEventCount: number;
   tactical: TacticalAuditSummary;
   stepBlowups: StepBlowup[];
   exploreMetrics: ExploreProgressMetric[];
@@ -344,6 +348,8 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let hadBedBeforeNether = false;
   let enteredNether = false;
   const trajectorySamples: TrajectorySample[] = [];
+  const navBlocks: NavBlockEvent[] = [];
+  const tacticEvents: TacticEvent[] = [];
 
   if (existsSync(tlPath)) {
     const tlLines = readFileSync(tlPath, 'utf8').split(/\r?\n/).filter(Boolean);
@@ -370,6 +376,31 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
         recoveryMissedTimeline++;
       } else if (ev.kind === 'respawn_set') {
         respawnSetCount++;
+      } else if (ev.kind === 'place_nav_block' && Array.isArray(ev.pos)) {
+        const pms = Date.parse(ev.at);
+        if (Number.isFinite(pms)) {
+          navBlocks.push({
+            ms: pms,
+            at: ev.at,
+            pos: ev.pos as [number, number, number],
+            block: String(ev.block ?? ''),
+            reason: String(ev.reason ?? ''),
+            dropBelow: Number(ev.dropBelow ?? 0),
+            hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' ? ev.hazardBelow : null,
+          });
+        }
+      } else if (ev.kind === 'tactic_event') {
+        const tms = Date.parse(ev.at);
+        if (Number.isFinite(tms)) {
+          tacticEvents.push({
+            ms: tms,
+            at: ev.at,
+            from: String(ev.from ?? ''),
+            to: String(ev.to ?? ''),
+            reason: String(ev.reason ?? ''),
+            ...(Array.isArray(ev.pos) ? { pos: ev.pos as [number, number, number] } : {}),
+          });
+        }
       }
       if (ev.kind !== 'snapshot' || !ev.player?.pos) continue;
       const ms = Date.parse(ev.at);
@@ -508,6 +539,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     steps.some((s) => /(shelter|sleep|use_station|hunt|fight_dragon)/.test(s.detail) && ms >= s.startMs && ms <= s.endMs);
   const didStepCompleteBetween = (a: number, b: number) => steps.some((s) => s.endMs > a && s.endMs <= b);
   const spatialLoops = findSpatialLoops(trajectorySamples, {}, isExcludedAt, didStepCompleteBetween);
+  const constructionWaste = evaluateConstructionWaste(navBlocks);
 
   // Verify any logged unrecovered station break against timeline.ndjson (+1 inventory gain within 15s)
   let unrecoveredFromTimeline = 0;
@@ -630,6 +662,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   for (const lp of spatialLoops) {
     findings.push(`Spatial loop detected at ${lp.at} (${lp.dim}): ${lp.reason}`);
   }
+  for (const r of constructionWaste.reasons) {
+    findings.push(`Construction waste: ${r}`);
+  }
   if (tactical.respawnCheckStatus === 'WARN') {
     findings.push(`Tactical warning: entered Nether while carrying a bed in Overworld with no respawn point set`);
   }
@@ -707,6 +742,30 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       message: `${unrecoveredStationDrops} broken portable station(s) did not gain +1 in inventory within 15s`,
     });
   }
+  if (constructionWaste.wastedConstruction) {
+    gateFailures.push({
+      rule: 'wasted_construction',
+      value: constructionWaste.recentBlockCount,
+      threshold: '< 12 blocks / 120s for < 8m net',
+      message: `Placed ${constructionWaste.recentBlockCount} nav blocks for ${constructionWaste.netDisplacement}m net displacement`,
+    });
+  }
+  if (constructionWaste.multiDirBridge) {
+    gateFailures.push({
+      rule: 'multi_dir_bridge',
+      value: constructionWaste.cardinalDirs.join(','),
+      threshold: '< 2 cardinal dirs',
+      message: `Multi-direction bridge/breakout along [${constructionWaste.cardinalDirs.join(', ')}]`,
+    });
+  }
+  if (constructionWaste.unnecessaryBridging) {
+    gateFailures.push({
+      rule: 'unnecessary_bridging',
+      value: constructionWaste.unnecessaryCount,
+      threshold: '< 2 shallow non-hazard bridges',
+      message: `Bridged/scaffolded ${constructionWaste.unnecessaryCount} time(s) over shallow non-hazard drops (dropBelow <= 2)`,
+    });
+  }
 
   return {
     runDir: dir,
@@ -746,6 +805,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       unrecoveredStations,
       unrecoveredStationDrops,
       spatialLoops,
+      constructionWaste,
+      navBlockCount: navBlocks.length,
+      tacticEventCount: tacticEvents.length,
       tactical,
       stepBlowups,
       exploreMetrics,
@@ -809,6 +871,7 @@ export function formatAuditMarkdown(report: AuditReport): string {
     `- Crafts: table=${m.tableCrafts}, furnace=${m.furnaceCrafts}, bed=${m.bedCrafts}`,
     `- Stations: placed=${m.placedStations}, recovered=${m.recoveredStations}, unrecovered=${m.unrecoveredStations}, missedDrops=${m.unrecoveredStationDrops}`,
     `- Spatial loops: ${m.spatialLoops.length} · Respawn staged before Nether: ${m.tactical.respawnCheckStatus} (events=${m.tactical.respawnSetCount})`,
+    `- Nav construction: blocks=${m.navBlockCount}, tactics=${m.tacticEventCount}, multiDirBridge=${m.constructionWaste.multiDirBridge}, wasted=${m.constructionWaste.wastedConstruction}, unnecessary=${m.constructionWaste.unnecessaryBridging}`,
     `- Smelting: cycles=${m.smeltCycles}, microCycles=${m.microSmeltCycles}`,
     `- Pathing & hazards: noPaths=${m.noPaths}, drownReflex=${m.drownReflex}, deaths=${m.deaths}`,
     `- Max stationary: ${fmtDur(m.maxStationaryMs)}${m.maxStationaryAt ? ` at ${m.maxStationaryAt} [${m.maxStationaryPos}]` : ''}`,

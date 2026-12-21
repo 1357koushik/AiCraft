@@ -22,6 +22,52 @@ interface SnapEntry {
   items: Record<string, number>;
 }
 
+/** Renders a compact top-down ASCII grid: `.` walked, `#` placed nav block, `S` start, `E` end, `@` start=end. */
+export function renderAsciiMiniMap(
+  snaps: ReadonlyArray<{ pos: [number, number, number] }>,
+  navBlocks: ReadonlyArray<{ pos: [number, number, number] }>,
+  maxW = 28,
+  maxH = 14,
+): string {
+  const xs = [...snaps.map((s) => s.pos[0]), ...navBlocks.map((b) => b.pos[0])];
+  const zs = [...snaps.map((s) => s.pos[2]), ...navBlocks.map((b) => b.pos[2])];
+  if (!xs.length) return '';
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const spanX = Math.max(1, maxX - minX);
+  const spanZ = Math.max(1, maxZ - minZ);
+  const w = Math.max(5, Math.min(maxW, Math.ceil(spanX) + 1));
+  const h = Math.max(5, Math.min(maxH, Math.ceil(spanZ) + 1));
+  const grid = Array.from({ length: h }, () => Array.from({ length: w }, () => ' '));
+  const toXY = (x: number, z: number): [number, number] => [
+    Math.min(w - 1, Math.max(0, Math.round(((x - minX) / spanX) * (w - 1)))),
+    Math.min(h - 1, Math.max(0, Math.round(((z - minZ) / spanZ) * (h - 1)))),
+  ];
+  for (const s of snaps) {
+    const [gx, gz] = toXY(s.pos[0], s.pos[2]);
+    grid[gz][gx] = '.';
+  }
+  for (const b of navBlocks) {
+    const [gx, gz] = toXY(b.pos[0], b.pos[2]);
+    grid[gz][gx] = '#';
+  }
+  if (snaps.length) {
+    const [sx, sz] = toXY(snaps[0].pos[0], snaps[0].pos[2]);
+    const [ex, ez] = toXY(snaps[snaps.length - 1].pos[0], snaps[snaps.length - 1].pos[2]);
+    if (sx === ex && sz === ez) grid[sz][sx] = '@';
+    else {
+      grid[sz][sx] = 'S';
+      grid[ez][ex] = 'E';
+    }
+  }
+  return [
+    `x:[${Math.round(minX)}..${Math.round(maxX)}] z:[${Math.round(minZ)}..${Math.round(maxZ)}] (. walked, # placed, S start, E end)`,
+    ...grid.map((row) => row.join('')),
+  ].join('\n');
+}
+
 /**
  * Generates a compact (~40–60 line) chronological 1-minute replay digest (`replay_summary.md`)
  * so play quality, spatial loops, station conservation, and respawn staging are readable in seconds.
@@ -33,6 +79,7 @@ export function generateReplaySummary(inputDir: string, audit: AuditReport): str
   const tsRe = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s+(.*)$/;
 
   const snaps: SnapEntry[] = [];
+  const navBlocks: Array<{ ms: number; pos: [number, number, number] }> = [];
   const biomesByMinute = new Map<number, string>();
   const logEvents: Array<{ ms: number; msg: string }> = [];
 
@@ -79,6 +126,8 @@ export function generateReplaySummary(inputDir: string, audit: AuditReport): str
         logEvents.push({ ms, msg: `[station] recovered ${ev.station}` });
       } else if (ev.kind === 'station_recovery_missed') {
         logEvents.push({ ms, msg: `[station] recovery_missed ${ev.station}` });
+      } else if (ev.kind === 'place_nav_block' && Array.isArray(ev.pos)) {
+        navBlocks.push({ ms, pos: ev.pos as [number, number, number] });
       }
     }
   }
@@ -109,6 +158,7 @@ export function generateReplaySummary(inputDir: string, audit: AuditReport): str
     `- Respawn staged before Nether (when carrying bed): **${audit.metrics.tactical.respawnCheckStatus}**`,
     `- Station conservation (unrecovered drops): **${audit.metrics.unrecoveredStationDrops === 0 ? 'PASS' : `FAIL (${audit.metrics.unrecoveredStationDrops})`}**`,
     `- Spatial loops detected: **${audit.metrics.spatialLoops.length === 0 ? 'PASS' : `FAIL (${audit.metrics.spatialLoops.length})`}**`,
+    `- Construction waste / multi-dir bridge: **${audit.metrics.constructionWaste?.wastedConstruction || audit.metrics.constructionWaste?.multiDirBridge || audit.metrics.constructionWaste?.unnecessaryBridging ? 'FAIL' : 'PASS'}**`,
     `- Boat-less long water swims (>90s): **${audit.metrics.maxWaterSwimMs > 90_000 && audit.metrics.maxWaterSwimHadBoatOrWood ? `FAIL (${fmtDur(audit.metrics.maxWaterSwimMs)})` : 'PASS'}**`,
     '',
     `## Timeline (${bucketMins}-min chapters)`,
@@ -180,6 +230,20 @@ export function generateReplaySummary(inputDir: string, audit: AuditReport): str
     lines.push(`| ${label} | ${dimCol} | ${moveCol} | ${evCol} | ${deltaCol} |`);
   }
 
+  const flaggedForMap =
+    audit.metrics.spatialLoops.length > 0 ||
+    Boolean(audit.metrics.constructionWaste?.wastedConstruction || audit.metrics.constructionWaste?.multiDirBridge || audit.metrics.constructionWaste?.unnecessaryBridging) ||
+    audit.metrics.exploreMetrics.some((e) => e.distanceTraveled >= 80 && e.efficiency < 0.25) ||
+    existsSync(join(dir, 'watchdog_dump.json'));
+  if (flaggedForMap && snaps.length >= 2) {
+    const mapSnaps = audit.metrics.spatialLoops.length > 0
+      ? snaps.filter((s) => s.dim === audit.metrics.spatialLoops[0].dim.replace(/^minecraft:/, ''))
+      : snaps;
+    const ascii = renderAsciiMiniMap(mapSnaps.length ? mapSnaps : snaps, navBlocks);
+    if (ascii) {
+      lines.push('', '## Flagged Episode Mini-Map', '', '```text', ascii, '```');
+    }
+  }
   lines.push('');
   return lines.join('\n');
 }

@@ -4,6 +4,7 @@ import type { Bot } from 'mineflayer';
 import { body, ReflexTransition, ActiveStepInfo } from '../reflexes/body.js';
 import { codeVersion } from './version.js';
 import { evaluateSpatialWindow, SpatialLoopResult, trailingSpatialWindow, TrajectorySample } from './spatial_loop.js';
+import { ConstructionWasteResult, evaluateConstructionWaste, NavBlockEvent, TacticEvent } from './construction_waste.js';
 
 export interface WatchdogConfig {
   /** Maximum time the bot may move < 0.5 blocks (excluding sleep / smelting). Default 120s. */
@@ -36,26 +37,32 @@ export interface HeartbeatSample {
   lastExcludedEndedAtMs?: number;
   /** Rolling trajectory samples from timeline.ndjson for spatial-loop detection. */
   trajectory?: TrajectorySample[];
+  /** Recent navigation block placement events from timeline.ndjson. */
+  navBlocks?: NavBlockEvent[];
   /** Active intentional exemption if the bot is sleeping, smelting, or in combat. */
   excluded: 'sleep' | 'smelting' | 'combat' | null;
 }
 
 export interface HeartbeatVerdict {
-  trigger: 'stationary' | 'log_stall' | 'loop' | null;
+  trigger: 'stationary' | 'log_stall' | 'loop' | 'construction' | null;
   reason?: string;
   elapsedSinceMoveMs: number;
   elapsedSinceLogMs: number;
   loop?: SpatialLoopResult;
+  constructionWaste?: ConstructionWasteResult;
   excluded: 'sleep' | 'smelting' | 'combat' | null;
 }
 
 export interface WatchdogDump {
   triggeredAt: string;
-  triggerType: 'stationary' | 'log_stall' | 'loop';
+  triggerType: 'stationary' | 'log_stall' | 'loop' | 'construction';
   reason: string;
   elapsedSinceMoveMs: number;
   elapsedSinceLogMs: number;
   loop?: SpatialLoopResult;
+  constructionWaste?: ConstructionWasteResult;
+  recentNavBlocks?: NavBlockEvent[];
+  recentTacticEvents?: TacticEvent[];
   commit?: string;
   dirty?: boolean;
   activeStep: (ActiveStepInfo & { elapsedSec: number }) | null;
@@ -141,6 +148,19 @@ export function evaluateHeartbeat(
       };
     }
   }
+  if (sample.navBlocks && sample.navBlocks.length > 0) {
+    const waste = evaluateConstructionWaste(sample.navBlocks);
+    if (waste.wastedConstruction || waste.multiDirBridge) {
+      return {
+        trigger: 'construction',
+        reason: waste.reasons.join('; ') || 'wasted construction detected',
+        elapsedSinceMoveMs,
+        elapsedSinceLogMs,
+        constructionWaste: waste,
+        excluded: null,
+      };
+    }
+  }
   return {
     trigger: null,
     elapsedSinceMoveMs,
@@ -154,12 +174,21 @@ export function parseTimelineProgress(
   content: string,
   moveEpsilon = DEFAULT_WATCHDOG_CONFIG.moveEpsilon,
   tailSize = DEFAULT_WATCHDOG_CONFIG.tailSize,
-): { lastMoveMs: number | null; lastMovePos: [number, number, number] | null; trajectory: TrajectorySample[]; tail: unknown[] } {
+): {
+  lastMoveMs: number | null;
+  lastMovePos: [number, number, number] | null;
+  trajectory: TrajectorySample[];
+  navBlocks: NavBlockEvent[];
+  tacticEvents: TacticEvent[];
+  tail: unknown[];
+} {
   const lines = content.split(/\r?\n/).filter(Boolean);
   let lastMoveMs: number | null = null;
   let lastMovePos: [number, number, number] | null = null;
   const parsed: unknown[] = [];
   const trajectory: TrajectorySample[] = [];
+  const navBlocks: NavBlockEvent[] = [];
+  const tacticEvents: TacticEvent[] = [];
 
   for (const line of lines) {
     let ev: any;
@@ -169,8 +198,31 @@ export function parseTimelineProgress(
       continue;
     }
     parsed.push(ev);
+    const ms = Date.parse(ev?.at);
+    if (Number.isFinite(ms) && ev?.kind === 'place_nav_block' && Array.isArray(ev.pos)) {
+      navBlocks.push({
+        ms,
+        at: ev.at,
+        pos: ev.pos as [number, number, number],
+        block: String(ev.block ?? ''),
+        reason: String(ev.reason ?? ''),
+        dropBelow: Number(ev.dropBelow ?? 0),
+        hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' ? ev.hazardBelow : null,
+      });
+      continue;
+    }
+    if (Number.isFinite(ms) && ev?.kind === 'tactic_event') {
+      tacticEvents.push({
+        ms,
+        at: ev.at,
+        from: String(ev.from ?? ''),
+        to: String(ev.to ?? ''),
+        reason: String(ev.reason ?? ''),
+        ...(Array.isArray(ev.pos) ? { pos: ev.pos as [number, number, number] } : {}),
+      });
+      continue;
+    }
     if (ev?.kind !== 'snapshot' || !Array.isArray(ev.player?.pos)) continue;
-    const ms = Date.parse(ev.at);
     if (!Number.isFinite(ms)) continue;
     const pos = ev.player.pos as [number, number, number];
     trajectory.push({
@@ -194,6 +246,8 @@ export function parseTimelineProgress(
     lastMoveMs,
     lastMovePos,
     trajectory: trailingSpatialWindow(trajectory),
+    navBlocks: navBlocks.slice(-80),
+    tacticEvents: tacticEvents.slice(-40),
     tail: parsed.slice(-tailSize),
   };
 }
@@ -260,11 +314,14 @@ export function detectIntentionalExclusion(input: {
 }
 
 export function buildWatchdogDump(opts: {
-  triggerType: 'stationary' | 'log_stall' | 'loop';
+  triggerType: 'stationary' | 'log_stall' | 'loop' | 'construction';
   reason: string;
   elapsedSinceMoveMs: number;
   elapsedSinceLogMs: number;
   loop?: SpatialLoopResult;
+  constructionWaste?: ConstructionWasteResult;
+  recentNavBlocks?: NavBlockEvent[];
+  recentTacticEvents?: TacticEvent[];
   bot: Bot | null;
   nowMs?: number;
   lastTimelineEvents: unknown[];
@@ -292,6 +349,9 @@ export function buildWatchdogDump(opts: {
     elapsedSinceMoveMs: opts.elapsedSinceMoveMs,
     elapsedSinceLogMs: opts.elapsedSinceLogMs,
     ...(opts.loop ? { loop: opts.loop } : {}),
+    ...(opts.constructionWaste ? { constructionWaste: opts.constructionWaste } : {}),
+    ...(opts.recentNavBlocks?.length ? { recentNavBlocks: opts.recentNavBlocks } : {}),
+    ...(opts.recentTacticEvents?.length ? { recentTacticEvents: opts.recentTacticEvents } : {}),
     commit: ver.commit,
     dirty: ver.dirty,
     activeStep: step
@@ -374,6 +434,7 @@ export function startHeartbeatWatchdog(opts: {
         startedAtMs,
         lastExcludedEndedAtMs,
         trajectory: tl.trajectory,
+        navBlocks: tl.navBlocks,
         excluded,
       },
       nowMs,
@@ -387,6 +448,9 @@ export function startHeartbeatWatchdog(opts: {
       elapsedSinceMoveMs: verdict.elapsedSinceMoveMs,
       elapsedSinceLogMs: verdict.elapsedSinceLogMs,
       loop: verdict.loop,
+      constructionWaste: verdict.constructionWaste,
+      recentNavBlocks: tl.navBlocks.slice(-30),
+      recentTacticEvents: tl.tacticEvents.slice(-30),
       bot,
       nowMs,
       lastTimelineEvents: tl.tail,

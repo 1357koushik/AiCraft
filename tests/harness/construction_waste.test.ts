@@ -1,0 +1,167 @@
+import { describe, expect, it, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { evaluateConstructionWaste, NavBlockEvent } from '../../src/harness/construction_waste.js';
+import { evaluateHeartbeat, buildWatchdogDump, parseTimelineProgress } from '../../src/harness/heartbeat_watchdog.js';
+import { auditRunDir } from '../../src/harness/audit.js';
+import { generateReplaySummary, renderAsciiMiniMap } from '../../src/harness/replay_summary.js';
+import { measureDropBelow } from '../../src/utils/nav_telemetry.js';
+import { shouldBridgeCell } from '../../src/skills/void_bridge.js';
+
+const tmpDirs: string[] = [];
+function makeTmpDir(): string {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'aicraft-cw-'));
+  tmpDirs.push(d);
+  return d;
+}
+
+afterEach(() => {
+  while (tmpDirs.length) fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
+
+function makePlusBridge(baseMs: number): NavBlockEvent[] {
+  const pts: Array<[number, number, number]> = [
+    // East arm
+    [2, 80, 0], [3, 80, 0], [4, 80, 0],
+    // West arm
+    [-2, 80, 0], [-3, 80, 0], [-4, 80, 0],
+    // North arm
+    [0, 80, -2], [0, 80, -3],
+    // South arm
+    [0, 80, 2], [0, 80, 3],
+  ];
+  return pts.map((pos, i) => ({
+    ms: baseMs + i * 2000,
+    at: new Date(baseMs + i * 2000).toISOString(),
+    pos,
+    block: 'cobblestone',
+    reason: 'bridge',
+    dropBelow: 10,
+    hazardBelow: 'lava',
+  }));
+}
+
+describe('construction-waste and multi-direction bridge detector', () => {
+  it('flags + / T multi-direction bridge clusters, wasted construction, and shallow unnecessary bridging', () => {
+    const start = Date.parse('2026-12-21T08:00:00.000Z');
+    const plus = evaluateConstructionWaste(makePlusBridge(start));
+    expect(plus.multiDirBridge).toBe(true);
+    expect(plus.cardinalDirs.length).toBeGreaterThanOrEqual(3);
+    expect(plus.primaryTrigger).toBe('multi_dir_bridge');
+
+    const wastedBlocks: NavBlockEvent[] = Array.from({ length: 13 }, (_, i) => ({
+      ms: start + i * 3000,
+      at: new Date(start + i * 3000).toISOString(),
+      pos: [i % 2, 80, Math.floor(i / 2) % 2] as [number, number, number],
+      block: 'netherrack',
+      reason: 'floor_fill',
+      dropBelow: 1,
+      hazardBelow: null,
+    }));
+    const wasted = evaluateConstructionWaste(wastedBlocks);
+    expect(wasted.wastedConstruction).toBe(true);
+    expect(wasted.unnecessaryBridging).toBe(true);
+  });
+
+  it('allows a single straight bridge across a deep drop or lava hazard', () => {
+    const start = Date.parse('2026-12-21T08:00:00.000Z');
+    const straight: NavBlockEvent[] = Array.from({ length: 10 }, (_, i) => ({
+      ms: start + i * 1500,
+      at: new Date(start + i * 1500).toISOString(),
+      pos: [i, 80, 0] as [number, number, number],
+      block: 'cobblestone',
+      reason: 'bridge',
+      dropBelow: 15,
+      hazardBelow: 'lava',
+    }));
+    const res = evaluateConstructionWaste(straight);
+    expect(res.wastedConstruction).toBe(false);
+    expect(res.multiDirBridge).toBe(false);
+    expect(res.unnecessaryBridging).toBe(false);
+  });
+
+  it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
+    const start = Date.parse('2026-12-21T08:00:00.000Z');
+    const plus = makePlusBridge(start);
+    const tlLines = [
+      ...plus.map((b) => JSON.stringify({ at: b.at, kind: 'place_nav_block', pos: b.pos, block: b.block, reason: b.reason, dropBelow: b.dropBelow, hazardBelow: b.hazardBelow })),
+      JSON.stringify({ at: new Date(start + 1000).toISOString(), kind: 'tactic_event', from: 'walk', to: 'breakout', reason: 'plateau', pos: [0, 80, 0] }),
+    ].join('\n');
+
+    const parsed = parseTimelineProgress(tlLines);
+    expect(parsed.navBlocks.length).toBe(plus.length);
+    expect(parsed.tacticEvents.length).toBe(1);
+
+    const verdict = evaluateHeartbeat(
+      {
+        lastMoveMs: start + 20_000,
+        lastMovePos: [0, 80, 0],
+        lastProgressLogMs: start + 20_000,
+        lastProgressLogLine: 'ok',
+        startedAtMs: start,
+        navBlocks: parsed.navBlocks,
+        excluded: null,
+      },
+      start + 22_000,
+    );
+    expect(verdict.trigger).toBe('construction');
+    const dump = buildWatchdogDump({
+      triggerType: 'construction',
+      reason: verdict.reason!,
+      elapsedSinceMoveMs: verdict.elapsedSinceMoveMs,
+      elapsedSinceLogMs: verdict.elapsedSinceLogMs,
+      constructionWaste: verdict.constructionWaste,
+      recentNavBlocks: parsed.navBlocks,
+      recentTacticEvents: parsed.tacticEvents,
+      bot: null,
+      nowMs: start + 22_000,
+      lastTimelineEvents: [],
+      lastPlanLogLines: [],
+    });
+    expect(dump.triggerType).toBe('construction');
+    expect(dump.recentNavBlocks?.length).toBe(plus.length);
+    expect(dump.recentTacticEvents?.[0].to).toBe('breakout');
+  });
+
+  it('audits nav telemetry and renders a compact top-down ASCII mini-map in replay_summary.md', () => {
+    const dir = makeTmpDir();
+    const start = Date.parse('2026-12-21T08:00:00.000Z');
+    const plus = makePlusBridge(start);
+    fs.writeFileSync(path.join(dir, 'plan.log'), `${new Date(start).toISOString()} [version] commit=test123 dirty=false\n`);
+    const tl = [
+      JSON.stringify({ at: new Date(start).toISOString(), kind: 'snapshot', player: { name: 'dragonai', online: true, pos: [0, 80, 0], dimension: 'minecraft:the_nether', items: {}, equipment: {} } }),
+      JSON.stringify({ at: new Date(start + 10_000).toISOString(), kind: 'snapshot', player: { name: 'dragonai', online: true, pos: [4, 80, 0], dimension: 'minecraft:the_nether', items: {}, equipment: {} } }),
+      ...plus.map((b) => JSON.stringify({ at: b.at, kind: 'place_nav_block', pos: b.pos, block: b.block, reason: b.reason, dropBelow: b.dropBelow, hazardBelow: b.hazardBelow })),
+    ];
+    fs.writeFileSync(path.join(dir, 'timeline.ndjson'), tl.join('\n'));
+
+    const report = auditRunDir(dir);
+    expect(report.gateFailures.some((g) => g.rule === 'multi_dir_bridge')).toBe(true);
+    const md = generateReplaySummary(dir, report);
+    expect(md).toContain('## Flagged Episode Mini-Map');
+    expect(md).toContain('#');
+    expect(renderAsciiMiniMap([{ pos: [0, 64, 0] }, { pos: [5, 64, 0] }], [{ pos: [2, 64, 0] }])).toContain('#');
+  });
+});
+
+describe('land-before-bridge rule and drop probe', () => {
+  it('measures shallow drop, deep drop, lava, and water below accurately', () => {
+    const shallow = measureDropBelow((_x, y) => (y === 62 ? { name: 'stone', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }), { x: 0, y: 64, z: 0 });
+    expect(shallow).toEqual({ dropBelow: 1, hazardBelow: null });
+
+    const lava = measureDropBelow((_x, y) => (y === 55 ? { name: 'lava', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' }), { x: 0, y: 64, z: 0 });
+    expect(lava).toEqual({ dropBelow: 8, hazardBelow: 'lava' });
+
+    const water = measureDropBelow((_x, y) => (y === 60 ? { name: 'water', boundingBox: 'empty' } : { name: 'air', boundingBox: 'empty' }), { x: 0, y: 64, z: 0 });
+    expect(water).toEqual({ dropBelow: 3, hazardBelow: 'water' });
+  });
+
+  it('refuses bridging when a solid walkable alternative exists or drop is shallow non-hazard', () => {
+    expect(shouldBridgeCell(15, 'lava', true)).toBe(false);
+    expect(shouldBridgeCell(1, null, false)).toBe(false);
+    expect(shouldBridgeCell(2, null, false)).toBe(false);
+    expect(shouldBridgeCell(1, 'lava', false)).toBe(true);
+    expect(shouldBridgeCell(8, null, false)).toBe(true);
+  });
+});
