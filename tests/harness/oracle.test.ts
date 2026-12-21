@@ -114,6 +114,19 @@ describe('server log classification', () => {
     expect(isAssistingCommand(playerCmd!)).toBe(true);
   });
 
+  it('allows only non-bot spectator mode and teleport-to-bot observer commands', () => {
+    const gmGuest = parseServerLogLine("[19:01:02] [Server thread/INFO]: [Rcon: Set 1357koushik's game mode to Spectator Mode]");
+    const tpGuest = parseServerLogLine('[19:01:03] [Server thread/INFO]: [Rcon: Teleported 1357koushik to dragonai]');
+    const gmBot = parseServerLogLine("[19:01:04] [Server thread/INFO]: [Rcon: Set dragonai's game mode to Spectator Mode]");
+    const tpBot = parseServerLogLine('[19:01:05] [Server thread/INFO]: [Rcon: Teleported dragonai to 1357koushik]');
+    const tpCoords = parseServerLogLine('[19:01:06] [Server thread/INFO]: [Rcon: Teleported 1357koushik to 0.000000, 64.000000, 0.000000]');
+    expect(isAssistingCommand(gmGuest!)).toBe(false);
+    expect(isAssistingCommand(tpGuest!)).toBe(false);
+    expect(isAssistingCommand(gmBot!)).toBe(true);
+    expect(isAssistingCommand(tpBot!)).toBe(true);
+    expect(isAssistingCommand(tpCoords!)).toBe(true);
+  });
+
   it('classifies chat, joins, advancements and death messages', () => {
     expect(parseServerLogLine('[16:33:01] [Server thread/INFO]: [Not Secure] <1357koushik> get me some iron', players)).toMatchObject({
       kind: 'chat',

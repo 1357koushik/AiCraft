@@ -148,6 +148,18 @@ export class OracleSession {
       this.measuring = true;
     }
     this.record({ kind: 'log', entry: { ...entry, raw: undefined } });
+    if (entry.kind === 'join' && entry.player !== this.options.bot && !this.options.owners.includes(entry.player)) {
+      const guest = entry.player;
+      this.record({ kind: 'spectator_join', player: guest });
+      void (async () => {
+        try {
+          await this.options.rcon.command(`gamemode spectator ${guest}`);
+          await this.options.rcon.command(`tp ${guest} ${this.options.bot}`);
+        } catch {
+          // Guest may have left before RCON processed the command.
+        }
+      })();
+    }
     if (!this.measuring) return;
     if (entry.kind === 'oracle' && entry.event.ev === 'death' && entry.event.uuid === this.botUuid) {
       this.deaths++;
@@ -155,7 +167,7 @@ export class OracleSession {
     if (entry.kind === 'player_message' && entry.player === this.options.bot) {
       this.deathMessages.push(`${entry.time} ${entry.player} ${entry.text}`);
     }
-    if (isAssistingCommand(entry) && entry.kind === 'command') {
+    if (isAssistingCommand(entry, this.options.bot) && entry.kind === 'command') {
       // Each RCON command prints one feedback line; the harness is the only RCON client, so the next one after a
       // declared event is that event.
       const declared = entry.source === 'Rcon' ? this.pendingEvents.shift() : undefined;

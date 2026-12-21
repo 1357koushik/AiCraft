@@ -85,10 +85,23 @@ export function parseServerLogLine(raw: string, knownPlayers: string[] = []): Se
 // The judge's own read-only locate, should the server ever log it.
 const HARNESS_FEEDBACK = [/^Running function bot_oracle:/, /^Saving the game/, /^Saved the game/, /^Stopping the server/, /^The nearest .+ is at /, /^Could not find a structure/];
 
+/** True when an RCON feedback line is only putting a non-bot observer into spectator mode or teleporting them to the bot. */
+export function isSpectatorObserverFeedback(feedback: string, botName = 'dragonai'): boolean {
+  const gm = feedback.match(/^Set ([A-Za-z0-9_]{1,16})'s game mode to Spectator Mode$/);
+  if (gm) return gm[1] !== botName;
+  const tp = feedback.match(/^Teleported ([A-Za-z0-9_]{1,16}) to ([A-Za-z0-9_]{1,16})$/);
+  if (tp) return tp[1] !== botName && tp[2] === botName;
+  return false;
+}
+
 /** True when a command line means someone changed the game during the measured window. */
-export function isAssistingCommand(entry: ServerLogEntry): boolean {
+export function isAssistingCommand(entry: ServerLogEntry, botName = 'dragonai'): boolean {
   if (entry.kind !== 'command') return false;
-  if (entry.source === 'Rcon') return !HARNESS_FEEDBACK.some((re) => re.test(entry.feedback));
+  if (entry.source === 'Rcon') {
+    if (HARNESS_FEEDBACK.some((re) => re.test(entry.feedback))) return false;
+    if (isSpectatorObserverFeedback(entry.feedback, botName)) return false;
+    return true;
+  }
   return true;
 }
 
