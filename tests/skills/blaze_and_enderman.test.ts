@@ -52,4 +52,22 @@ describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
     expect(isSafePearlDrop('warped_stem', false)).toBe(true);
     expect(isSafePearlDrop(undefined, false)).toBe(false);
   });
+
+  it('detects when arriving below warped_nylium and finds the nearest standable floor target', async () => {
+    const { findNearestWarpedFloorTarget, needsClimbToWarpedFloor } = await import('../../src/skills/enderman_farm.js');
+    expect(needsClimbToWarpedFloor(37, 51)).toBe(true);
+    expect(needsClimbToWarpedFloor(50, 51)).toBe(false);
+    expect(needsClimbToWarpedFloor(37, null)).toBe(false);
+
+    const fakeBot = {
+      entity: { position: new Vec3(17, 37, -86) },
+      blockAt: () => ({ name: 'air' }),
+      findBlock: ({ useExtraInfo }: any) => {
+        const cand = { name: 'warped_nylium', position: new Vec3(16, 50, -87) };
+        if (useExtraInfo && !useExtraInfo(cand)) return null;
+        return cand;
+      },
+    };
+    expect(findNearestWarpedFloorTarget(fakeBot, 32)).toEqual({ x: 16, y: 51, z: -87 });
+  });
 });

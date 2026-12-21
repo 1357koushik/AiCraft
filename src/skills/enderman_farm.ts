@@ -64,6 +64,34 @@ export function isSafePearlDrop(itemName: string | undefined, nearLava: boolean)
   return true;
 }
 
+/** True when the bot arrived below a `warped_nylium` floor (e.g. y=37 lava bridge vs y=51 forest). */
+export function needsClimbToWarpedFloor(botY: number, floorY: number | null, minDiff = 3): boolean {
+  return floorY !== null && floorY > botY + minDiff;
+}
+
+/** Finds the nearest standable `warped_nylium` floor target (standing Y = nylium.y + 1) above or around `bot`. */
+export function findNearestWarpedFloorTarget(
+  bot: any,
+  maxDistance = 32,
+): { x: number; y: number; z: number } | null {
+  if (typeof bot?.findBlock !== 'function' || !bot?.entity?.position) return null;
+  const nylium = bot.findBlock({
+    matching: (b: any) => b?.name === 'warped_nylium',
+    maxDistance,
+    useExtraInfo: (b: any) => {
+      if (!b?.position) return false;
+      const a1 = bot.blockAt(b.position.offset(0, 1, 0));
+      const a2 = bot.blockAt(b.position.offset(0, 2, 0));
+      return (!a1 || AIR_LIKE.test(a1.name ?? '')) && (!a2 || AIR_LIKE.test(a2.name ?? ''));
+    },
+  }) ?? bot.findBlock({
+    matching: (b: any) => b?.name === 'warped_nylium',
+    maxDistance,
+  });
+  if (!nylium?.position) return null;
+  return { x: nylium.position.x, y: nylium.position.y + 1, z: nylium.position.z };
+}
+
 function pickRoofBlock(bot: any): string | null {
   for (const name of ENDERMAN_ROOF_BLOCKS) {
     if (bot.inventory?.items?.().some((i: any) => i.name === name && i.count > 0)) return name;

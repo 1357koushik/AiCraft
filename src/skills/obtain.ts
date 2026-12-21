@@ -11,7 +11,8 @@ import { branchMineForOre, deepTargetY, descendSkill, descentTarget, oreRetryY }
 import { compass, exploreForSkill, nearestBiomeXZ, walkXZ } from './explore_for.js';
 import { mobsDropping, huntSkill } from './hunt.js';
 import { buildBlazeBunker } from './blaze_spawner.js';
-import { buildEndermanRoof } from './enderman_farm.js';
+import { buildEndermanRoof, findNearestWarpedFloorTarget, needsClimbToWarpedFloor } from './enderman_farm.js';
+import { pillarUp } from './pillar.js';
 import { restSkill } from './rest.js';
 import { Vec3 } from 'vec3';
 import { goTo, setAllowPillar, sleep } from './world.js';
@@ -1609,12 +1610,49 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     note(`stepped down toward warped floor y=${targetY}: ${d.status} (${d.message})`);
     return Math.abs(bot.entity.position.y - targetY) <= 4;
   };
+  const climbUpToWarpedFloor = async (tx: number, tz: number): Promise<boolean> => {
+    if (!inNether || job.ctx.signal.aborted) return false;
+    const nearbyTarget = findNearestWarpedFloorTarget(bot, 32);
+    const floorY = nearbyTarget?.y ?? forestFloorY(bot, tx, tz, 24);
+    if (!needsClimbToWarpedFloor(bot.entity.position.y, floorY, 3) || floorY === null) return false;
+    const goalX = nearbyTarget?.x ?? tx;
+    const goalZ = nearbyTarget?.z ?? tz;
+    await ensurePickaxeIfArmedWithWood();
+    await healIfLow(job, 18, 'before climbing onto the warped floor');
+    const stepCap = Math.min(64, Math.max(8, Math.ceil(floorY - bot.entity.position.y) * 2 + 8));
+    const up = await digStairsUp(job.ctx, { x: goalX, z: goalZ }, stepCap, false, false, floorY);
+    note(`climbed stairs toward warped floor y=${floorY} (${goalX},${goalZ}): ${up.stop} after ${up.steps} steps, now at y ${Math.floor(bot.entity.position.y)}`);
+    if (needsClimbToWarpedFloor(bot.entity.position.y, floorY, 3) && !job.ctx.signal.aborted) {
+      const climbH = Math.min(12, Math.max(1, Math.ceil(floorY - bot.entity.position.y)));
+      const p = await pillarUp(bot, climbH, job.ctx.signal);
+      note(`pillared up toward warped floor y=${floorY}: ${p.status} placed ${p.placed}, now at y ${Math.floor(bot.entity.position.y)}`);
+    }
+    if (nearbyTarget && !job.ctx.signal.aborted) {
+      setAllowPillar(true);
+      try {
+        const g = await goTo(job.ctx, new goals.GoalNear(goalX, floorY, goalZ, 2), () => bot.entity.position.distanceTo(new Vec3(goalX, floorY, goalZ)), 12000, true, 6000);
+        note(`walked onto warped_nylium at ${goalX} ${floorY} ${goalZ}: ${g.ok ? 'arrived' : g.reason}`);
+      } finally {
+        setAllowPillar(false);
+      }
+    }
+    return Math.abs(bot.entity.position.y - floorY) <= 3;
+  };
   if (item === 'ender_pearl') {
     await stepDownToWarpedFloor(bot.entity.position.x, bot.entity.position.z);
+    if (inNether) {
+      await climbUpToWarpedFloor(bot.entity.position.x, bot.entity.position.z);
+    }
     await healIfLow(job, 18, 'before the first round of endermen');
     if (inNether && !job.ctx.signal.aborted) {
-      const roofOk = await buildEndermanRoof(job.ctx, bot.entity.position);
-      if (roofOk) note(`built 3x3 Enderman roof at y+2 above ${bot.entity.position.floored()}`);
+      const nearFloor = findNearestWarpedFloorTarget(bot, 6);
+      const onWarpedLevel = nearFloor !== null && Math.abs(bot.entity.position.y - nearFloor.y) <= 2;
+      if (onWarpedLevel) {
+        const roofOk = await buildEndermanRoof(job.ctx, bot.entity.position);
+        if (roofOk) note(`built 3x3 Enderman roof at y+2 above ${bot.entity.position.floored()}`);
+      } else {
+        note(`skipping 3x3 Enderman roof until on warped_nylium level (y=${Math.floor(bot.entity.position.y)}, target=${nearFloor?.y ?? 'none'})`);
+      }
     }
   }
   if (item === 'blaze_rod' && spawnerAt && !job.ctx.signal.aborted) {
