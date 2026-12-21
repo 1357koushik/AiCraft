@@ -158,5 +158,6 @@ describe('extracted obtain modules and centralized bot_timeout', () => {
     expect(breathSrc).toMatch(/lastRimLogAt/);
     const guardSrc = readFileSync('src/reflexes/guard.ts', 'utf8');
     expect(guardSrc).toMatch(/now - lastLedgeLog > 10000/);
+    expect(guardSrc).toMatch(/!candidates\.length \|\| hitCount >= 2/);
   });
 });

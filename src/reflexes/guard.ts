@@ -1040,6 +1040,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastPillarAt = 0;
   let unarmedFleeBlockedUntil = 0;
   const magmaFailedDest = new Map<string, number>();
+  const magmaSpotHits = new Map<string, { count: number; until: number }>();
   const tick = () => {
     if (busy || !bot.entity) return;
     if (typeof bot.health === 'number') {
@@ -1198,6 +1199,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         };
         const nowMagma = Date.now();
         for (const [k, exp] of magmaFailedDest) if (exp <= nowMagma) magmaFailedDest.delete(k);
+        for (const [k, rec] of magmaSpotHits) if (rec.until <= nowMagma) magmaSpotHits.delete(k);
+        const spotKey = `${fx},${fy},${fz}`;
+        const prevHit = magmaSpotHits.get(spotKey);
+        const hitCount = prevHit && prevHit.until > nowMagma ? prevHit.count + 1 : 1;
+        magmaSpotHits.set(spotKey, { count: hitCount, until: nowMagma + 15000 });
         const candidates = raw
           .filter((p) => {
             if ((magmaFailedDest.get(`${p.x},${p.y},${p.z}`) ?? 0) > nowMagma) return false;
@@ -1208,8 +1214,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           })
           .sort((a, b) => (Math.abs((a.y + 1) - fy) > 0 ? 10 : 0) + a.distanceTo(pos) - ((Math.abs((b.y + 1) - fy) > 0 ? 10 : 0) + b.distanceTo(pos)));
         bot.setControlState('sneak', true);
-        if (!candidates.length) {
-          // Completely boxed in by magma/walls: place a held safe block underfoot or stay crouched until safe.
+        if (!candidates.length || hitCount >= 2) {
+          // Completely boxed in OR ping-ponging repeatedly on the same magma spot: cover it with a safe block underfoot.
           const placeItem = ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone']
             .map((n) => bot.inventory.items().find((i: any) => i.name === n))
             .find(Boolean);
@@ -1221,10 +1227,13 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             await sleep(160);
             await placeBlockWithTimeout(bot, baseBlock, new Vec3(0, 1, 0), 350).catch(() => undefined);
             bot.setControlState('jump', false);
-          } else {
-            await sleep(1500);
+            magmaSpotHits.delete(spotKey);
+            return;
           }
-          return;
+          if (!candidates.length) {
+            await sleep(1500);
+            return;
+          }
         }
         for (const p of candidates.slice(0, 4)) {
           if (!isStandingOnMagma(bot)) break;
