@@ -404,4 +404,29 @@ describe('revision tracking', () => {
     expect(report.gateFailures.some((f) => f.rule === 'reflex_thrash')).toBe(true);
     expect(report.gateFailures.some((f) => f.rule === 'drown_repeat')).toBe(true);
   });
+
+  it('excludes active furnace smelting windows from offline stationary_gt_120s detection', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-21T12:28:57.000Z');
+    const logLines = [
+      `${new Date(base).toISOString()} [obtain]   13 cooked_beef: use_station {"station":"furnace","input":"beef","count":13}`,
+      `${new Date(base + 140_000).toISOString()} [obtain]   3 cooked_porkchop: use_station {"station":"furnace","input":"porkchop","count":3}`,
+      `${new Date(base + 190_000).toISOString()} [plan] step 4 -> done: Obtained 16 meals.`,
+    ];
+    fs.writeFileSync(path.join(dir, 'plan.log'), logLines.join('\n') + '\n');
+    const tlLines: string[] = [];
+    for (let s = 0; s <= 190; s += 10) {
+      tlLines.push(snap(new Date(base + s * 1000).toISOString(), [-23.5, 75.4, 220.7]));
+    }
+    fs.writeFileSync(path.join(dir, 'timeline.ndjson'), tlLines.join('\n') + '\n');
+    const smeltingReport = auditRunDir(dir);
+    expect(smeltingReport.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(false);
+
+    // Without smelting, the same stationary window must still trip stationary_gt_120s.
+    const idleDir = makeTmpDir();
+    fs.writeFileSync(path.join(idleDir, 'plan.log'), `${new Date(base).toISOString()} [plan] step 1/1: explore_for {"target":"fortress"}\n`);
+    fs.writeFileSync(path.join(idleDir, 'timeline.ndjson'), tlLines.join('\n') + '\n');
+    const idleReport = auditRunDir(idleDir);
+    expect(idleReport.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(true);
+  });
 });

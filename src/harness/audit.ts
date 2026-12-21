@@ -192,6 +192,8 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
 
   let smeltCycles = 0;
   let microSmeltCycles = 0;
+  const smeltingWindows: Array<{ startMs: number; endMs: number }> = [];
+  let activeSmeltIdx: number | null = null;
   let placedStationsLog = 0;
   let recoveredStationsLog = 0;
   let recoveryMissedLog = 0;
@@ -288,7 +290,18 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     const smeltMatch = /use_station \{"station":"(?:furnace|smoker|blast_furnace)".*?"count":(\d+)/.exec(msg);
     if (smeltMatch) {
       smeltCycles++;
-      if (Number(smeltMatch[1]) <= 2) microSmeltCycles++;
+      const count = Number(smeltMatch[1]);
+      if (count <= 2) microSmeltCycles++;
+      // Minecraft Java smelts 1 item per 10s; allow 11s/item + 15s station/fuel buffer.
+      const endEstimate = ms + Math.max(25_000, count * 11_000 + 15_000);
+      if (activeSmeltIdx !== null && ms <= smeltingWindows[activeSmeltIdx].endMs + 10_000) {
+        smeltingWindows[activeSmeltIdx].endMs = Math.max(smeltingWindows[activeSmeltIdx].endMs, endEstimate);
+      } else {
+        activeSmeltIdx = smeltingWindows.push({ startMs: ms - 2_000, endMs: endEstimate }) - 1;
+      }
+    } else if (/^\[plan\] step \S+ ->|^\[station\] recovered (?:furnace|smoker|blast_furnace)\b/.test(msg) && activeSmeltIdx !== null) {
+      smeltingWindows[activeSmeltIdx].endMs = Math.min(smeltingWindows[activeSmeltIdx].endMs, ms + 5_000);
+      activeSmeltIdx = null;
     }
     if (/\bplaced (?:crafting_table|furnace|smoker|blast_furnace|\w+_bed) at\b/.test(msg)) placedStationsLog++;
     if (/\[station\] recovered\b/.test(msg) || /\brecovered (?:crafting_table|furnace|smoker|blast_furnace|\w+_bed): in the bag\b/.test(msg)) {
@@ -411,7 +424,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
             block: String(ev.block ?? ''),
             reason: String(ev.reason ?? ''),
             dropBelow: Number(ev.dropBelow ?? 0),
-            hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' ? ev.hazardBelow : null,
+            hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' || ev.hazardBelow === 'magma' ? ev.hazardBelow : null,
           });
         }
       } else if (ev.kind === 'tactic_event') {
@@ -445,7 +458,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
         enteredNether = true;
       }
 
+      const inSmeltingWindow = smeltingWindows.some((w) => ms >= w.startMs && ms <= w.endMs);
       if (!lastMovePos) {
+        lastMovePos = pos;
+        lastMoveMs = ms;
+      } else if (inSmeltingWindow) {
         lastMovePos = pos;
         lastMoveMs = ms;
       } else {
