@@ -64,4 +64,25 @@ describe('crossesChasm', () => {
   it('resolves far_spot without block filters for open-distance relocation walks', () => {
     expect(resolveTarget(['stone'], 'far_spot')).toEqual({ label: 'far_spot', names: [] });
   });
+
+  it('picks a solid cardinal Nether axis and generates straight 64m corridor waypoints', async () => {
+    const { NETHER_REGION_SIZE, NETHER_SCAN_STEP, netherCorridorWaypoints, pickBestNetherCardinalAxis } = await import('../../src/skills/explore_for.js');
+    expect(NETHER_REGION_SIZE).toBe(432);
+    expect(NETHER_SCAN_STEP).toBe(64);
+    const blockAt = (p: Vec3) => {
+      // Lava to north/south/west, solid netherrack floor to the east (+x).
+      if (p.x > 4 && Math.abs(p.z) <= 2 && p.y === 63) return { name: 'netherrack', boundingBox: 'block' };
+      if (p.y === 63) return { name: 'lava', boundingBox: 'empty' };
+      return { name: 'air', boundingBox: 'empty' };
+    };
+    const axis = pickBestNetherCardinalAxis(blockAt, { x: 0, y: 64, z: 0 });
+    expect(axis).toBe('east');
+    const pts = netherCorridorWaypoints(256, axis);
+    expect(pts).toEqual([
+      { dx: 64, dz: 0 },
+      { dx: 128, dz: 0 },
+      { dx: 192, dz: 0 },
+      { dx: 256, dz: 0 },
+    ]);
+  });
 });

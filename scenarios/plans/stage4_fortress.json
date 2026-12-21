@@ -170,140 +170,15 @@
         "bestEffort": true
       },
       {
-        "skill": "portal",
+        "skill": "rest",
         "args": {
-          "action": "enter_nether"
+          "health": 18,
+          "maxSec": 120
         },
+        "bestEffort": true,
         "onlyIf": {
           "dimension": "the_nether",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "shelter",
-        "args": {
-          "until": "morning"
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "night": true,
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "rest",
-        "args": {
-          "health": 18,
-          "maxSec": 150
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
           "healthBelow": 16,
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "obtain",
-        "args": {
-          "item": "obsidian",
-          "count": 10
-        },
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "obtain",
-        "args": {
-          "item": "flint_and_steel",
-          "count": 1
-        },
-        "onlyIf": {
-          "dimension": "overworld",
-          "lacks": "flint_and_steel",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "shelter",
-        "args": {
-          "until": "morning"
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "night": true,
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "explore_for",
-        "args": {
-          "target": "far_spot",
-          "maxDistance": 1200,
-          "direction": "north"
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "shelter",
-        "args": {
-          "until": "morning"
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "night": true,
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "rest",
-        "args": {
-          "health": 18,
-          "maxSec": 150
-        },
-        "bestEffort": true,
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "portal",
-        "args": {
-          "action": "build_nether"
-        },
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "portal",
-        "args": {
-          "action": "enter_nether"
-        },
-        "onlyIf": {
-          "dimension": "overworld",
-          "afterFailureOf": "explore_for"
-        }
-      },
-      {
-        "skill": "rest",
-        "args": {
-          "health": 18,
-          "maxSec": 150
-        },
-        "bestEffort": true,
-        "onlyIf": {
           "afterFailureOf": "explore_for"
         }
       },
@@ -311,9 +186,37 @@
         "skill": "explore_for",
         "args": {
           "target": "fortress",
-          "maxDistance": 1024
+          "maxDistance": 1024,
+          "direction": "south"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "the_nether",
+          "afterFailureOf": "explore_for"
+        }
+      },
+      {
+        "skill": "rest",
+        "args": {
+          "health": 18,
+          "maxSec": 120
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "the_nether",
+          "healthBelow": 16,
+          "afterFailureOf": "explore_for"
+        }
+      },
+      {
+        "skill": "explore_for",
+        "args": {
+          "target": "fortress",
+          "maxDistance": 1024,
+          "direction": "west"
         },
         "onlyIf": {
+          "dimension": "the_nether",
           "afterFailureOf": "explore_for"
         }
       },

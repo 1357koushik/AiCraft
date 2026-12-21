@@ -184,6 +184,85 @@ export function netherTunnelY(currentY: number): number {
   return Math.min(96, Math.max(42, Math.floor(currentY)));
 }
 
+/** Java 1.21.6 Nether fortress/bastion structure-region grid size (blocks). */
+export const NETHER_REGION_SIZE = 432;
+/** Scan spacing along straight Nether corridors (`SIGHT = 112` sees fortress bricks through walls). */
+export const NETHER_SCAN_STEP = 64;
+export type CardinalDirection = 'north' | 'south' | 'east' | 'west';
+
+/**
+ * Picks the safest cardinal axis for a straight Nether fortress corridor, scoring solid Netherrack floor
+ * and absence of lava/chasms 8-48 blocks ahead, with a light tie-break aligned to the 432x432 structure grid.
+ */
+export function pickBestNetherCardinalAxis(
+  blockAt: (p: Vec3) => any,
+  pos: { x: number; y: number; z: number },
+): CardinalDirection {
+  const axes: CardinalDirection[] = ['north', 'south', 'east', 'west'];
+  const y0 = Math.floor(pos.y);
+  let bestAxis: CardinalDirection = 'north';
+  let bestScore = -Infinity;
+
+  for (const axis of axes) {
+    const [vx, vz] = DIR_VECTORS[axis];
+    let score = 0;
+    for (let d = 8; d <= 48; d += 8) {
+      const cx = Math.floor(pos.x + vx * d);
+      const cz = Math.floor(pos.z + vz * d);
+      let solidFloor = false;
+      let lavaHit = false;
+      for (let dy = 0; dy <= 1; dy++) {
+        const name = String(blockAt(new Vec3(cx, y0 + dy, cz))?.name ?? '');
+        if (/lava/.test(name)) lavaHit = true;
+      }
+      for (let dy = -1; dy >= -4; dy--) {
+        const b = blockAt(new Vec3(cx, y0 + dy, cz));
+        if (!b) continue;
+        if (/lava/.test(String(b.name ?? ''))) lavaHit = true;
+        if (b.boundingBox === 'block' && !/magma/.test(String(b.name ?? ''))) {
+          solidFloor = true;
+          break;
+        }
+      }
+      if (lavaHit) score -= 3;
+      else if (solidFloor) score += 2;
+      else score -= 2;
+    }
+    // Gentle tie-break toward the nearest 432x432 region boundary/interior along this cardinal axis.
+    const coord = axis === 'east' || axis === 'west' ? pos.x : pos.z;
+    const mod = ((coord % NETHER_REGION_SIZE) + NETHER_REGION_SIZE) % NETHER_REGION_SIZE;
+    const towardHigh = (vx > 0 || vz > 0);
+    const distToNextRegion = towardHigh ? NETHER_REGION_SIZE - mod : mod;
+    score -= distToNextRegion * 0.001;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestAxis = axis;
+    }
+  }
+  return bestAxis;
+}
+
+/**
+ * Straight cardinal corridor waypoints aligned to Java 1.21.6's 432x432 Nether region grid.
+ * Scans every `step` (default 64) blocks out to `maxDistance` so loaded chunks spot fortress bricks through walls
+ * without spiraling across lava cliffs.
+ */
+export function netherCorridorWaypoints(
+  maxDistance: number,
+  primary: CardinalDirection,
+  step = NETHER_SCAN_STEP,
+): Array<{ dx: number; dz: number }> {
+  const [vx, vz] = DIR_VECTORS[primary];
+  const out: Array<{ dx: number; dz: number }> = [];
+  const n = Math.max(1, Math.ceil(maxDistance / step));
+  for (let k = 1; k <= n; k++) {
+    const d = Math.min(k * step, maxDistance);
+    out.push({ dx: Math.round(vx * d), dz: Math.round(vz * d) });
+  }
+  return out;
+}
+
 /**
  * True when an incomplete leg still carried the bot >= 12 horizontal blocks to ground not recently visited
  * (`recent` keeps recent leg endpoints so ridge ping-ponging still counts as failed, seed 7).
@@ -662,7 +741,23 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
 
     // 4. Search outward.
     const cap = maxDist * WALK_BUDGET_FACTOR;
-    const waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
+    const inNetherStart = /nether/.test(String((bot.game as any)?.dimension ?? ''));
+    let waypoints: Array<{ dx: number; dz: number }>;
+    if (inNetherStart && target.label === 'nether_fortress') {
+      const axis = (a.direction && ['north', 'south', 'east', 'west'].includes(a.direction)
+        ? (a.direction as CardinalDirection)
+        : pickBestNetherCardinalAxis((p) => bot.blockAt(p), start));
+      waypoints = netherCorridorWaypoints(maxDist, axis, NETHER_SCAN_STEP);
+      ctx.log(`[explore_for] Nether fortress corridor: heading ${axis} (432x432 grid, scan every ${NETHER_SCAN_STEP}m)`);
+      recordTacticEvent({
+        from: 'spiral',
+        to: 'corridor',
+        reason: axis,
+        pos: [Math.round(start.x), Math.round(start.y), Math.round(start.z)],
+      });
+    } else {
+      waypoints = searchWaypoints(maxDist, a.direction as Direction | undefined);
+    }
     let chasmSkipsInRow = 0;
     let plateauLegs = 0;
     let plateauStalls = 0;
