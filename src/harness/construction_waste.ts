@@ -17,7 +17,7 @@ export interface NavBlockEvent {
   block: string;
   reason: string;
   dropBelow: number;
-  hazardBelow: 'lava' | 'water' | null;
+  hazardBelow: 'lava' | 'water' | 'magma' | null;
 }
 
 export interface TacticEvent {

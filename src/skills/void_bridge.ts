@@ -11,7 +11,7 @@ import { measureDropBelow, recordNavBlockPlaced } from '../utils/nav_telemetry.j
 /** Pure land-before-bridge rule: never bridge a shallow non-hazard drop when a solid walkable alternative exists. */
 export function shouldBridgeCell(
   dropBelow: number,
-  hazardBelow: 'lava' | 'water' | null,
+  hazardBelow: 'lava' | 'water' | 'magma' | null,
   solidWalkableAltExists: boolean,
 ): boolean {
   if (solidWalkableAltExists) return false;
@@ -146,6 +146,12 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
       const next = bridgeTargetCell(blockAt, pos, step.cell);
       if (!solid(blockAt(next.x, floorY, next.z))) {
         const existing = bot.blockAt(new Vec3(next.x, floorY, next.z));
+        const preProbe = measureDropBelow(blockAt, { x: next.x, y: floorY, z: next.z });
+        const replacingMagma = existing?.name === 'magma_block';
+        if (!replacingMagma && !shouldBridgeCell(preProbe.dropBelow, preProbe.hazardBelow, false)) {
+          ctx.log(`[bridge] skipping shallow non-hazard fill at ${next.x} ${floorY} ${next.z} (drop=${preProbe.dropBelow})`);
+          continue;
+        }
         if (existing && !/^(air|cave_air|void_air|lava|flowing_lava|water|flowing_water)$/.test(existing.name)) {
           await equipFastest(bot, existing);
           await bot.dig(existing, true).catch(() => undefined);
@@ -164,13 +170,12 @@ export async function bridgeToward(ctx: SkillContext, target: { x: number; y: nu
           return { placed, drops, stop: 'blocked' };
         }
         placed++;
-        const probe = measureDropBelow(blockAt, { x: next.x, y: floorY, z: next.z });
         recordNavBlockPlaced({
           pos: [next.x, floorY, next.z],
           block: item,
           reason: 'bridge',
-          dropBelow: probe.dropBelow,
-          hazardBelow: probe.hazardBelow,
+          dropBelow: preProbe.dropBelow,
+          hazardBelow: replacingMagma ? 'magma' : preProbe.hazardBelow,
           skill: 'void_bridge',
         });
       }

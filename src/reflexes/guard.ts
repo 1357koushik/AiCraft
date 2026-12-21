@@ -1039,6 +1039,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let lastLedgeLog = 0;
   let lastPillarAt = 0;
   let unarmedFleeBlockedUntil = 0;
+  const magmaFailedDest = new Map<string, number>();
   const tick = () => {
     if (busy || !bot.entity) return;
     if (typeof bot.health === 'number') {
@@ -1195,8 +1196,11 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           }
           return true;
         };
+        const nowMagma = Date.now();
+        for (const [k, exp] of magmaFailedDest) if (exp <= nowMagma) magmaFailedDest.delete(k);
         const candidates = raw
           .filter((p) => {
+            if ((magmaFailedDest.get(`${p.x},${p.y},${p.z}`) ?? 0) > nowMagma) return false;
             if (!pathWalkable(p)) return false;
             const dist = Math.hypot(p.x + 0.5 - pos.x, p.z + 0.5 - pos.z);
             if (dist <= 1.7) return true;
@@ -1237,6 +1241,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             if (Date.now() - stepAt > 550 && bot.entity.position.distanceTo(stepStart) < 0.15) break;
           }
           bot.setControlState('jump', false);
+          if (isStandingOnMagma(bot)) {
+            magmaFailedDest.set(`${p.x},${p.y},${p.z}`, Date.now() + 15000);
+          }
         }
       });
       return;
@@ -1311,9 +1318,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             stillSince = Date.now();
           }
         }
-        // Breathe before handing back: a moment at the surface fills the air again.
-        const breathe = Date.now() + 2000;
-        while (Date.now() < breathe && (bot.health ?? 20) > 0 && ((bot as any).oxygenLevel ?? 20) < 20 && (underWater(bot.blockAt(bot.entity.position)) || underWater(eyeIn()))) {
+        // Breathe before handing back: recover past hysteresis exit (oxygen >= 18) instead of dropping back under the bank at air=85.
+        const breathe = Date.now() + 6000;
+        while (Date.now() < breathe && (bot.health ?? 20) > 0 && ((bot as any).oxygenLevel ?? 20) < 18 && (underWater(bot.blockAt(bot.entity.position)) || underWater(eyeIn()))) {
           bot.setControlState('jump', true);
           await sleep(100);
         }
@@ -1340,7 +1347,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             }
           }
           if (shore) {
-            const untilShore = Date.now() + 1200;
+            const untilShore = Date.now() + 2500;
             while (Date.now() < untilShore && underWater(bot.blockAt(bot.entity.position))) {
               await bot.lookAt(shore.offset(0, 1, 0), true);
               bot.setControlState('forward', true);

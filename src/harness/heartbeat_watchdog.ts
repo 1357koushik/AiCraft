@@ -262,7 +262,7 @@ export function parseTimelineProgress(
         block: String(ev.block ?? ''),
         reason: String(ev.reason ?? ''),
         dropBelow: Number(ev.dropBelow ?? 0),
-        hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' ? ev.hazardBelow : null,
+        hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' || ev.hazardBelow === 'magma' ? ev.hazardBelow : null,
       });
       continue;
     }
@@ -491,7 +491,7 @@ export function startHeartbeatWatchdog(opts: {
           block: String(ev.block ?? ''),
           reason: String(ev.reason ?? ''),
           dropBelow: Number(ev.dropBelow ?? 0),
-          hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' ? ev.hazardBelow : null,
+          hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' || ev.hazardBelow === 'magma' ? ev.hazardBelow : null,
         });
         if (navBlocks.length > 80) navBlocks.splice(0, navBlocks.length - 80);
         continue;

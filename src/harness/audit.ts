@@ -52,6 +52,9 @@ export interface AuditMetrics {
   coalNoProgress: number;
   noPaths: number;
   drownReflex: number;
+  drownBurstMax: number;
+  reflexThrashCount: number;
+  reflexThrashTop: string;
   deaths: number;
   maxStationaryMs: number;
   maxStationaryAt: string;
@@ -180,6 +183,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let coalNoProgress = 0;
   let noPaths = 0;
   let drownReflex = 0;
+  const drownTimes: number[] = [];
+  let drownBurstMax = 0;
+  const reflexMsgTimes = new Map<string, number[]>();
+  let reflexThrashCount = 0;
+  let reflexThrashTop = '';
   const deaths: string[] = [];
 
   let smeltCycles = 0;
@@ -241,6 +249,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     if (/no_path/.test(msg)) noPaths++;
     if (/\[reflex\] drowning: took over/.test(msg)) {
       drownReflex++;
+      drownTimes.push(ms);
+      while (drownTimes.length && ms - drownTimes[0] > 120_000) drownTimes.shift();
+      if (drownTimes.length > drownBurstMax) drownBurstMax = drownTimes.length;
       if (waterLogWindowStartMs === null) {
         waterLogWindowStartMs = ms;
         waterLogWindowAt = m[1];
@@ -256,6 +267,20 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       closeWaterLogWindow();
     } else if (waterLogWindowLastMs !== null && ms - waterLogWindowLastMs > 45_000) {
       closeWaterLogWindow();
+    }
+
+    const reflexMatch = /^\[reflex\] ([^:]+): (.+)$/.exec(msg);
+    if (reflexMatch && !/^(?:took over|released|state )/.test(reflexMatch[2])) {
+      const normDetail = reflexMatch[2].replace(/-?\d+(?:\.\d+)?/g, '#').replace(/\s+/g, ' ').trim();
+      const sig = `${reflexMatch[1]}: ${normDetail}`;
+      const arr = reflexMsgTimes.get(sig) ?? [];
+      arr.push(ms);
+      while (arr.length && ms - arr[0] > 60_000) arr.shift();
+      reflexMsgTimes.set(sig, arr);
+      if (arr.length > reflexThrashCount) {
+        reflexThrashCount = arr.length;
+        reflexThrashTop = sig;
+      }
     }
 
     if (/\[death\] respawned/.test(msg)) deaths.push(`${m[1]} ${msg}`);
@@ -615,6 +640,8 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   if (coalNoProgress > 0) findings.push(`Coal mining hit no_progress: ${coalNoProgress}x (consider charcoal/planks fallback)`);
   if (noPaths >= opts.noPathLimit) findings.push(`High pathfinding churn: ${noPaths}x no_path`);
   if (drownReflex >= 4) findings.push(`Extended swimming/water hazard: ${drownReflex}x drowning reflex (check boat crafting)`);
+  if (drownBurstMax >= 4) findings.push(`Repeated drowning reflex burst: ${drownBurstMax}x within 120s`);
+  if (reflexThrashCount >= 6) findings.push(`Reflex thrashing detected: ${reflexThrashCount}x within 60s for "${reflexThrashTop}"`);
   if (deaths.length) findings.push(`Deaths (${deaths.length}): ${deaths.join(' | ')}`);
   for (const g of logGaps) findings.push(`Log stall: ${g}`);
   if (maxStationaryMs > opts.stationaryLimitMs) {
@@ -766,6 +793,22 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       message: `Bridged/scaffolded ${constructionWaste.unnecessaryCount} time(s) over shallow non-hazard drops (dropBelow <= 2)`,
     });
   }
+  if (reflexThrashCount >= 6) {
+    gateFailures.push({
+      rule: 'reflex_thrash',
+      value: reflexThrashCount,
+      threshold: '< 6 repeats / 60s',
+      message: `Reflex "${reflexThrashTop}" repeated ${reflexThrashCount}x within 60s`,
+    });
+  }
+  if (drownBurstMax >= 4) {
+    gateFailures.push({
+      rule: 'drown_repeat',
+      value: drownBurstMax,
+      threshold: '< 4 / 120s',
+      message: `Drowning reflex triggered ${drownBurstMax}x within 120s`,
+    });
+  }
 
   return {
     runDir: dir,
@@ -780,6 +823,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       coalNoProgress,
       noPaths,
       drownReflex,
+      drownBurstMax,
+      reflexThrashCount,
+      reflexThrashTop,
       deaths: deaths.length,
       maxStationaryMs,
       maxStationaryAt,

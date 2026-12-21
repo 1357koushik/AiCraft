@@ -383,4 +383,25 @@ describe('revision tracking', () => {
     const fakeBot: any = { inventory: { items: () => [{ name: 'stick', count: 4 }, { name: 'cobblestone', count: 8 }] } };
     expect(pickPillarItem(fakeBot)?.name).toBe('cobblestone');
   });
+
+  it('flags reflex_thrash and drown_repeat bursts automatically in auditRunDir', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-21T12:00:00.000Z');
+    const lines: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const ts = new Date(base + i * 5000).toISOString();
+      lines.push(`${ts} [reflex] lava: magma underfoot: crouching off it to -1 39 32`);
+    }
+    for (let i = 0; i < 4; i++) {
+      const ts = new Date(base + i * 10000).toISOString();
+      lines.push(`${ts} [reflex] drowning: took over`);
+      lines.push(`${ts} [reflex] drowning: released`);
+    }
+    fs.writeFileSync(path.join(dir, 'plan.log'), lines.join('\n') + '\n');
+    const report = auditRunDir(dir);
+    expect(report.metrics.reflexThrashCount).toBe(7);
+    expect(report.metrics.drownBurstMax).toBe(4);
+    expect(report.gateFailures.some((f) => f.rule === 'reflex_thrash')).toBe(true);
+    expect(report.gateFailures.some((f) => f.rule === 'drown_repeat')).toBe(true);
+  });
 });

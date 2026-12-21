@@ -199,6 +199,16 @@ export async function recoverTrackedStation(
     const beforeCount = countMatchingStationItems(bot, kind);
     await equipFastest(bot, live).catch(() => undefined);
     await digWithTimeout(bot, live, true);
+    // Give the server a short window to spawn the dropped item entity or update inventory before searching/declaring missed.
+    const settleUntil = Date.now() + 1200;
+    while (
+      Date.now() < settleUntil &&
+      !ctx.signal.aborted &&
+      countMatchingStationItems(bot, kind) < beforeCount + 1 &&
+      !findMatchingDropEntity(bot, center, kind, pickupRadius)
+    ) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
 
     if (opts.pickupFn) {
       await opts.pickupFn(ctx, center, kind);
