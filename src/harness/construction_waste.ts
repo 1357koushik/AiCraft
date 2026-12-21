@@ -63,12 +63,6 @@ export interface ConstructionWasteResult {
   primaryTrigger: 'wasted_construction' | 'multi_dir_bridge' | 'unnecessary_bridging' | null;
 }
 
-function cardinalDir(dx: number, dz: number): 'N' | 'S' | 'E' | 'W' | null {
-  if (Math.hypot(dx, dz) < 2) return null;
-  if (Math.abs(dx) >= Math.abs(dz)) return dx > 0 ? 'E' : 'W';
-  return dz > 0 ? 'S' : 'N';
-}
-
 export function evaluateConstructionWaste(
   navBlocks: readonly NavBlockEvent[],
   config: ConstructionWasteConfig = {},
@@ -107,7 +101,9 @@ export function evaluateConstructionWaste(
     );
   }
 
-  // Detect `+` / `T` multi-direction bridge/breakout clusters around the centroid of recent bridge blocks.
+  // Detect `+` / `T` multi-direction bridge/breakout clusters by splitting into contiguous bridge arms
+  // and checking perpendicular dominant arm directions in the same local area & elevation band.
+  // Parallel straight bridges (e.g. three eastbound bridges at different z/y) share one direction (`E`) and pass.
   const bridgeBlocks = navBlocks.filter(
     (b) =>
       refMs - b.ms >= 0 &&
@@ -117,25 +113,67 @@ export function evaluateConstructionWaste(
   let multiDirBridge = false;
   let cardinalDirs: string[] = [];
   if (bridgeBlocks.length >= cfg.minBlocksPerDir * 2) {
-    const cx = bridgeBlocks.reduce((s, b) => s + b.pos[0], 0) / bridgeBlocks.length;
-    const cz = bridgeBlocks.reduce((s, b) => s + b.pos[2], 0) / bridgeBlocks.length;
-    const near = bridgeBlocks.filter((b) => Math.hypot(b.pos[0] - cx, b.pos[2] - cz) <= cfg.clusterRadius);
-    const counts: Record<string, number> = {};
-    for (const b of near) {
-      const d = cardinalDir(b.pos[0] - cx, b.pos[2] - cz);
-      if (d) counts[d] = (counts[d] ?? 0) + 1;
+    interface BridgeArm {
+      blocks: NavBlockEvent[];
+      dir: 'N' | 'S' | 'E' | 'W';
+      cx: number;
+      cy: number;
+      cz: number;
     }
-    cardinalDirs = Object.entries(counts)
-      .filter(([, n]) => n >= cfg.minBlocksPerDir)
-      .map(([d]) => d)
-      .sort();
-    const hasNS = cardinalDirs.includes('N') || cardinalDirs.includes('S');
-    const hasEW = cardinalDirs.includes('E') || cardinalDirs.includes('W');
-    if (hasNS && hasEW) {
-      multiDirBridge = true;
-      reasons.push(
-        `multi-direction bridge/breakout radiating along [${cardinalDirs.join(', ')}] around (${Math.round(cx)}, ${Math.round(cz)}) (${near.length} blocks)`,
+    const rawArms: NavBlockEvent[][] = [];
+    for (const b of bridgeBlocks) {
+      const cur = rawArms[rawArms.length - 1];
+      if (!cur) {
+        rawArms.push([b]);
+        continue;
+      }
+      const prev = cur[cur.length - 1];
+      const flat = Math.hypot(b.pos[0] - prev.pos[0], b.pos[2] - prev.pos[2]);
+      const dy = Math.abs(b.pos[1] - prev.pos[1]);
+      if (flat <= 3.5 && dy <= 1 && b.ms - prev.ms <= 15_000) {
+        cur.push(b);
+      } else {
+        rawArms.push([b]);
+      }
+    }
+    const arms: BridgeArm[] = [];
+    for (const armBlocks of rawArms) {
+      if (armBlocks.length < cfg.minBlocksPerDir) continue;
+      const firstB = armBlocks[0];
+      const lastB = armBlocks[armBlocks.length - 1];
+      const dx = lastB.pos[0] - firstB.pos[0];
+      const dz = lastB.pos[2] - firstB.pos[2];
+      if (Math.hypot(dx, dz) < 1) continue;
+      const dir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 'E' : 'W') : dz > 0 ? 'S' : 'N';
+      arms.push({
+        blocks: armBlocks,
+        dir,
+        cx: armBlocks.reduce((s, x) => s + x.pos[0], 0) / armBlocks.length,
+        cy: armBlocks.reduce((s, x) => s + x.pos[1], 0) / armBlocks.length,
+        cz: armBlocks.reduce((s, x) => s + x.pos[2], 0) / armBlocks.length,
+      });
+    }
+    if (arms.length > 0) {
+      const allDirs = [...new Set(arms.map((a) => a.dir))].sort();
+      const clusterCx = arms.reduce((s, a) => s + a.cx, 0) / arms.length;
+      const clusterCy = arms.reduce((s, a) => s + a.cy, 0) / arms.length;
+      const clusterCz = arms.reduce((s, a) => s + a.cz, 0) / arms.length;
+      const localArms = arms.filter(
+        (a) => Math.hypot(a.cx - clusterCx, a.cz - clusterCz) <= cfg.clusterRadius && Math.abs(a.cy - clusterCy) <= 4,
       );
+      const localDirs = [...new Set(localArms.map((a) => a.dir))].sort();
+      const hasNS = localDirs.includes('N') || localDirs.includes('S');
+      const hasEW = localDirs.includes('E') || localDirs.includes('W');
+      if (hasNS && hasEW) {
+        multiDirBridge = true;
+        cardinalDirs = localDirs;
+        const countBlocks = localArms.reduce((s, a) => s + a.blocks.length, 0);
+        reasons.push(
+          `multi-direction bridge/breakout radiating along [${cardinalDirs.join(', ')}] around (${Math.round(clusterCx)}, ${Math.round(clusterCz)}) (${countBlocks} blocks)`,
+        );
+      } else {
+        cardinalDirs = allDirs;
+      }
     }
   }
 

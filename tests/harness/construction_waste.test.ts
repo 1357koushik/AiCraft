@@ -94,6 +94,45 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(stale.recentBlockCount).toBe(0);
   });
 
+  it('does not false-positive parallel straight eastbound bridges at different elevations as multi_dir_bridge', () => {
+    const start = Date.parse('2026-12-21T12:25:00.000Z');
+    const blocks: NavBlockEvent[] = [
+      // Bridge 1 straight east at y=81, z=85
+      ...[108, 109, 110, 111, 112, 113, 114, 115].map((x, i) => ({
+        ms: start + i * 1000,
+        at: new Date(start + i * 1000).toISOString(),
+        pos: [x, 81, 85] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+      })),
+      // Bridge 2 straight east at y=89, z=76
+      ...[126, 127, 128, 129, 130, 131].map((x, i) => ({
+        ms: start + 50_000 + i * 1000,
+        at: new Date(start + 50_000 + i * 1000).toISOString(),
+        pos: [x, 89, 76] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+      })),
+      // Bridge 3 straight east at y=96, z=51
+      ...[128, 129, 130, 131].map((x, i) => ({
+        ms: start + 115_000 + i * 1000,
+        at: new Date(start + 115_000 + i * 1000).toISOString(),
+        pos: [x, 96, 51] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+      })),
+    ];
+    const res = evaluateConstructionWaste(blocks, {}, start + 120_000);
+    expect(res.multiDirBridge).toBe(false);
+    expect(res.cardinalDirs).toEqual(['E']);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);
