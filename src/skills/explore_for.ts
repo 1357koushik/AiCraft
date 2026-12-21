@@ -281,6 +281,13 @@ export function nextBreakoutIdx(triedIdx: number, gainedReach: boolean, dirCount
   return gainedReach ? safe : (safe + 1) % dirCount;
 }
 
+/** Sidestep angles around blocked legs: locked straight cardinal Nether fortress corridors never bounce ±60°. */
+export function exploreSidesteps(inNether: boolean, targetLabel: string, legCrossesChasm: boolean): number[] {
+  if (!inNether) return [60, -60, 120, -120];
+  if (targetLabel === 'nether_fortress' || legCrossesChasm) return [];
+  return [60, -60];
+}
+
 export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number, maxDist = 1024): boolean {
   return inNether && legs >= 4 && plateauLegs >= 4 && reach < maxDist * 0.75;
 }
@@ -811,7 +818,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       if (end === 'aborted') return interrupted();
       // Water, a cliff or a thicket in the way: step aside at an angle (never digging), then try the point again.
       // In the Nether skip backward +/-120 turns and skip sidesteps entirely when already facing a chasm leg.
-      const sidesteps = inNether ? (legCrossesChasm ? [] : [60, -60]) : [60, -60, 120, -120];
+      const sidesteps = exploreSidesteps(inNether, target.label, legCrossesChasm);
       if ((end === 'stuck' || end === 'no_path' || end === 'error') && sidesteps.length) {
         recordTacticEvent({
           from: 'walk',

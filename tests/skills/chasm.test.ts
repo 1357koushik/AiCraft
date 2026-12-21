@@ -92,4 +92,13 @@ describe('crossesChasm', () => {
     expect(nextBreakoutIdx(0, false, 4)).toBe(1); // east stalled -> rotate to south
     expect(nextBreakoutIdx(3, false, 4)).toBe(0); // wrap around cleanly
   });
+
+  it('disables +-60 degree sidesteps on locked straight Nether fortress corridors', async () => {
+    const { exploreSidesteps } = await import('../../src/skills/explore_for.js');
+    expect(exploreSidesteps(true, 'nether_fortress', false)).toEqual([]);
+    expect(exploreSidesteps(true, 'nether_fortress', true)).toEqual([]);
+    expect(exploreSidesteps(true, 'warped_nylium', false)).toEqual([60, -60]);
+    expect(exploreSidesteps(true, 'warped_nylium', true)).toEqual([]);
+    expect(exploreSidesteps(false, 'village', false)).toEqual([60, -60, 120, -120]);
+  });
 });
