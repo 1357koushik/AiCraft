@@ -15,7 +15,7 @@ import { installEndermanGaze } from './enderman_gaze.js';
 import { ARCHERS as COVER_FROM, hasCoverSupport, takeCover } from './cover.js';
 import { isCharging } from './breath_guard.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
-import { canPreemptReflex, ReflexStateMachine } from './state_machine.js';
+import { canPreemptReflex, ReflexSignals, ReflexStateMachine } from './state_machine.js';
 import { consumeWithTimeout as sharedConsumeWithTimeout, placeBlockWithTimeout } from '../utils/bot_timeout.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
@@ -1005,7 +1005,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   const onDropped = (reason: string, heldMs: number) => onEvent({ reflex: reason, detail: `hold dropped after ${Math.round(heldMs / 1000)} s` });
   body.on('dropped', onDropped);
   const act = async (reason: string, fn: () => Promise<void>) => {
-    if (!canPreemptReflex(body.reason, reason) || !fsm.tryAcquire(reason)) return;
+    if (!canPreemptReflex(body.reason, reason)) return;
     busy = true;
     body.takeover(reason);
     stopEverything(bot);
@@ -1030,7 +1030,6 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         bot.setControlState('sneak', true);
       }
       body.release(reason);
-      fsm.release(reason);
       busy = false;
       onEvent({ reflex: reason, detail: 'released' });
     }
@@ -1052,7 +1051,50 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // In lava, getting out comes before the fire reflex: seed 42 burned from 20 health to dead in five seconds in a lava
     // pool while the fire reflex held the body to pour water on itself, and this reflex stood aside for it.
     const inLava = isTouchingLava(bot);
-    if (body.reflexActive && ['fall', 'breath', 'void', 'fire'].includes(body.reason ?? '') && !(inLava && body.reason === 'fire')) return;
+    if (body.reflexActive && !canPreemptReflex(body.reason, inLava ? 'lava' : 'drowning')) return;
+    const head = bot.blockAt(pos.offset(0, 1, 0));
+    const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
+    const headWater = underWater(head);
+    const eyeWater = underWater(eyeIn());
+    const hurtRecentlyUnderwater = eyeWater && Date.now() - Math.max(lastHurtAt, lastHpDropAt) < 2500;
+    const oxygenLevel = (bot as any).oxygenLevel as number | undefined;
+    const threat = nearestThreat(bot, 8);
+    const fightThreat = nearestThreat(bot, 8, true, outOfReach, true);
+    const recentAttacker = lastHurtBy && Date.now() - lastHurtAt < 3000 && lastHurtBy.isValid !== false ? lastHurtBy : null;
+    const from = threat ?? recentAttacker;
+    const fleeAt = fleeHealthThreshold(bot, from);
+    const bomb = explosiveEmergency(bot);
+    const activeBomb = Boolean(bomb && !shouldSkipBlockedBomb(creeperFusing(bomb), bomb.position.distanceTo(pos), hasLineOfSight(bot, bomb), Date.now(), bombBlockedUntil.get(bomb.id) ?? 0));
+    const pillaredAboveMeleePre = Boolean(
+      from &&
+        /^(hoglin|zoglin|piglin_brute|ravager|zombie|husk|drowned|spider|cave_spider)$/.test(from.name ?? '') &&
+        pos.y >= from.position.y + 1.6,
+    );
+    const hasOffhandShieldPre = (bot.inventory.slots as any[])?.[45]?.name === 'shield';
+    const archerCoveredOrShieldedPre = Boolean(
+      from &&
+        COVER_FROM.has(from.name ?? '') &&
+        ((threat ? threat.position.distanceTo(pos) : recentAttacker ? recentAttacker.position.distanceTo(pos) : Infinity) >= 4) &&
+        (!hasLineOfSight(bot, from) || hasOffhandShieldPre),
+    );
+    const signals: ReflexSignals = {
+      inLava,
+      underwater: headWater || eyeWater,
+      oxygenLevel: oxygenLevel ?? 20,
+      hurtRecentlyUnderwater,
+      explosiveEmergency: activeBomb,
+      health: bot.health ?? 20,
+      food: bot.food ?? 20,
+      threatNear: Boolean(from),
+      fleeEnterHealth: fleeAt,
+      cornered: isCornered() || pillaredAboveMeleePre || archerCoveredOrShieldedPre,
+      shieldNeeded: false,
+      canEat: !(bot as any).currentWindow && !isStandingOnMagma(bot) && !nearDragon(bot) && Boolean(bot.entity.onGround),
+    };
+    const fsmStep = fsm.step(signals);
+    if (fsmStep.changed && (fsmStep.next === 'drowning' || fsmStep.next === 'flee' || fsmStep.next === 'lava')) {
+      onEvent({ reflex: fsmStep.next, detail: `state ${fsmStep.reason}` });
+    }
 
     // 1. Lava: swim to nearest dry shore within 24 blocks, or bridge/pillar off nearby submerged solid blocks.
     if (inLava) {
@@ -1203,9 +1245,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // 2. Drowning: swim straight up until there is air.
     // Kelp, seagrass and waterlogged blocks are water too: the reflex let go each time the head rose into kelp, the task
     // pulled the bot back under, and seed 20261109 drowned after twenty rounds of that.
-    const head = bot.blockAt(pos.offset(0, 1, 0));
-    const eyeIn = () => bot.blockAt(bot.entity.position.offset(0, 1.62, 0));
-    if (shouldTriggerDrowning(underWater(head), underWater(eyeIn()), (bot as any).oxygenLevel, Date.now() - Math.max(lastHurtAt, lastHpDropAt) < 2500)) {
+    if (fsmStep.next === 'drowning' || shouldTriggerDrowning(headWater, eyeWater, oxygenLevel, Date.now() - Math.max(lastHurtAt, lastHpDropAt) < 2500)) {
       lastDrownAt = Date.now();
       void act('drowning', async () => {
         lastDrownAt = Date.now();
@@ -1313,14 +1353,9 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       return;
     }
 
-    const threat = nearestThreat(bot, 8);
-    const fightThreat = nearestThreat(bot, 8, true, outOfReach, true);
-    const recentAttacker = lastHurtBy && Date.now() - lastHurtAt < 3000 && lastHurtBy.isValid !== false ? lastHurtBy : null;
-
     // 3. Flee a creeper (or warden, ravager) that is close, or anything dangerous when health is low.
     // A creeper is an emergency when its fuse is lit or it is within 3 blocks; further off it is only a target (see the
     // guard skill), so a walking creeper is not run from. Warden, ravager and elder guardian are still fled at 7.
-    const bomb = explosiveEmergency(bot);
     if (bomb && !shouldSkipBlockedBomb(creeperFusing(bomb), bomb.position.distanceTo(pos), hasLineOfSight(bot, bomb), Date.now(), bombBlockedUntil.get(bomb.id) ?? 0)) {
       // Run until clear of the range that called the emergency, with a margin: hurt, that range is 8, and a run that
       // stopped at 6.5 started again at once, a few blocks at a time, until the creeper caught seed 42 on 5.6 health.
@@ -1468,7 +1503,6 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         return;
       }
     }
-    const from = threat ?? recentAttacker;
     // A hoglin runs as fast as the bot: fleeing one, seed 42 went from 12.9 health to dead in fourteen seconds. Hoglins
     // do not climb: pillar up three blocks out of its reach instead, when there are blocks to stand on.
     const pillarBlocks = bot.inventory.items().filter((i) => /^(cobblestone|cobbled_deepslate|netherrack|dirt|blackstone)$/.test(i.name)).reduce((n, i) => n + i.count, 0);
@@ -1505,7 +1539,6 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       });
       return;
     }
-    const fleeAt = fleeHealthThreshold(bot, from);
     if (recentAttacker && recentAttacker.position.distanceTo(pos) < 3.5) outOfReach.delete(recentAttacker.id);
     const attackerReachable = recentAttacker && (outOfReach.get(recentAttacker.id) ?? 0) <= Date.now();
     // Place cover or raise shield against an active shooter BEFORE turning unshielded to flee (running uphill from a
@@ -1589,7 +1622,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         (nearestD ?? Infinity) >= 4 &&
         (!hasLineOfSight(bot, from) || hasOffhandShield),
     );
-    if (from && fleeAt > 0 && bot.health <= fleeAt && !pillaredAboveMelee && !archerCoveredOrShielded) {
+    if (from && fleeAt > 0 && (fsmStep.next === 'flee' || bot.health <= fleeAt) && !pillaredAboveMelee && !archerCoveredOrShielded) {
       void act('flee', async () => {
         if (await moveAwayFrom(bot, from.position, 5000, () => from.isValid === false || from.position.distanceTo(bot.entity.position) > 16)) return;
         setCornered(15000);
@@ -1637,7 +1670,8 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
     const packDangerNear = Date.now() < zombifiedPiglinAggroUntil && (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.name === 'zombified_piglin' && e.isValid !== false && e.position && e.position.distanceTo(pos) < 8);
-    if (!(bot as any).currentWindow && !isStandingOnMagma(bot) && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear || fireballInAir || Boolean(rangedShooterLoS)) && !nearDragon(bot) && bot.entity.onGround) {
+    const threatOrRanged = Boolean(threat) || packDangerNear || fireballInAir || Boolean(rangedShooterLoS);
+    if (!(bot as any).currentWindow && !isStandingOnMagma(bot) && !threatOrRanged && (fsmStep.next === 'eat' || shouldEat(bot.health, bot.food, false)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {

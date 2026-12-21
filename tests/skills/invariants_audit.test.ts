@@ -120,7 +120,7 @@ describe('gameplay invariant audits', () => {
   it('checks the full foot footprint for magma_block so edge overlaps crouch off instead of eat-looping', () => {
     const src = read('src/reflexes/guard.ts');
     expect(src).toMatch(/export function isStandingOnMagma\(/);
-    expect(src).toMatch(/!isStandingOnMagma\(bot\)\s*&&\s*shouldEat\(/);
+    expect(src).toMatch(/!isStandingOnMagma\(bot\)\s*&&\s*!threatOrRanged\s*&&\s*\(fsmStep\.next === 'eat' \|\| shouldEat\(/);
   });
 
   it('crafts a stone or wooden axe before chopping multiple logs when lacking an axe', async () => {

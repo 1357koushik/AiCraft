@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
 import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
+import { canPreemptReflex } from './state_machine.js';
 
 /**
  * The void guard: in the End (and below y 0 in the Overworld) a step or a knockback off an edge is a fall into the
@@ -101,23 +102,26 @@ export function installVoidGuard(bot: Bot, onEvent: (e: { reflex: string; detail
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
 
   const place = async (p: Placement) => {
+    if (!canPreemptReflex(body.reason, 'void')) return;
     placing = true;
     body.takeover('void');
     onEvent({ reflex: 'void', detail: `knocked over the void: placing a block at ${p.cell.x} ${p.cell.y} ${p.cell.z}` });
     try {
-      const item = bot.inventory.items().find((i) => BRIDGE_BLOCKS.includes(i.name));
-      if (!item) {
-        onEvent({ reflex: 'void', detail: 'no block to place' });
-        return;
-      }
-      bot.setControlState('sneak', true);
-      bot.setControlState('forward', false);
-      bot.setControlState('sprint', false);
-      if (bot.heldItem?.name !== item.name) await bot.equip(item, 'hand');
-      const ref = bot.blockAt(new Vec3(p.ref.x, p.ref.y, p.ref.z));
-      if (ref) await body.runAsReflex(() => placeBlockWithTimeout(bot, ref, new Vec3(p.face.x, p.face.y, p.face.z), 2000)).catch(() => undefined);
-      const filled = bot.blockAt(new Vec3(p.cell.x, p.cell.y, p.cell.z));
-      onEvent({ reflex: 'void', detail: filled && (filled as any).boundingBox === 'block' ? 'block placed under the feet' : 'the block did not go in' });
+      await body.runAsReflex(async () => {
+        const item = bot.inventory.items().find((i) => BRIDGE_BLOCKS.includes(i.name));
+        if (!item) {
+          onEvent({ reflex: 'void', detail: 'no block to place' });
+          return;
+        }
+        bot.setControlState('sneak', true);
+        bot.setControlState('forward', false);
+        bot.setControlState('sprint', false);
+        if (bot.heldItem?.name !== item.name) await bot.equip(item, 'hand');
+        const ref = bot.blockAt(new Vec3(p.ref.x, p.ref.y, p.ref.z));
+        if (ref) await placeBlockWithTimeout(bot, ref, new Vec3(p.face.x, p.face.y, p.face.z), 2000).catch(() => undefined);
+        const filled = bot.blockAt(new Vec3(p.cell.x, p.cell.y, p.cell.z));
+        onEvent({ reflex: 'void', detail: filled && (filled as any).boundingBox === 'block' ? 'block placed under the feet' : 'the block did not go in' });
+      });
     } catch (err) {
       onEvent({ reflex: 'void', detail: `error: ${(err as Error).message}` });
     } finally {

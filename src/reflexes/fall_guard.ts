@@ -1,6 +1,7 @@
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
+import { canPreemptReflex } from './state_machine.js';
 
 /**
  * Water bucket clutch. A perched Ender Dragon flings a player high into the air; the first live fight was thrown to
@@ -109,7 +110,7 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
         try {
           // Aim at the block the water went into, not straight down: the bot lands a few blocks off it when falling at
           // an angle, and a scoop at the bare ground below left the next fall with an empty bucket (a fight died so).
-          const ok = await scoopBack(bot, waterAt);
+          const ok = await body.runAsReflex(() => scoopBack(bot, waterAt));
           onEvent({ reflex: 'fall', detail: ok ? 'landed; scooped the water back up' : `landed; could not scoop the water back up${waterAt ? ` at ${waterAt.x} ${waterAt.y} ${waterAt.z}` : ''}` });
         } finally {
           body.release('fall');
@@ -150,22 +151,25 @@ export function installFallGuard(bot: Bot, onEvent: (e: { reflex: string; detail
       placed = true;
       return;
     }
+    if (!armed && !canPreemptReflex(body.reason, 'fall')) return;
     busy = true;
     try {
-      if (!armed) {
-        armed = true;
-        body.takeover('fall');
-        onEvent({ reflex: 'fall', detail: `falling ${fall.toFixed(0)} blocks: water bucket ready` });
-        try {
-          (bot as any).pathfinder?.setGoal?.(null);
-        } catch {
-          // no pathfinder
+      await body.runAsReflex(async () => {
+        if (!armed) {
+          armed = true;
+          body.takeover('fall');
+          onEvent({ reflex: 'fall', detail: `falling ${fall.toFixed(0)} blocks: water bucket ready` });
+          try {
+            (bot as any).pathfinder?.setGoal?.(null);
+          } catch {
+            // no pathfinder
+          }
+          bot.clearControlStates();
         }
-        bot.clearControlStates();
-      }
-      if (water && bot.heldItem?.name !== 'water_bucket') await bot.equip(water, 'hand').catch(() => undefined);
-      await bot.look(bot.entity.yaw, -Math.PI / 2, true);
-      ready = bot.heldItem?.name === 'water_bucket';
+        if (water && bot.heldItem?.name !== 'water_bucket') await bot.equip(water, 'hand').catch(() => undefined);
+        await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+        ready = bot.heldItem?.name === 'water_bucket';
+      });
     } finally {
       busy = false;
     }

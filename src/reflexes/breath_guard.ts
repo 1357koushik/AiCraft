@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer';
 import { techniquePillarUp } from '../actions/techniques.js';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
+import { canPreemptReflex } from './state_machine.js';
 import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 import { noFloorColumn, BlockAt } from './void_guard.js';
 import { FluidBlockAt, fluidAimPoint } from '../skills/fluid_aim.js';
@@ -396,107 +397,109 @@ function hazardsOf(bot: Bot): Hazard[] {
 export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; detail: string }) => void = () => undefined): () => void {
   let running = false;
   const blockAt: BlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
-  const stepOutOfFire = async (dir: { x: number; z: number }) => {
+  const runLease = async <T>(reason: 'fire' | 'breath', fn: () => Promise<T>): Promise<T | undefined> => {
+    if (!canPreemptReflex(body.reason, reason)) return undefined;
     running = true;
-    body.takeover('fire');
-    onEvent({ reflex: 'fire', detail: 'standing in fire: stepping out' });
+    body.takeover(reason);
     try {
-      try {
-        (bot as any).pathfinder?.setGoal?.(null);
-      } catch {
-        // no pathfinder
-      }
-      // A drawn bow walks at a fifth of the pace: the ninth live fight stood in the breath "stepping out" for 4 s with
-      // the fight's bow still drawn. Let it go first.
-      try {
-        bot.deactivateItem();
-      } catch {
-        // nothing in use
-      }
-      await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
-      bot.setControlState('forward', true);
-      const until = Date.now() + 800;
-      while (Date.now() < until && fireExit(blockAt, bot.entity.position)) await new Promise((r) => setTimeout(r, 50));
+      return await body.runAsReflex(fn);
     } finally {
-      bot.clearControlStates();
-      body.release('fire');
+      body.release(reason);
       running = false;
     }
   };
-  const putOut = async () => {
-    running = true;
-    body.takeover('fire');
-    onEvent({ reflex: 'fire', detail: 'burning: putting it out with the water bucket' });
-    try {
-      const water = bot.inventory.items().find((i) => i.name === 'water_bucket');
-      if (!water) return;
-      await bot.equip(water, 'hand');
-      await bot.look(bot.entity.yaw, -Math.PI / 2, true);
-      bot.activateItem();
-      await new Promise((r) => setTimeout(r, 400));
-      // Take the water back from the nearest source it can see: straight down took nothing once the water had run off,
-      // and stage 3 on seed 7 then had no water bucket to cast obsidian with.
-      const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
-      for (let tries = 0; tries < 3 && !bot.inventory.items().some((i) => i.name === 'water_bucket'); tries++) {
-        const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
-        if (!bucket) break;
-        const eye = bot.entity.position.offset(0, 1.62, 0);
-        const sources = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 8 }) as Vec3[]).sort((a, b) => a.distanceTo(eye) - b.distanceTo(eye));
-        const aim = sources.map((s) => fluidAimPoint(blockAt, eye, s, 'water')).find(Boolean);
-        await bot.equip(bucket, 'hand');
-        if (aim) await bot.lookAt(aim, true);
-        else await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+  const stepOutOfFire = async (dir: { x: number; z: number }) =>
+    runLease('fire', async () => {
+      onEvent({ reflex: 'fire', detail: 'standing in fire: stepping out' });
+      try {
+        try {
+          (bot as any).pathfinder?.setGoal?.(null);
+        } catch {
+          // no pathfinder
+        }
+        // A drawn bow walks at a fifth of the pace: the ninth live fight stood in the breath "stepping out" for 4 s with
+        // the fight's bow still drawn. Let it go first.
+        try {
+          bot.deactivateItem();
+        } catch {
+          // nothing in use
+        }
+        await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
+        bot.setControlState('forward', true);
+        const until = Date.now() + 800;
+        while (Date.now() < until && fireExit(blockAt, bot.entity.position)) await new Promise((r) => setTimeout(r, 50));
+      } finally {
+        bot.clearControlStates();
+      }
+    });
+  const putOut = async () =>
+    runLease('fire', async () => {
+      onEvent({ reflex: 'fire', detail: 'burning: putting it out with the water bucket' });
+      try {
+        const water = bot.inventory.items().find((i) => i.name === 'water_bucket');
+        if (!water) return;
+        await bot.equip(water, 'hand');
+        await bot.look(bot.entity.yaw, -Math.PI / 2, true);
         bot.activateItem();
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 400));
+        // Take the water back from the nearest source it can see: straight down took nothing once the water had run off,
+        // and stage 3 on seed 7 then had no water bucket to cast obsidian with.
+        const blockAt: FluidBlockAt = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
+        for (let tries = 0; tries < 3 && !bot.inventory.items().some((i) => i.name === 'water_bucket'); tries++) {
+          const bucket = bot.inventory.items().find((i) => i.name === 'bucket');
+          if (!bucket) break;
+          const eye = bot.entity.position.offset(0, 1.62, 0);
+          const sources = (bot.findBlocks({ matching: (b: any) => b.name === 'water' && (b.metadata ?? 0) === 0, maxDistance: 4, count: 8 }) as Vec3[]).sort((a, b) => a.distanceTo(eye) - b.distanceTo(eye));
+          const aim = sources.map((s) => fluidAimPoint(blockAt, eye, s, 'water')).find(Boolean);
+          await bot.equip(bucket, 'hand');
+          if (aim) await bot.lookAt(aim, true);
+          else await bot.look(bot.entity.yaw, -Math.PI / 2, true);
+          bot.activateItem();
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      } catch {
+        // the next tick tries again
+      } finally {
+        lastPutOut = Date.now();
       }
-    } catch {
-      // the next tick tries again
-    } finally {
-      lastPutOut = Date.now();
-      body.release('fire');
-      running = false;
-    }
-  };
+    });
   let lastPutOut = 0;
   /** Last seen positions of dragon fireballs, to tell where each is heading. */
   const fireballSeen = new Map<number, Vec3>();
   /** The dragon's last seen position, to tell where it is heading. */
   const dragonSeen: { pos: Vec3 | null } = { pos: null };
-  const sidestep = async (dir: { x: number; z: number }) => {
-    running = true;
-    body.takeover('breath');
-    onEvent({ reflex: 'breath', detail: 'dragon fireball heading this way: stepping aside' });
-    try {
+  const sidestep = async (dir: { x: number; z: number }) =>
+    runLease('breath', async () => {
+      onEvent({ reflex: 'breath', detail: 'dragon fireball heading this way: stepping aside' });
       try {
-        (bot as any).pathfinder?.setGoal?.(null);
-        bot.deactivateItem();
-      } catch {
-        // nothing to stop
-      }
-      const startPos = bot.entity.position.clone();
-      await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
-      bot.setControlState('forward', true);
-      bot.setControlState('sprint', true);
-      const until = Date.now() + 600;
-      while (Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 50));
-        const p = bot.entity.position;
-        if (Math.hypot(p.x - startPos.x, p.z - startPos.z) >= 2.6) break;
-        if ([0.6, 1.2, 1.8].some((s) => noFloorColumn(blockAt, p.x + dir.x * s, p.y, p.z + dir.z * s, 3))) {
-          if (bot.entity?.onGround && (bot.entity as any).velocity) {
-            (bot.entity as any).velocity.x = 0;
-            (bot.entity as any).velocity.z = 0;
-          }
-          break;
+        try {
+          (bot as any).pathfinder?.setGoal?.(null);
+          bot.deactivateItem();
+        } catch {
+          // nothing to stop
         }
-        bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
+        const startPos = bot.entity.position.clone();
+        await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
+        bot.setControlState('forward', true);
+        bot.setControlState('sprint', true);
+        const until = Date.now() + 600;
+        while (Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 50));
+          const p = bot.entity.position;
+          if (Math.hypot(p.x - startPos.x, p.z - startPos.z) >= 2.6) break;
+          if ([0.6, 1.2, 1.8].some((s) => noFloorColumn(blockAt, p.x + dir.x * s, p.y, p.z + dir.z * s, 3))) {
+            if (bot.entity?.onGround && (bot.entity as any).velocity) {
+              (bot.entity as any).velocity.x = 0;
+              (bot.entity as any).velocity.z = 0;
+            }
+            break;
+          }
+          bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
+        }
+      } finally {
+        bot.clearControlStates();
       }
-    } finally {
-      bot.clearControlStates();
-      body.release('breath');
-      running = false;
-    }
-  };
+    });
   /**
    * A ghast's fireball within 4.5 blocks is hit back the way it came: blocked on a shield, it still detonates at
    * the bot, craters netherrack rims and throws the bot (seed 7 fell off y=72 to y=38 after blocking one).
@@ -564,148 +567,140 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     }
   };
   const blockGhast = async (ghast: any) => {
-    running = true;
-    body.takeover('breath');
-    onEvent({ reflex: 'breath', detail: 'ghast charging a fireball: shield up facing it' });
-    let dodged: { x: number; z: number; ball: any } | null = null;
-    try {
+    const dodged = await runLease('breath', async () => {
+      onEvent({ reflex: 'breath', detail: 'ghast charging a fireball: shield up facing it' });
+      let dodge: { x: number; z: number; ball: any } | null = null;
       try {
-        (bot as any).pathfinder?.setGoal?.(null);
-      } catch {
-        // nothing to stop
-      }
-      bot.clearControlStates();
-      // Beside a drop, a step away from it first: a blocked fireball still explodes at the bot and throws it, and seed 7
-      // went off the same rim into the lava sea that way with the shield up.
-      await stepOffRim();
-      const rimNow = bot.entity.position.floored();
-      if (besideDrop(bot, rimNow)) {
-        const dodge = pickGhastRimDodge(blockAt, rimNow, ghast.position);
-        if (dodge) {
-          onEvent({ reflex: 'breath', detail: `ghast rim dodge: moving to ${dodge.x} ${dodge.y} ${dodge.z}` });
-          await bot.lookAt(new Vec3(dodge.x + 0.5, dodge.y + 1.6, dodge.z + 0.5), true).catch(() => undefined);
-          bot.setControlState('sneak', true);
-          bot.setControlState('forward', true);
-          const untilMove = Date.now() + 550;
-          while (Date.now() < untilMove && bot.entity.position.floored().distanceTo(new Vec3(dodge.x, dodge.y, dodge.z)) > 0) {
-            await new Promise((r) => setTimeout(r, 50));
+        try {
+          (bot as any).pathfinder?.setGoal?.(null);
+        } catch {
+          // nothing to stop
+        }
+        bot.clearControlStates();
+        // Beside a drop, a step away from it first: a blocked fireball still explodes at the bot and throws it, and seed 7
+        // went off the same rim into the lava sea that way with the shield up.
+        await stepOffRim();
+        const rimNow = bot.entity.position.floored();
+        if (besideDrop(bot, rimNow)) {
+          const rimDodge = pickGhastRimDodge(blockAt, rimNow, ghast.position);
+          if (rimDodge) {
+            onEvent({ reflex: 'breath', detail: `ghast rim dodge: moving to ${rimDodge.x} ${rimDodge.y} ${rimDodge.z}` });
+            await bot.lookAt(new Vec3(rimDodge.x + 0.5, rimDodge.y + 1.6, rimDodge.z + 0.5), true).catch(() => undefined);
+            bot.setControlState('sneak', true);
+            bot.setControlState('forward', true);
+            const untilMove = Date.now() + 550;
+            while (Date.now() < untilMove && bot.entity.position.floored().distanceTo(new Vec3(rimDodge.x, rimDodge.y, rimDodge.z)) > 0) {
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            bot.clearControlStates();
           }
-          bot.clearControlStates();
-        }
-        if (besideDrop(bot, bot.entity.position.floored())) {
-          bot.setControlState('sneak', true);
-          const cover = pickGhastCoverCell(blockAt, bot.entity.position.floored(), ghast.position);
-          const BLAST_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'blackstone', 'basalt', 'stone', 'andesite', 'diorite', 'granite', 'netherrack'];
-          const blockItem = BLAST_BLOCKS.map((n) => bot.inventory.items().find((i: any) => i.name === n)).find(Boolean);
-          const anchor = cover ? bot.blockAt(new Vec3(cover.anchor.x, cover.anchor.y, cover.anchor.z)) : null;
-          if (cover && blockItem && anchor) {
-            try {
-              onEvent({ reflex: 'breath', detail: `ghast rim cover: placing ${blockItem.name} at ${cover.target.x} ${cover.target.y} ${cover.target.z}` });
-              await bot.equip(blockItem, 'hand');
-              await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 350).catch(() => undefined);
-            } catch { /* keep shielding */ }
+          if (besideDrop(bot, bot.entity.position.floored())) {
+            bot.setControlState('sneak', true);
+            const cover = pickGhastCoverCell(blockAt, bot.entity.position.floored(), ghast.position);
+            const BLAST_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'blackstone', 'basalt', 'stone', 'andesite', 'diorite', 'granite', 'netherrack'];
+            const blockItem = BLAST_BLOCKS.map((n) => bot.inventory.items().find((i: any) => i.name === n)).find(Boolean);
+            const anchor = cover ? bot.blockAt(new Vec3(cover.anchor.x, cover.anchor.y, cover.anchor.z)) : null;
+            if (cover && blockItem && anchor) {
+              try {
+                onEvent({ reflex: 'breath', detail: `ghast rim cover: placing ${blockItem.name} at ${cover.target.x} ${cover.target.y} ${cover.target.z}` });
+                await bot.equip(blockItem, 'hand');
+                await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 350).catch(() => undefined);
+              } catch { /* keep shielding */ }
+            }
           }
         }
-      }
-      await bot.lookAt(ghast.position.offset(0, 2, 0), true);
-      bot.activateItem(true);
-      const until = Date.now() + 1500;
-      let quietSince = 0;
-      while (Date.now() < until) {
-        const inc = incomingFireball(bot, fireballSeen);
-        if (inc && (inc.x !== 0 || inc.z !== 0)) {
-          dodged = inc;
-          break;
+        await bot.lookAt(ghast.position.offset(0, 2, 0), true);
+        bot.activateItem(true);
+        const until = Date.now() + 1500;
+        let quietSince = 0;
+        while (Date.now() < until) {
+          const inc = incomingFireball(bot, fireballSeen);
+          if (inc && (inc.x !== 0 || inc.z !== 0)) {
+            dodge = inc;
+            break;
+          }
+          const ball = (Object.values(bot.entities) as any[]).filter((e) => e?.name === 'fireball' && e.position && e.position.distanceTo(bot.entity.position) < 30).sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
+          if (ball && (await deflect(ball))) continue;
+          if (ball && ball.position.distanceTo(bot.entity.position) > 8) {
+            await bot.lookAt(ball.position, true).catch(() => undefined);
+          } else if (!ball) {
+            await bot.lookAt(ghast.position.offset(0, 2, 0), true).catch(() => undefined);
+          }
+          // Down again once the ghast has stopped charging and no fireball is near, for a moment.
+          if (!ball && !isCharging(ghast)) {
+            if (!quietSince) quietSince = Date.now();
+            if (Date.now() - quietSince > 400) break;
+          } else quietSince = 0;
+          await new Promise((r) => setTimeout(r, 25));
         }
-        const ball = (Object.values(bot.entities) as any[]).filter((e) => e?.name === 'fireball' && e.position && e.position.distanceTo(bot.entity.position) < 30).sort((a, b) => a.position.distanceTo(bot.entity.position) - b.position.distanceTo(bot.entity.position))[0];
-        if (ball && (await deflect(ball))) continue;
-        if (ball && ball.position.distanceTo(bot.entity.position) > 8) {
-          await bot.lookAt(ball.position, true).catch(() => undefined);
-        } else if (!ball) {
-          await bot.lookAt(ghast.position.offset(0, 2, 0), true).catch(() => undefined);
+      } finally {
+        try {
+          bot.deactivateItem();
+        } catch {
+          // already down
         }
-        // Down again once the ghast has stopped charging and no fireball is near, for a moment.
-        if (!ball && !isCharging(ghast)) {
-          if (!quietSince) quietSince = Date.now();
-          if (Date.now() - quietSince > 400) break;
-        } else quietSince = 0;
-        await new Promise((r) => setTimeout(r, 25));
+        bot.clearControlStates();
       }
-    } finally {
-      try {
-        bot.deactivateItem();
-      } catch {
-        // already down
-      }
-      bot.clearControlStates();
-      body.release('breath');
-      running = false;
-    }
+      return dodge;
+    });
     if (dodged) return sidestep(dodged);
   };
   const blockFireball = async (ball: any) => {
-    running = true;
-    body.takeover('breath');
-    onEvent({ reflex: 'breath', detail: 'ghast fireball heading this way: blocking it with the shield' });
-    let dodged: { x: number; z: number; ball: any } | null = null;
-    try {
+    const dodged = await runLease('breath', async () => {
+      onEvent({ reflex: 'breath', detail: 'ghast fireball heading this way: blocking it with the shield' });
+      let dodge: { x: number; z: number; ball: any } | null = null;
       try {
-        (bot as any).pathfinder?.setGoal?.(null);
-      } catch {
-        // nothing to stop
-      }
-      bot.clearControlStates();
-      // Do not burn 650ms walking stepOffRim once a fireball is already in flight: face & deflect/shield immediately (seed 7 y=75 crater).
-      if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
-      await bot.lookAt(ball.position, true);
-      bot.activateItem(true);
-      const until = Date.now() + 2000;
-      while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
-        const inc = incomingFireball(bot, fireballSeen);
-        if (inc && (inc.x !== 0 || inc.z !== 0)) {
-          dodged = inc;
-          break;
+        try {
+          (bot as any).pathfinder?.setGoal?.(null);
+        } catch {
+          // nothing to stop
         }
-        if (await deflect(ball)) continue;
-        if (ball.position.distanceTo(bot.entity.position) > 4.5) {
-          await bot.lookAt(ball.position, true).catch(() => undefined);
+        bot.clearControlStates();
+        // Do not burn 650ms walking stepOffRim once a fireball is already in flight: face & deflect/shield immediately (seed 7 y=75 crater).
+        if (besideDrop(bot, bot.entity.position.floored())) bot.setControlState('sneak', true);
+        await bot.lookAt(ball.position, true);
+        bot.activateItem(true);
+        const until = Date.now() + 2000;
+        while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
+          const inc = incomingFireball(bot, fireballSeen);
+          if (inc && (inc.x !== 0 || inc.z !== 0)) {
+            dodge = inc;
+            break;
+          }
+          if (await deflect(ball)) continue;
+          if (ball.position.distanceTo(bot.entity.position) > 4.5) {
+            await bot.lookAt(ball.position, true).catch(() => undefined);
+          }
+          await new Promise((r) => setTimeout(r, 20));
         }
-        await new Promise((r) => setTimeout(r, 20));
+        if (!dodge) await new Promise((r) => setTimeout(r, 250));
+      } finally {
+        try {
+          bot.deactivateItem();
+        } catch {
+          // already down
+        }
+        bot.clearControlStates();
       }
-      if (!dodged) await new Promise((r) => setTimeout(r, 250));
-    } finally {
-      try {
-        bot.deactivateItem();
-      } catch {
-        // already down
-      }
-      bot.clearControlStates();
-      body.release('breath');
-      running = false;
-    }
+      return dodge;
+    });
     if (dodged) return sidestep(dodged);
   };
   // Fire in the bot's own cells goes out with a punch. Stepping out needs a free cell beside it, and stage 4 on seed
   // 20261109 burned to death in a pocket it had dug, with fire in it and no free cell around.
-  const punchOut = async (b: any) => {
-    running = true;
-    body.takeover('fire');
-    onEvent({ reflex: 'fire', detail: `standing in fire: punching it out at ${b.position}` });
-    try {
+  const punchOut = async (b: any) =>
+    runLease('fire', async () => {
+      onEvent({ reflex: 'fire', detail: `standing in fire: punching it out at ${b.position}` });
       try {
         (bot as any).pathfinder?.setGoal?.(null);
       } catch {
         // no pathfinder
       }
-      await Promise.race([body.runAsReflex(() => bot.dig(b, true)).catch(() => undefined), new Promise((r) => setTimeout(r, 600))]);
-    } finally {
-      body.release('fire');
-      running = false;
-    }
-  };
+      await Promise.race([bot.dig(b, true).catch(() => undefined), new Promise((r) => setTimeout(r, 600))]);
+    });
   const onTick = async () => {
     if (running || !bot.entity) return;
-    if (/^(lava|void|drowning|fall)$/.test(body.reason ?? '')) return;
+    if (!canPreemptReflex(body.reason, 'fire') || body.reason === 'drowning') return;
     const p = bot.entity.position;
     // In lava the lava reflex climbs out; pouring water or punching fire there only kept it from doing so.
     if ([bot.blockAt(p), bot.blockAt(p.offset(0, 1, 0))].some((b: any) => b?.name === 'lava')) return;
@@ -724,17 +719,15 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       if (shouldStepOffRimNow(dimension.includes('nether'), Date.now() - lastRimStep, rangedNear(bot), body.reason, bot.health ?? 20, body.activeSkill)) {
         lastRimStep = Date.now();
         if (offRimCell()) {
-          running = true;
-          body.takeover('breath');
-          try {
-            (bot as any).pathfinder?.setGoal?.(null);
-            await stepOffRim();
-          } finally {
-            bot.clearControlStates();
-            lastRimStep = Date.now();
-            body.release('breath');
-            running = false;
-          }
+          await runLease('breath', async () => {
+            try {
+              (bot as any).pathfinder?.setGoal?.(null);
+              await stepOffRim();
+            } finally {
+              bot.clearControlStates();
+              lastRimStep = Date.now();
+            }
+          });
           return;
         }
       }
@@ -772,47 +765,45 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     if (!h) return;
     const dir = escapeHeading(blockAt, me, h.pos);
     if (!dir) return;
-    running = true;
-    body.takeover('breath');
-    onEvent({ reflex: 'breath', detail: `${h.kind === 'cloud' ? 'in dragon breath' : 'dragon fireball coming'}: stepping out` });
-    try {
+    await runLease('breath', async () => {
+      onEvent({ reflex: 'breath', detail: `${h.kind === 'cloud' ? 'in dragon breath' : 'dragon fireball coming'}: stepping out` });
       try {
-        (bot as any).pathfinder?.setGoal?.(null);
-      } catch {
-        // no pathfinder
+        try {
+          (bot as any).pathfinder?.setGoal?.(null);
+        } catch {
+          // no pathfinder
+        }
+        // A drawn bow walks at a fifth of the pace: the ninth live fight stood in the breath "stepping out" for 4 s with
+        // the fight's bow still drawn. Let it go first.
+        try {
+          bot.deactivateItem();
+        } catch {
+          // nothing in use
+        }
+        await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
+        bot.setControlState('forward', true);
+        bot.setControlState('sprint', true);
+        const from = bot.entity.position.clone();
+        const until = Date.now() + 1500;
+        while (Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 100));
+          // Out of a dip: jump the step rather than walk into it.
+          bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
+          const p = bot.entity.position;
+          if (!hazardAt(p, hazardsOf(bot))) break;
+          if (noFloorColumn(blockAt, p.x + dir.x, p.y, p.z + dir.z)) break; // the edge: stop rather than fall
+        }
+        // Walled in (a dip beside a tower): a cloud is a thin layer on the ground, so two blocks up is out of it. A live
+        // fight stood 12 s "stepping out" against a tower and died in the breath.
+        bot.clearControlStates();
+        if (bot.entity.position.distanceTo(from) < 0.8 && h.kind === 'cloud' && hazardAt(bot.entity.position, hazardsOf(bot))) {
+          onEvent({ reflex: 'breath', detail: 'could not walk out of the breath: pillaring up out of it' });
+          await techniquePillarUp(bot, 2).catch(() => undefined);
+        }
+      } finally {
+        bot.clearControlStates();
       }
-      // A drawn bow walks at a fifth of the pace: the ninth live fight stood in the breath "stepping out" for 4 s with
-      // the fight's bow still drawn. Let it go first.
-      try {
-        bot.deactivateItem();
-      } catch {
-        // nothing in use
-      }
-      await bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
-      bot.setControlState('forward', true);
-      bot.setControlState('sprint', true);
-      const from = bot.entity.position.clone();
-      const until = Date.now() + 1500;
-      while (Date.now() < until) {
-        await new Promise((r) => setTimeout(r, 100));
-        // Out of a dip: jump the step rather than walk into it.
-        bot.setControlState('jump', (bot.entity as any).isCollidedHorizontally === true);
-        const p = bot.entity.position;
-        if (!hazardAt(p, hazardsOf(bot))) break;
-        if (noFloorColumn(blockAt, p.x + dir.x, p.y, p.z + dir.z)) break; // the edge: stop rather than fall
-      }
-      // Walled in (a dip beside a tower): a cloud is a thin layer on the ground, so two blocks up is out of it. A live
-      // fight stood 12 s "stepping out" against a tower and died in the breath.
-      bot.clearControlStates();
-      if (bot.entity.position.distanceTo(from) < 0.8 && h.kind === 'cloud' && hazardAt(bot.entity.position, hazardsOf(bot))) {
-        onEvent({ reflex: 'breath', detail: 'could not walk out of the breath: pillaring up out of it' });
-        await body.runAsReflex(() => techniquePillarUp(bot, 2)).catch(() => undefined);
-      }
-    } finally {
-      bot.clearControlStates();
-      body.release('breath');
-      running = false;
-    }
+    });
   };
   const tick = () => {
     void onTick();

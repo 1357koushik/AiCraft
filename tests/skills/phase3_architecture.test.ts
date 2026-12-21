@@ -1,4 +1,5 @@
 import { describe, expect, it, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   canPreemptReflex,
   ReflexSignals,
@@ -65,6 +66,26 @@ describe('reflex priority state machine with hysteresis', () => {
     expect(canPreemptReflex('lava', 'fight')).toBe(false);
     fsm.release('lava');
     expect(fsm.state).toBe('idle');
+  });
+
+  it('wires ReflexStateMachine.step live in guard.ts and routes emergency guards through preemption and runAsReflex', () => {
+    const guardSrc = readFileSync('src/reflexes/guard.ts', 'utf8');
+    expect(guardSrc).toMatch(/fsm\.step\(/);
+    expect(guardSrc).toMatch(/canPreemptReflex\(body\.reason,/);
+    expect(guardSrc).toMatch(/fsmStep\.next === 'drowning'/);
+    expect(guardSrc).toMatch(/fsmStep\.next === 'flee'/);
+    expect(guardSrc).toMatch(/fsmStep\.next === 'eat'/);
+
+    for (const file of ['src/reflexes/breath_guard.ts', 'src/reflexes/fall_guard.ts', 'src/reflexes/void_guard.ts']) {
+      const src = readFileSync(file, 'utf8');
+      expect(src, `${file} must check canPreemptReflex`).toMatch(/canPreemptReflex\(body\.reason,/);
+      expect(src, `${file} must wrap actions in body.runAsReflex`).toMatch(/body\.runAsReflex\(/);
+    }
+
+    expect(canPreemptReflex('void', 'fall')).toBe(false);
+    expect(canPreemptReflex('fall', 'breath')).toBe(false);
+    expect(canPreemptReflex('fire', 'lava')).toBe(true);
+    expect(canPreemptReflex('eat', 'void')).toBe(true);
   });
 });
 
