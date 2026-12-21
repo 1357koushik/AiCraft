@@ -149,7 +149,7 @@ export function evaluateHeartbeat(
     }
   }
   if (sample.navBlocks && sample.navBlocks.length > 0) {
-    const waste = evaluateConstructionWaste(sample.navBlocks);
+    const waste = evaluateConstructionWaste(sample.navBlocks, {}, nowMs);
     if (waste.wastedConstruction || waste.multiDirBridge) {
       return {
         trigger: 'construction',
@@ -302,12 +302,8 @@ export function detectIntentionalExclusion(input: {
   if (input.activeStep?.skill === 'shelter' && input.activeStep.args?.until === 'morning') {
     return 'sleep';
   }
-  if (
-    input.bodyOwner === 'fight' ||
-    input.bodyOwner === 'flee' ||
-    input.skillStack.includes('fight_dragon') ||
-    input.skillStack.includes('hunt')
-  ) {
+  // Only suppress during active short-lived combat reflexes, never for the entire duration of `hunt` or `fight_dragon`.
+  if (input.bodyOwner === 'fight' || input.bodyOwner === 'flee') {
     return 'combat';
   }
   return null;

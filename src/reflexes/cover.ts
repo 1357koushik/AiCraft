@@ -1,5 +1,6 @@
 import type { Bot } from 'mineflayer';
 import { Vec3 } from 'vec3';
+import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 import { bagCounts } from '../skills/store.js';
 import { pickBridgeBlock } from '../skills/void_bridge.js';
 
@@ -53,7 +54,7 @@ export async function takeCover(bot: Bot, attacker: { position: Vec3 }): Promise
     try {
       await bot.equip(item, 'hand');
       // Bounded: placeBlock waits for a block update that may never come, and the reflex held the body all that time.
-      await Promise.race([bot.placeBlock(below, new Vec3(0, 1, 0)), new Promise((r) => setTimeout(r, 1500))]);
+      await placeBlockWithTimeout(bot, below, new Vec3(0, 1, 0), 1500);
     } catch {
       // the world decides below
     }

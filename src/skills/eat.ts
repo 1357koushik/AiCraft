@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Bot } from 'mineflayer';
 import { Precondition, SkillDefinition, SkillOutcome } from './contract.js';
 import { equipItem } from './equip.js';
+import { consumeWithTimeout } from '../utils/bot_timeout.js';
 import { settleInventory } from '../actions/reliable_craft.js';
 
 /**
@@ -80,7 +81,7 @@ export const eatSkill: SkillDefinition<EatArgs> = {
     if (ctx.signal.aborted) return { status: 'interrupted', cause: 'interrupted', message: 'Cancelled before eating.', evidence };
 
     let consumeError: string | null = null;
-    const eating = (bot.consume() as Promise<void>).then(
+    const eating = consumeWithTimeout(bot).then(
       () => undefined,
       (e: Error) => {
         consumeError = e.message;

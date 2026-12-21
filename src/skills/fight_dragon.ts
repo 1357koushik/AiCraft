@@ -10,6 +10,7 @@ import { goToSkill, travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { sleep } from './world.js';
+import { consumeWithTimeout } from '../utils/bot_timeout.js';
 
 /**
  * fight_dragon: End combat skill that bridges void gaps from the obsidian spawn platform toward (0, y, 0),
@@ -170,11 +171,28 @@ async function retreatAndHeal(ctx: SkillContext, from: Vec3, evidence: string[])
     while (Date.now() < until && !ctx.signal.aborted && !dropAhead(bot, away.x, away.z)) await sleep(100);
     bot.clearControlStates();
   }
-  const food = bot.inventory.items().find((i) => i.name === 'enchanted_golden_apple' || i.name === 'golden_apple') ?? bot.inventory.items().find((i) => i.name === 'cooked_beef' || i.name === 'bread');
+  const DRAGON_FOOD_PRIORITY = [
+    'enchanted_golden_apple',
+    'golden_apple',
+    'golden_carrot',
+    'cooked_beef',
+    'cooked_porkchop',
+    'cooked_mutton',
+    'cooked_salmon',
+    'cooked_chicken',
+    'cooked_rabbit',
+    'cooked_cod',
+    'baked_potato',
+    'bread',
+    'pumpkin_pie',
+    'mushroom_stew',
+    'apple',
+  ];
+  const food = DRAGON_FOOD_PRIORITY.map((n) => bot.inventory.items().find((i) => i.name === n)).find(Boolean);
   if (food) {
     try {
       await bot.equip(food, 'hand');
-      await bot.consume();
+      await consumeWithTimeout(bot);
       evidence.push(`backed off the perched dragon at ${bot.health.toFixed(0)} health and ate ${food.name}`);
     } catch {
       // full, or interrupted: go on
@@ -533,7 +551,7 @@ export const fightDragonSkill: SkillDefinition<DragonArgs> = {
         if (apple) {
           try {
             await bot.equip(apple, 'hand');
-            await bot.consume();
+            await consumeWithTimeout(bot);
             lastApple = Date.now();
             evidence.push(`ate ${apple.name} at ${bot.health.toFixed(0)} health`);
             ctx.log(`[fight_dragon] ate ${apple.name}`);

@@ -16,6 +16,7 @@ import { ARCHERS as COVER_FROM, hasCoverSupport, takeCover } from './cover.js';
 import { isCharging } from './breath_guard.js';
 import { hasLineOfSight, meleeStrike, threatRank, meleeAimPoint } from './combat.js';
 import { canPreemptReflex, ReflexStateMachine } from './state_machine.js';
+import { consumeWithTimeout as sharedConsumeWithTimeout, placeBlockWithTimeout } from '../utils/bot_timeout.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
 
@@ -804,19 +805,10 @@ function inBreath(bot: Bot): boolean {
 
 /** Bounds `bot.consume()` so a mid-bite item deactivation never deadlocks `withInventoryLock`. */
 async function consumeWithTimeout(bot: Bot, timeoutMs = 2400): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
   try {
-    await Promise.race([
-      bot.consume().catch(() => undefined),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(() => {
-          try { bot.deactivateItem(); } catch { /* ignore */ }
-          resolve();
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
+    await sharedConsumeWithTimeout(bot, timeoutMs);
+  } catch {
+    try { bot.deactivateItem(); } catch { /* ignore */ }
   }
 }
 
@@ -1106,7 +1098,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             if (item && anchor) {
               try {
                 await bot.equip(item, 'hand');
-                await Promise.race([bot.placeBlock(anchor, new Vec3(0, 1, 0)).catch(() => undefined), sleep(350)]);
+                await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 350).catch(() => undefined);
               } catch { /* ignore placement error */ }
             }
           }
@@ -1181,7 +1173,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             await bot.equip(placeItem, 'hand').catch(() => undefined);
             bot.setControlState('jump', true);
             await sleep(160);
-            await Promise.race([bot.placeBlock(baseBlock, new Vec3(0, 1, 0)).catch(() => undefined), sleep(350)]);
+            await placeBlockWithTimeout(bot, baseBlock, new Vec3(0, 1, 0), 350).catch(() => undefined);
             bot.setControlState('jump', false);
           } else {
             await sleep(1500);

@@ -81,6 +81,19 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(res.unnecessaryBridging).toBe(false);
   });
 
+  it('anchors window evaluation to nowMs so stale historical bridge blocks expire live', () => {
+    const start = Date.parse('2026-12-21T08:00:00.000Z');
+    const oldPlus = makePlusBridge(start);
+    // Without nowMs (offline audit), historical cluster is detected.
+    expect(evaluateConstructionWaste(oldPlus).multiDirBridge).toBe(true);
+    // With nowMs 10 minutes later (live watchdog), stale blocks no longer trigger.
+    const stale = evaluateConstructionWaste(oldPlus, {}, start + 600_000);
+    expect(stale.multiDirBridge).toBe(false);
+    expect(stale.wastedConstruction).toBe(false);
+    expect(stale.unnecessaryBridging).toBe(false);
+    expect(stale.recentBlockCount).toBe(0);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);

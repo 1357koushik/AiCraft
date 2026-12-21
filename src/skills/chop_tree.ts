@@ -9,6 +9,7 @@ import { Precondition, ProgressWatchdog, SkillContext, SkillDefinition, SkillOut
 import { pickUpDrops } from './collect_drops.js';
 import { craftSkill } from './craft.js';
 import { equipFastest } from './dig_stairs.js';
+import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 import { DIG_REACH, GoalReachBlock, canHold, countItems, eyeDistance, goTo, posKey, sleep, stopOnAbort, stopPathfinder, stripNs } from './world.js';
 
 /**
@@ -266,7 +267,7 @@ async function pillarOnce(ctx: SkillContext): Promise<Vec3 | null> {
       return null;
     }
     try {
-      await bot.placeBlock(ground, new Vec3(0, 1, 0));
+      await placeBlockWithTimeout(bot, ground, new Vec3(0, 1, 0));
     } catch {
       // Mineflayer can time out even when the block went down; the world check below decides.
     }

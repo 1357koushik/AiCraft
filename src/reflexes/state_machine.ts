@@ -7,7 +7,12 @@
  */
 
 export type ReflexState =
+  | 'void'
+  | 'fall'
+  | 'ledge'
   | 'lava'
+  | 'fire'
+  | 'breath'
   | 'drowning'
   | 'explosive'
   | 'flee'
@@ -19,7 +24,12 @@ export type ReflexState =
   | 'idle';
 
 export const REFLEX_PRIORITY: Record<ReflexState, number> = {
+  void: 120,
+  fall: 115,
+  ledge: 110,
   lava: 100,
+  fire: 95,
+  breath: 92,
   drowning: 90,
   explosive: 80,
   flee: 70,

@@ -16,7 +16,21 @@
         "bestEffort": true,
         "onlyIf": {
           "dimension": "the_nether",
-          "night": true
+          "night": true,
+          "anyOf": [
+            {
+              "healthBelow": 16
+            },
+            {
+              "lacks": "shield"
+            },
+            {
+              "lacks": "golden_helmet"
+            },
+            {
+              "mealsBelow": 10
+            }
+          ]
         }
       },
       {
@@ -25,7 +39,21 @@
           "action": "enter_nether"
         },
         "onlyIf": {
-          "dimension": "the_nether"
+          "dimension": "the_nether",
+          "anyOf": [
+            {
+              "healthBelow": 16
+            },
+            {
+              "lacks": "shield"
+            },
+            {
+              "lacks": "golden_helmet"
+            },
+            {
+              "mealsBelow": 10
+            }
+          ]
         }
       },
       {
@@ -119,7 +147,7 @@
         "skill": "obtain",
         "args": {
           "item": "ender_pearl",
-          "count": 12
+          "count": 14
         }
       },
       {
@@ -132,10 +160,10 @@
   },
   "expect": {
     "inventory": {
-      "ender_pearl": ">=12"
+      "ender_pearl": ">=14"
     },
     "stats": {
-      "picked_up:ender_pearl": ">=12"
+      "picked_up:ender_pearl": ">=14"
     },
     "maxDeaths": 0,
     "dimension": "minecraft:overworld"

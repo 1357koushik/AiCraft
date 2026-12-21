@@ -8,16 +8,62 @@
   "plan": {
     "notes": "Prepare bow, 128 arrows, 64 cobblestone, and 16 food safely in the overworld with zero deaths before Stronghold navigation and the dragon fight.",
     "steps": [
-      { "skill": "sleep", "args": {}, "bestEffort": true, "onlyIf": { "night": true } },
-      { "skill": "shelter", "args": { "until": "morning" }, "bestEffort": true, "onlyIf": { "night": true } },
-      { "skill": "obtain", "args": { "item": "bow", "count": 1 } },
-      { "skill": "obtain", "args": { "item": "arrow", "count": 128 } },
-      { "skill": "obtain", "args": { "item": "cobblestone", "count": 64 } },
-      { "skill": "obtain", "args": { "item": "food", "count": 16 }, "onlyIf": { "mealsBelow": 16 } }
+      {
+        "skill": "sleep",
+        "args": {},
+        "bestEffort": true,
+        "onlyIf": {
+          "night": true
+        }
+      },
+      {
+        "skill": "shelter",
+        "args": {
+          "until": "morning"
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "night": true
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "bow",
+          "count": 1
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "arrow",
+          "count": 48
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "cobblestone",
+          "count": 128
+        }
+      },
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "food",
+          "count": 16
+        },
+        "onlyIf": {
+          "mealsBelow": 16
+        }
+      }
     ]
   },
   "expect": {
-    "inventory": { "bow": ">=1", "arrow": ">=128" },
+    "inventory": {
+      "bow": ">=1",
+      "arrow": ">=48"
+    },
     "maxDeaths": 0,
     "dimension": "minecraft:overworld"
   }

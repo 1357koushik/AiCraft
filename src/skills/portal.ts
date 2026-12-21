@@ -9,6 +9,7 @@ import { travel } from './go_to.js';
 import { placeSkill } from './place.js';
 import { bagCounts } from './store.js';
 import { setAllowPortal, sleep } from './world.js';
+import { activateBlockWithTimeout } from '../utils/bot_timeout.js';
 import { shelterSkill } from './shelter.js';
 import { trySleepThroughNight, stageRespawnBed } from './sleep.js';
 import { getTrackedStations } from './station_tracker.js';
@@ -219,7 +220,7 @@ async function relightFrame(ctx: SkillContext, at: { x: number; y: number; z: nu
     const b = bot.blockAt(f);
     if (!b) continue;
     await bot.lookAt(f.offset(0.5, 1, 0.5), true);
-    await bot.activateBlock(b).catch(() => undefined);
+    await activateBlockWithTimeout(bot, b).catch(() => undefined);
     await sleep(400);
     if (findBlockNamed(bot, 'nether_portal', 8)) return `the portal was gone: lit its frame again on the obsidian at ${f.x} ${f.y} ${f.z}`;
   }
@@ -368,7 +369,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
           await travel(ctx, floorObs.position.x, floorObs.position.y + 1, floorObs.position.z, 2);
         }
         await bot.lookAt(floorObs.position.offset(0.5, 1, 0.5), true);
-        await bot.activateBlock(floorObs, new Vec3(0, 1, 0)).catch(() => undefined);
+        await activateBlockWithTimeout(bot, floorObs, undefined, new Vec3(0, 1, 0)).catch(() => undefined);
         for (let w = 0; w < 4 && !lit; w++) {
           await sleep(200);
           lit = isLit();
@@ -398,7 +399,7 @@ export const portalSkill: SkillDefinition<PortalArgs> = {
         }
         await travel(ctx, p.x, p.y + 1, p.z, 2.5);
         if (await equipItem(bot, 'ender_eye', 'hand')) break;
-        await bot.activateBlock(b).catch(() => undefined);
+        await activateBlockWithTimeout(bot, b).catch(() => undefined);
         await sleep(200);
         if (bot.blockAt(p)?.getProperties?.()?.eye === true) filled++;
       }

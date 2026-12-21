@@ -56,6 +56,12 @@ describe('spatial-loop detector and watchdog abort', () => {
     withGain[withGain.length - 1].items = { iron_sword: 1, blaze_rod: 1 };
     expect(evaluateSpatialWindow(withGain)?.looped).toBe(false);
 
+    // Incidental junk items must NOT suppress loop detection unless explicitly targeted.
+    const withJunk = makeCircleLoop(start, 17, 6);
+    withJunk[withJunk.length - 1].items = { iron_sword: 1, netherrack: 5, dirt: 3, rotten_flesh: 1 };
+    expect(evaluateSpatialWindow(withJunk)?.looped).toBe(true);
+    expect(evaluateSpatialWindow(withJunk, {}, { targetItem: 'netherrack' })?.looped).toBe(false);
+
     expect(evaluateSpatialWindow(makeCircleLoop(start, 17, 6), {}, { excluded: true })?.looped).toBe(false);
     expect(evaluateSpatialWindow(makeCircleLoop(start, 17, 6), {}, { stepProgress: true })?.looped).toBe(false);
   });

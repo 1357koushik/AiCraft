@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = process.cwd();
@@ -330,31 +330,40 @@ describe('gameplay invariant audits', () => {
     }
   });
 
-  it('uses centralized bot_timeout wrappers for blocking Mineflayer calls in core skills', async () => {
+  it('scans all src/skills and src/reflexes files for raw unguarded bot.placeBlock/mount/consume/activateBlock calls', async () => {
     const { BotTimeoutError, withTimeout } = await import('../../src/utils/bot_timeout.js');
     await expect(withTimeout('placeBlock', new Promise(() => undefined), 20, 'test')).rejects.toBeInstanceOf(BotTimeoutError);
 
-    const files = [
-      'src/skills/place.ts',
-      'src/skills/use_station.ts',
-      'src/skills/shelter.ts',
-      'src/skills/sleep.ts',
-      'src/skills/boat.ts',
-      'src/skills/equip.ts',
-    ];
-    for (const rel of files) {
-      const src = read(rel);
-      expect(src, `${rel} should import bot_timeout.js`).toMatch(/from '\.\.\/utils\/bot_timeout\.js'/);
-    }
-    const missing: string[] = [];
-    for (const rel of files) {
-      const src = read(rel);
-      const re = /bot\.(placeBlock|mount)\(/g;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(src))) {
-        missing.push(`${rel}: raw ${m[0]}`);
+    const scanDirs = ['src/skills', 'src/reflexes'];
+    const rawMissing: string[] = [];
+    for (const dir of scanDirs) {
+      for (const name of readdirSync(join(root, dir))) {
+        if (!name.endsWith('.ts')) continue;
+        const rel = `${dir}/${name}`;
+        const lines = read(rel).split(/\r?\n/);
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue;
+          if (/typeof\s+bot\.(placeBlock|mount|consume|activateBlock)\b/.test(line)) continue;
+          if (/\bbot\.(placeBlock|mount|consume|activateBlock)\s*\(/.test(line)) {
+            rawMissing.push(`${rel}:${i + 1}: ${line.trim()}`);
+          }
+        }
       }
     }
-    expect(missing, `Raw un-wrapped blocking Mineflayer calls:\n${missing.join('\n')}`).toEqual([]);
+    expect(rawMissing, `Raw unguarded Mineflayer calls found across src/skills & src/reflexes:\n${rawMissing.join('\n')}`).toEqual([]);
+  });
+
+  it('never allows eat or fight to preempt void, fall, ledge, fire, or breath reflexes', async () => {
+    const { canPreemptReflex, ReflexStateMachine } = await import('../../src/reflexes/state_machine.js');
+    for (const emergency of ['void', 'fall', 'ledge', 'fire', 'breath'] as const) {
+      expect(canPreemptReflex(emergency, 'eat'), `eat must not preempt ${emergency}`).toBe(false);
+      expect(canPreemptReflex(emergency, 'fight'), `fight must not preempt ${emergency}`).toBe(false);
+      const fsm = new ReflexStateMachine();
+      expect(fsm.tryAcquire(emergency)).toBe(true);
+      expect(fsm.tryAcquire('eat')).toBe(false);
+      expect(fsm.tryAcquire('fight')).toBe(false);
+      expect(fsm.state).toBe(emergency);
+    }
   });
 });

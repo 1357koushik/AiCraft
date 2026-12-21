@@ -72,6 +72,7 @@ function cardinalDir(dx: number, dz: number): 'N' | 'S' | 'E' | 'W' | null {
 export function evaluateConstructionWaste(
   navBlocks: readonly NavBlockEvent[],
   config: ConstructionWasteConfig = {},
+  nowMs?: number,
 ): ConstructionWasteResult {
   const cfg = { ...DEFAULT_CONSTRUCTION_WASTE_CONFIG, ...config };
   const reasons: string[] = [];
@@ -90,9 +91,13 @@ export function evaluateConstructionWaste(
   }
 
   const latest = navBlocks[navBlocks.length - 1];
-  const windowBlocks = navBlocks.filter((b) => latest.ms - b.ms <= cfg.windowMs);
-  const first = windowBlocks[0];
-  const netDisplacement = Math.hypot(latest.pos[0] - first.pos[0], latest.pos[2] - first.pos[2]);
+  const refMs = nowMs ?? latest.ms;
+  const windowBlocks = navBlocks.filter((b) => refMs - b.ms >= 0 && refMs - b.ms <= cfg.windowMs);
+  const first = windowBlocks[0] ?? latest;
+  const lastInWindow = windowBlocks[windowBlocks.length - 1] ?? latest;
+  const netDisplacement = windowBlocks.length
+    ? Math.hypot(lastInWindow.pos[0] - first.pos[0], lastInWindow.pos[2] - first.pos[2])
+    : 0;
 
   const wastedConstruction =
     windowBlocks.length >= cfg.minBlocksWasted && netDisplacement < cfg.maxNetDisplacement;
@@ -105,7 +110,8 @@ export function evaluateConstructionWaste(
   // Detect `+` / `T` multi-direction bridge/breakout clusters around the centroid of recent bridge blocks.
   const bridgeBlocks = navBlocks.filter(
     (b) =>
-      latest.ms - b.ms <= 180_000 &&
+      refMs - b.ms >= 0 &&
+      refMs - b.ms <= 180_000 &&
       /^(bridge|breakout|floor_fill)$/.test(b.reason),
   );
   let multiDirBridge = false;
@@ -134,7 +140,8 @@ export function evaluateConstructionWaste(
   }
 
   // Detect unnecessary bridging over shallow non-hazard drops (dropBelow <= 2 and no lava/water).
-  const shallow = navBlocks.filter(
+  const shallowPool = nowMs !== undefined ? windowBlocks : navBlocks;
+  const shallow = shallowPool.filter(
     (b) =>
       /^(bridge|floor_fill|scaffolding)$/.test(b.reason) &&
       b.dropBelow <= cfg.shallowDropMax &&

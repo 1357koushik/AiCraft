@@ -7,6 +7,7 @@ import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './con
 import { travel } from './go_to.js';
 import { bagCounts } from './store.js';
 import { sleep, stripNs } from './world.js';
+import { activateBlockWithTimeout, placeBlockWithTimeout } from '../utils/bot_timeout.js';
 
 /**
  * farm: plant crops (tilling dirt/grass with a hoe if needed), harvest mature crops (and optionally replant),
@@ -127,14 +128,14 @@ export const farmSkill: SkillDefinition<FarmArgs> = {
             }
             if (!isFarmland && hoe) {
               if (await equipItem(bot, hoe, 'hand')) continue;
-              await bot.activateBlock(soil).catch(() => undefined);
+              await activateBlockWithTimeout(bot, soil).catch(() => undefined);
               await sleep(150);
               if (bot.blockAt(soilPos)?.name !== 'farmland') continue;
             }
             if (await equipItem(bot, seed, 'hand')) continue;
             const liveSoil = bot.blockAt(soilPos);
             if (!liveSoil) continue;
-            await bot.placeBlock(liveSoil, new Vec3(0, 1, 0)).catch(() => undefined);
+            await placeBlockWithTimeout(bot, liveSoil, new Vec3(0, 1, 0)).catch(() => undefined);
             await sleep(150);
             if (bot.blockAt(soilPos.offset(0, 1, 0))?.name === CROP_FOR_SEED[seed].block) {
               planted++;
@@ -175,7 +176,7 @@ export const farmSkill: SkillDefinition<FarmArgs> = {
               const soil = bot.blockAt(p.offset(0, -1, 0));
               if (seed && soil?.name === 'farmland' && (bagCounts(bot)[seed] ?? 0) > 0) {
                 if (!(await equipItem(bot, seed, 'hand'))) {
-                  await bot.placeBlock(soil, new Vec3(0, 1, 0)).catch(() => undefined);
+                  await placeBlockWithTimeout(bot, soil, new Vec3(0, 1, 0)).catch(() => undefined);
                 }
               }
             }

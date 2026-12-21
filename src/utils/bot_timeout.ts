@@ -81,8 +81,10 @@ export function activateBlockWithTimeout(
   bot: Pick<Bot, 'activateBlock'>,
   block: any,
   timeoutMs = DEFAULT_BOT_TIMEOUTS.activateBlock,
+  direction?: any,
 ): Promise<void> {
-  return withTimeout('activateBlock', Promise.resolve(bot.activateBlock(block) as Promise<void>), timeoutMs, block?.name);
+  const call = direction !== undefined ? (bot.activateBlock as any)(block, direction) : bot.activateBlock(block);
+  return withTimeout('activateBlock', Promise.resolve(call as Promise<void>), timeoutMs, block?.name);
 }
 
 export function consumeWithTimeout(

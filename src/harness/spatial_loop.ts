@@ -51,8 +51,36 @@ export interface SpatialLoopResult {
   dim: string;
 }
 
-function hasAnyInventoryGain(startItems: Record<string, number>, endItems: Record<string, number>): boolean {
+const INCIDENTAL_JUNK_ITEMS = new Set([
+  'netherrack',
+  'dirt',
+  'cobblestone',
+  'cobbled_deepslate',
+  'gravel',
+  'sand',
+  'basalt',
+  'blackstone',
+  'soul_sand',
+  'soul_soil',
+  'rotten_flesh',
+  'wheat_seeds',
+  'warped_roots',
+  'crimson_roots',
+  'crimson_nylium',
+  'warped_nylium',
+  'tuff',
+  'andesite',
+  'diorite',
+  'granite',
+]);
+
+function hasAnyInventoryGain(
+  startItems: Record<string, number>,
+  endItems: Record<string, number>,
+  targetItem?: string,
+): boolean {
   for (const [k, v] of Object.entries(endItems)) {
+    if (INCIDENTAL_JUNK_ITEMS.has(k) && k !== targetItem) continue;
     const before = Number(startItems[k] ?? 0);
     if (Number(v) > before) return true;
   }
@@ -66,7 +94,7 @@ function hasAnyInventoryGain(startItems: Record<string, number>, endItems: Recor
 export function evaluateSpatialWindow(
   samples: readonly TrajectorySample[],
   config: SpatialLoopConfig = {},
-  opts: { stepProgress?: boolean; excluded?: boolean } = {},
+  opts: { stepProgress?: boolean; excluded?: boolean; targetItem?: string } = {},
 ): SpatialLoopResult | null {
   const cfg = { ...DEFAULT_SPATIAL_LOOP_CONFIG, ...config };
   if (samples.length < 2) return null;
@@ -109,7 +137,7 @@ export function evaluateSpatialWindow(
   const netReach = Math.hypot(last.pos[0] - first.pos[0], last.pos[2] - first.pos[2]);
   const uniqueCells = visited.size;
   const revisitRatio = Math.max(0, 1 - uniqueCells / Math.max(1, cellTransitions));
-  const inventoryGained = hasAnyInventoryGain(first.items, last.items);
+  const inventoryGained = hasAnyInventoryGain(first.items, last.items, opts.targetItem);
   const base: SpatialLoopResult = {
     looped: false,
     windowMs,

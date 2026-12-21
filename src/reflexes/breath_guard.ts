@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer';
 import { techniquePillarUp } from '../actions/techniques.js';
 import { Vec3 } from 'vec3';
 import { body } from './body.js';
+import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 import { noFloorColumn, BlockAt } from './void_guard.js';
 import { FluidBlockAt, fluidAimPoint } from '../skills/fluid_aim.js';
 import { besideDrop } from '../skills/world.js';
@@ -601,7 +602,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
             try {
               onEvent({ reflex: 'breath', detail: `ghast rim cover: placing ${blockItem.name} at ${cover.target.x} ${cover.target.y} ${cover.target.z}` });
               await bot.equip(blockItem, 'hand');
-              await Promise.race([bot.placeBlock(anchor, new Vec3(0, 1, 0)).catch(() => undefined), new Promise((r) => setTimeout(r, 350))]);
+              await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 350).catch(() => undefined);
             } catch { /* keep shielding */ }
           }
         }

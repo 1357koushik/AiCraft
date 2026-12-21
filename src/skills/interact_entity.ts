@@ -6,6 +6,7 @@ import { Precondition, SkillContext, SkillDefinition, SkillOutcome } from './con
 import { travel } from './go_to.js';
 import { bagCounts } from './store.js';
 import { sleep, stripNs } from './world.js';
+import { mountWithTimeout } from '../utils/bot_timeout.js';
 
 /** Watches for the server saying `entityId` is now leashed to the bot (attach_entity names the holder). */
 export function watchLeash(bot: Bot, entityId: number): { attached: () => boolean; stop: () => void } {
@@ -187,7 +188,7 @@ export const interactEntitySkill: SkillDefinition<InteractEntityArgs> = {
 
     // --- Mount ---
     if (args.action === 'mount') {
-      await bot.mount(target);
+      await mountWithTimeout(bot, target);
       await sleep(250);
       if (bot.vehicle) return { status: 'done', message: `Mounted ${target.name}.`, evidence };
       return { status: 'failed', cause: 'blocked', message: `Could not mount ${target.name}.`, evidence };
@@ -199,7 +200,7 @@ export const interactEntitySkill: SkillDefinition<InteractEntityArgs> = {
       if (!foods) {
         // Horse / donkey / mule: mount repeatedly until it stops bucking or 6 attempts pass.
         for (let i = 0; i < 6 && !ctx.signal.aborted; i++) {
-          await bot.mount(target).catch(() => undefined);
+          await mountWithTimeout(bot, target).catch(() => undefined);
           await sleep(800);
           if (bot.vehicle) return { status: 'done', message: `Mounted ${target.name} to tame.`, evidence };
         }

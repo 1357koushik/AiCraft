@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Vec3 } from 'vec3';
 import { SkillDefinition, SkillOutcome } from './contract.js';
 import { goTo, GoalReachBlock, eyeDistance } from './world.js';
+import { activateBlockWithTimeout } from '../utils/bot_timeout.js';
 
 /**
  * use_block: right-click a block that does something without a window: a lever, button, door, trapdoor,
@@ -42,7 +43,7 @@ export const useBlockSkill: SkillDefinition<UseArgs> = {
     }
     const before = bot.blockAt(pos);
     const beforeState = stateText(before);
-    await bot.activateBlock(before as any);
+    await activateBlockWithTimeout(bot, before as any);
     await bot.waitForTicks(4);
     const after = bot.blockAt(pos);
     const afterState = stateText(after);

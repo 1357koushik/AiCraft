@@ -136,6 +136,7 @@ export function installArmorUpkeep(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let pausedUntil = 0;
   const timer = setInterval(async () => {
     if (busy || stopped || Date.now() < pausedUntil) return;
+    if (body.reflexActive || (bot as any).currentWindow || body.activeStation) return;
     busy = true;
     try {
       const r = await armorUpkeepOnce(bot, (line) => {

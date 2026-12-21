@@ -7,6 +7,7 @@ import { MATERIALS } from '../knowledge/harvest.js';
 import { withInventoryLock } from '../actions/reliable_craft.js';
 import { ProgressWatchdog, SkillContext, SkillDefinition, SkillOutcome, runSkill } from './contract.js';
 import { craftSkill } from './craft.js';
+import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 import { FACE_OFFSETS, countItems, goTo, isLiquid, sleep, stopOnAbort, stopPathfinder } from './world.js';
 /** Empty space: caves are full of cave_air, not air (casting found no pit cell in a cave on seed 7 for that). */
 const AIR_LIKE = /^(air|cave_air|void_air)$/;
@@ -279,7 +280,7 @@ async function bridge(bot: Bot, feet: Vec3, heading: Vec3): Promise<boolean> {
   if (!cobble || !ref || ref.boundingBox !== 'block') return false;
   try {
     await withInventoryLock(() => bot.equip(cobble, 'hand'));
-    await bot.placeBlock(ref, heading);
+    await placeBlockWithTimeout(bot, ref, heading);
   } catch {
     // the world is read below
   }
@@ -296,7 +297,7 @@ export async function lightIfDark(bot: Bot): Promise<boolean> {
   if (!torch || !floor || floor.boundingBox !== 'block') return false;
   try {
     await withInventoryLock(() => bot.equip(torch, 'hand'));
-    await bot.placeBlock(floor, new Vec3(0, 1, 0));
+    await placeBlockWithTimeout(bot, floor, new Vec3(0, 1, 0));
     return bot.blockAt(feet)?.name === 'torch';
   } catch {
     return false;

@@ -2,6 +2,7 @@ import type { Bot } from 'mineflayer';
 import { resyncWindow, settleInventory } from '../actions/reliable_craft.js';
 import type { FailureCause } from './contract.js';
 import { getPlaces } from '../memory/places.js';
+import { activateBlockWithTimeout } from '../utils/bot_timeout.js';
 
 /**
  * Shared by store and take: opening a chest, barrel or shulker box and moving exact item counts through it.
@@ -55,7 +56,7 @@ export async function openContainer(bot: Bot, block: any): Promise<any> {
     });
     bot.setControlState('sneak', false);
     if (block?.position) await bot.lookAt(block.position.offset(0.5, 0.5, 0.5), true).catch(() => undefined);
-    await bot.activateBlock(block).catch(() => undefined);
+    await activateBlockWithTimeout(bot, block).catch(() => undefined);
     win = await opened;
   }
   if (!win) throw new ContainerError(`${block.name} at ${block.position} did not open after 3 tries (something may sit on top of it, or it is locked).`, 'blocked', 'clear the block above the container');
