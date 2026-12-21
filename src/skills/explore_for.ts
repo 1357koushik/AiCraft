@@ -759,16 +759,17 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     const cap = maxDist * WALK_BUDGET_FACTOR;
     const inNetherStart = /nether/.test(String((bot.game as any)?.dimension ?? ''));
     let waypoints: Array<{ dx: number; dz: number }>;
+    let corridorAxis: CardinalDirection | null = null;
     if (inNetherStart && target.label === 'nether_fortress') {
-      const axis = (a.direction && ['north', 'south', 'east', 'west'].includes(a.direction)
+      corridorAxis = (a.direction && ['north', 'south', 'east', 'west'].includes(a.direction)
         ? (a.direction as CardinalDirection)
         : pickBestNetherCardinalAxis((p) => bot.blockAt(p), start));
-      waypoints = netherCorridorWaypoints(maxDist, axis, NETHER_SCAN_STEP);
-      ctx.log(`[explore_for] Nether fortress corridor: heading ${axis} (432x432 grid, scan every ${NETHER_SCAN_STEP}m)`);
+      waypoints = netherCorridorWaypoints(maxDist, corridorAxis, NETHER_SCAN_STEP);
+      ctx.log(`[explore_for] Nether fortress corridor: heading ${corridorAxis} (432x432 grid, scan every ${NETHER_SCAN_STEP}m)`);
       recordTacticEvent({
         from: 'spiral',
         to: 'corridor',
-        reason: axis,
+        reason: corridorAxis,
         pos: [Math.round(start.x), Math.round(start.y), Math.round(start.z)],
       });
     } else {
@@ -780,9 +781,17 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     let breakoutsWithoutGain = 0;
     let breakoutIdx = 0;
     const recentEnds: Array<{ x: number; z: number }> = [];
-    for (const w of waypoints) {
+    for (let wi = 0; wi < waypoints.length; wi++) {
       if (ctx.signal.aborted) return interrupted();
       if (walk.walked > cap) break;
+      let w = waypoints[wi];
+      // On straight Nether fortress corridors, aim ahead of current `reach` so short unsafe/chasm stops
+      // do not burn through waypoints up to maxDist while the bot is still at ~300m.
+      if (corridorAxis && reach < maxDist - NETHER_SCAN_STEP) {
+        const [cvx, cvz] = DIR_VECTORS[corridorAxis];
+        const nextDist = Math.min(maxDist, Math.max(NETHER_SCAN_STEP, Math.floor(reach / NETHER_SCAN_STEP + 1) * NETHER_SCAN_STEP));
+        w = { dx: Math.round(cvx * nextDist), dz: Math.round(cvz * nextDist) };
+      }
       const wx = start.x + w.dx;
       const wz = start.z + w.dz;
       headings.add(compass(w.dx, w.dz));
