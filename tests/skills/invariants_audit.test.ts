@@ -123,4 +123,16 @@ describe('gameplay invariant audits', () => {
     expect(window).toMatch(/Promise\.race/);
     expect(window).toMatch(/setTimeout/);
   });
+
+  it('uses real underwater digTime flags and adaptive timeout in the drowning reflex', () => {
+    const src = read('src/reflexes/guard.ts');
+    expect(src).toMatch(/digTime\([^,]+,\s*false,\s*true,\s*notOnGround/);
+    expect(src).toMatch(/drowningDigTimeoutMs\(/);
+  });
+
+  it('checks the full foot footprint for magma_block so edge overlaps crouch off instead of eat-looping', () => {
+    const src = read('src/reflexes/guard.ts');
+    expect(src).toMatch(/export function isStandingOnMagma\(/);
+    expect(src).toMatch(/!isStandingOnMagma\(bot\)\s*&&\s*shouldEat\(/);
+  });
 });

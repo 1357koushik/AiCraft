@@ -223,7 +223,7 @@ export function underWater(b: any): boolean {
  * room at (fy, fy+1) and no solid ceiling above (fy+2, fy+3) so swimming up reaches open air.
  * BFS reachability + dig fallback fixes seed 42 drowning at y=59.2/61.2 pinned under riverbank overhangs.
  */
-export function findOpenWaterSurface(blockAt: (p: Vec3) => any, fx: number, fy: number, fz: number, maxDist = 4): { x: number; z: number } | null {
+export function findOpenWaterSurface(blockAt: (p: Vec3) => any, fx: number, fy: number, fz: number, maxDist = 10): { x: number; z: number } | null {
   const solid = (x: number, y: number, z: number) => blockAt(new Vec3(x, y, z))?.boundingBox === 'block';
   const hazard = (x: number, y: number, z: number) => /lava|fire/.test(blockAt(new Vec3(x, y, z))?.name ?? '');
   const passable = (x: number, z: number) =>
@@ -247,14 +247,29 @@ export function findOpenWaterSurface(blockAt: (p: Vec3) => any, fx: number, fy: 
       if (!passable(nx, nz)) continue;
       const firstStep = cur.step ?? { x: nx, z: nz };
       const dist = cur.dist + 1;
-      if (!solid(nx, fy + 2, nz) && !solid(nx, fy + 3, nz)) {
-        openHits.push({ step: firstStep, dist, dryTop: !underWater(blockAt(new Vec3(nx, fy + 2, nz))) });
+      const headBlock = blockAt(new Vec3(nx, fy + 1, nz));
+      const hasAirPocket = Boolean(headBlock) && !underWater(headBlock);
+      let openUp = true;
+      let reachesAir = false;
+      for (let dy = 2; dy <= 10; dy++) {
+        const b = blockAt(new Vec3(nx, fy + dy, nz));
+        if (b?.boundingBox === 'block') { openUp = false; break; }
+        if (b && !underWater(b)) { reachesAir = true; break; }
+      }
+      if (hasAirPocket || openUp) {
+        openHits.push({ step: firstStep, dist, dryTop: hasAirPocket || reachesAir });
       }
       queue.push({ x: nx, z: nz, step: firstStep, dist });
     }
   }
   openHits.sort((a, b) => (a.dryTop !== b.dryTop ? (a.dryTop ? -1 : 1) : a.dist - b.dist));
   return openHits[0]?.step ?? null;
+}
+
+/** Timeout for breaking a ceiling block while drowning: long enough not to reset progress mid-break, bounded by remaining reflex budget. */
+export function drowningDigTimeoutMs(estDigMs: number, remainingMs: number): number {
+  const safeEst = Number.isFinite(estDigMs) && estDigMs > 0 ? Math.ceil(estDigMs) + 1500 : 5000;
+  return Math.max(1500, Math.min(Math.max(5000, safeEst), Math.min(12000, Math.max(1500, remainingMs))));
 }
 
 /**
@@ -301,6 +316,18 @@ export function isTouchingLava(bot: Bot): boolean {
         const name = bot.blockAt(pos.offset(ox, oy, oz))?.name ?? '';
         if (/lava/.test(name)) return true;
       }
+    }
+  }
+  return false;
+}
+
+/** True when any edge/corner of the bot's 0.6x0.6 foot footprint overlaps a magma_block at y - 0.2 (Minecraft damages on corner overlap, e.g. x=0.7 against x=1). */
+export function isStandingOnMagma(bot: Bot): boolean {
+  if (!bot.entity?.position) return false;
+  const pos = bot.entity.position;
+  for (const ox of [-0.305, 0, 0.305]) {
+    for (const oz of [-0.305, 0, 0.305]) {
+      if (bot.blockAt(pos.offset(ox, -0.2, oz))?.name === 'magma_block') return true;
     }
   }
   return false;
@@ -1090,8 +1117,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 1b. Magma underfoot: crouch (magma does not burn a crouching player) and step off onto plain floor. Seed 20261109
     // stood on one at the end of a tunnel to its fortress for seventeen seconds and burned to death.
-    const under = bot.blockAt(pos.offset(0, -0.2, 0));
-    if (under?.name === 'magma_block' && bot.entity.onGround) {
+    if (isStandingOnMagma(bot) && bot.entity.onGround) {
       bot.setControlState('sneak', true);
       void act('lava', async () => {
         const fy = Math.floor(bot.entity.position.y);
@@ -1159,12 +1185,12 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
           return;
         }
         for (const p of candidates.slice(0, 4)) {
-          if (bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name !== 'magma_block') break;
+          if (!isStandingOnMagma(bot)) break;
           onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${p.x} ${p.y + 1} ${p.z}` });
           const stepStart = bot.entity.position.clone();
           const stepAt = Date.now();
           const until = stepAt + 2000;
-          while (Date.now() < until && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block') {
+          while (Date.now() < until && isStandingOnMagma(bot)) {
             await bot.lookAt(p.offset(0.5, 1.6, 0.5), true);
             bot.setControlState('sneak', true);
             bot.setControlState('forward', true);
@@ -1191,12 +1217,12 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         let lastY = bot.entity.position.y;
         let stillSince = Date.now();
         let lastSwimTryPos: Vec3 | null = null;
-        while (Date.now() < until && underWater(eyeIn())) {
+        while (Date.now() < until && (bot.health ?? 20) > 0 && underWater(eyeIn())) {
           await bot.look(bot.entity.yaw, Math.PI / 2, true);
           bot.setControlState('jump', true);
           await sleep(100);
           // Not rising: swim out from under the overhang, or dig the ceiling block with enough time for the underwater
-          // floating mining penalty (seed 20261109 under iron ore, seed 42 pinned at y=61.2 under a riverbank).
+          // mining penalty (seed 20261109 under iron ore / at y=55.2, seed 42 pinned at y=61.2 under a riverbank).
           if (bot.entity.position.y > lastY + 0.1) {
             lastY = bot.entity.position.y;
             stillSince = Date.now();
@@ -1216,17 +1242,28 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             } else {
               if (over) {
                 try {
+                  // Standing on a solid floor avoids the 5x airborne mining penalty on top of the 5x underwater penalty.
+                  const standFloor = bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block';
+                  if (standFloor) {
+                    bot.setControlState('jump', false);
+                    await sleep(150);
+                  }
+                  const notOnGround = !bot.entity.onGround;
+                  let bestT = 5000;
                   if (typeof (over as any).digTime === 'function') {
                     let best: any = null;
-                    let bestT = (over as any).digTime(null, false, false, false, [], {});
+                    bestT = (over as any).digTime(null, false, true, notOnGround, [], {});
                     for (const it of bot.inventory.items()) {
-                      const t = (over as any).digTime(it.type, false, false, false, [], {});
+                      const t = (over as any).digTime(it.type, false, true, notOnGround, [], {});
                       if (t < bestT) { best = it; bestT = t; }
                     }
                     if (best && bot.heldItem?.type !== best.type) await bot.equip(best, 'hand').catch(() => undefined);
                   }
-                  await Promise.race([bot.dig(over, true).catch(() => undefined), sleep(5000)]);
+                  const digCapMs = drowningDigTimeoutMs(bestT, until - Date.now());
+                  onEvent({ reflex: 'drowning', detail: `digging ceiling ${over.name} at ${over.position?.x},${over.position?.y},${over.position?.z} (est ${Math.round(bestT)}ms, cap ${digCapMs}ms, stand=${standFloor})` });
+                  await Promise.race([bot.dig(over, true).catch(() => undefined), sleep(digCapMs)]);
                   try { (bot as any).stopDigging?.(); } catch { /* idle */ }
+                  if (bestT > 12000) lastSwimTryPos = null;
                 } catch {
                   // try again next round
                 }
@@ -1240,7 +1277,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         }
         // Breathe before handing back: a moment at the surface fills the air again.
         const breathe = Date.now() + 2000;
-        while (Date.now() < breathe && ((bot as any).oxygenLevel ?? 20) < 20) {
+        while (Date.now() < breathe && (bot.health ?? 20) > 0 && ((bot as any).oxygenLevel ?? 20) < 20 && (underWater(bot.blockAt(bot.entity.position)) || underWater(eyeIn()))) {
           bot.setControlState('jump', true);
           await sleep(100);
         }
@@ -1604,7 +1641,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
 
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
     const packDangerNear = Date.now() < zombifiedPiglinAggroUntil && (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.name === 'zombified_piglin' && e.isValid !== false && e.position && e.position.distanceTo(pos) < 8);
-    if (!(bot as any).currentWindow && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear || fireballInAir || Boolean(rangedShooterLoS)) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && !isStandingOnMagma(bot) && shouldEat(bot.health, bot.food, Boolean(threat) || packDangerNear || fireballInAir || Boolean(rangedShooterLoS)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {
@@ -1629,7 +1666,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let ledgeHitCount = 0;
   let ledgeHitAt = 0;
   const ledge = () => {
-    const onMagmaEscape = body.reflexActive && bot.entity && bot.blockAt(bot.entity.position.offset(0, -0.2, 0))?.name === 'magma_block';
+    const onMagmaEscape = body.reflexActive && bot.entity && isStandingOnMagma(bot);
     if (Date.now() < ledgeStopOffUntil || body.bridging || onMagmaEscape || !shouldStopAtNetherLedge(bot)) return;
     for (const c of ['forward', 'back', 'left', 'right', 'sprint', 'jump'] as const) {
       bot.setControlState(c, false);

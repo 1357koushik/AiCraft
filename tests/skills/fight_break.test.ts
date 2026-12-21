@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Vec3 } from 'vec3';
-import { effectiveFightBreakHealth, fightBreakHealth, fightSwingIntervalMs, fleeHealthThreshold, fleeStallThreshold, isTouchingLava, pickHurtBlame, setCornered, shouldEatUnderPressure, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
+import { drowningDigTimeoutMs, effectiveFightBreakHealth, fightBreakHealth, fightSwingIntervalMs, fleeHealthThreshold, fleeStallThreshold, isStandingOnMagma, isTouchingLava, pickHurtBlame, setCornered, shouldEatUnderPressure, shouldFleeUnarmed, shouldPillarHoglin, shouldPlaceLavaPillar, shouldShieldApproaching, shouldSkipBlockedBomb, shouldTriggerDrowning, findCeilingBlock, findOpenWaterSurface } from '../../src/reflexes/guard.js';
 
 const mob = (id: number, name: string, x: number) => ({ id, name, position: new Vec3(x, 64, 0), isValid: true });
 function botWith(mobs: any[]): any {
@@ -131,6 +131,19 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
         ? { name: 'oak_leaves', boundingBox: 'block' }
         : { name: 'air', boundingBox: 'empty' };
     expect(findCeilingBlock(lip, new Vec3(35.5, 61.2, -19.3001))?.name).toBe('oak_leaves');
+    // Ignores a column that only looks clear at fy+2..fy+3 when a cave ceiling blocks fy+5, preferring true open sky.
+    const deepCave = (p: Vec3) => {
+      if (p.x === 1 && p.y === 60) return { name: 'stone', boundingBox: 'block' };
+      if (p.x === 2 && p.y >= 63) return { name: 'air', boundingBox: 'empty' };
+      if (p.x === 0 && p.y === 57) return { name: 'stone', boundingBox: 'block' };
+      return { name: 'water', boundingBox: 'empty' };
+    };
+    expect(findOpenWaterSurface(deepCave, 0, 55, 0, 4)).toEqual({ x: 1, z: 0 });
+    // Allows drowning dig timeout to finish underwater+floating stone breaks instead of cancelling at 5s.
+    expect(drowningDigTimeoutMs(7500, 20000)).toBe(9000);
+    expect(drowningDigTimeoutMs(1500, 20000)).toBe(5000);
+    expect(drowningDigTimeoutMs(18000, 20000)).toBe(12000);
+    expect(drowningDigTimeoutMs(7500, 4000)).toBe(4000);
   });
 
   it('never flees on foot from an enderman even when two are close behind a shield', () => {
@@ -198,6 +211,13 @@ describe('effectiveFightBreakHealth and fleeHealthThreshold', () => {
       blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
     };
     expect(isTouchingLava(dryBot)).toBe(false);
+    // Catches magma block overlapping the east edge of the bot's 0.6-wide footprint (stage5_20261109_45 died at 0.7, 39, 33.1).
+    const magmaBot: any = {
+      entity: { position: new Vec3(0.7, 39, 33.1) },
+      blockAt: (p: Vec3) => (Math.floor(p.x) === 1 && Math.floor(p.y) === 38 && Math.floor(p.z) === 33 ? { name: 'magma_block' } : { name: 'netherrack' }),
+    };
+    expect(isStandingOnMagma(magmaBot)).toBe(true);
+    expect(isStandingOnMagma({ ...magmaBot, entity: { position: new Vec3(0.5, 39, 33.1) } })).toBe(false);
   });
 
   it('places lava escape blocks immediately when no shore is at swim height', () => {
