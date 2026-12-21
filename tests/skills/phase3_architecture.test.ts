@@ -141,4 +141,22 @@ describe('extracted obtain modules and centralized bot_timeout', () => {
     expect((caught as BotTimeoutError).timeoutMs).toBe(15);
     expect((caught as BotTimeoutError).message).toContain('oak_boat');
   });
+
+  it('crafts a reusable stone_axe upfront even on 1-log chops when stone, table, and wood are ready', async () => {
+    const { shouldCraftStoneAxeUpfront } = await import('../../src/skills/chop_tree.js');
+    expect(shouldCraftStoneAxeUpfront({ cobblestone: 20, crafting_table: 1, oak_planks: 2 }, false)).toBe(true);
+    expect(shouldCraftStoneAxeUpfront({ cobblestone: 20, oak_log: 1 }, true)).toBe(true);
+    expect(shouldCraftStoneAxeUpfront({ cobblestone: 20, stick: 2 }, true)).toBe(true);
+    expect(shouldCraftStoneAxeUpfront({ stone_axe: 1, cobblestone: 20, oak_planks: 4 }, true)).toBe(false);
+    expect(shouldCraftStoneAxeUpfront({ cobblestone: 2, oak_planks: 4 }, true)).toBe(false);
+    expect(shouldCraftStoneAxeUpfront({ cobblestone: 20, oak_planks: 4 }, false)).toBe(false);
+  });
+
+  it('cools down failed rim targets in breath_guard and throttles ledge stop logs', () => {
+    const breathSrc = readFileSync('src/reflexes/breath_guard.ts', 'utf8');
+    expect(breathSrc).toMatch(/recentRimCells\.set\(`\$\{c\.x\},\$\{c\.y\},\$\{c\.z\}`/);
+    expect(breathSrc).toMatch(/lastRimLogAt/);
+    const guardSrc = readFileSync('src/reflexes/guard.ts', 'utf8');
+    expect(guardSrc).toMatch(/now - lastLedgeLog > 10000/);
+  });
 });

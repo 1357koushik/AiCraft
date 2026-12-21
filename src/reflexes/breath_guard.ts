@@ -526,6 +526,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
     return true;
   };
   let lastRimStep = 0;
+  let lastRimLogAt = 0;
   const recentRimCells = new Map<string, number>();
   /** A cell next to the bot off the rim (solid floor, open, not itself beside a drop), or null. */
   const offRimCell = (): { x: number; y: number; z: number } | null => {
@@ -551,7 +552,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         if (recentRimCells.size > 32) {
           for (const [k, exp] of recentRimCells) if (exp <= Date.now()) recentRimCells.delete(k);
         }
-        onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
+        if (Date.now() - lastRimLogAt > 3000) {
+          lastRimLogAt = Date.now();
+          onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
+        }
         await bot.lookAt(new Vec3(c.x + 0.5, c.y + 1.6, c.z + 0.5), true);
         if (besideDrop(bot, f)) bot.setControlState('sneak', true);
         bot.setControlState('forward', true);
@@ -559,6 +563,11 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         const until = Date.now() + 650;
         while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
         bot.clearControlStates();
+        // If we failed to reach `c`, cool down `c` too so we do not thrash on the exact same blocked target cell.
+        if (bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) {
+          recentRimCells.set(`${c.x},${c.y},${c.z}`, Date.now() + 20000);
+          break;
+        }
       }
     } finally {
       if (hasShield) {

@@ -142,6 +142,18 @@ export function preferredAxeToCraft(inv: Record<string, number>, countToChop: nu
   return null;
 }
 
+/** True when even a 1-log chop should craft a reusable stone_axe because cobblestone + table/wood are already on hand. */
+export function shouldCraftStoneAxeUpfront(inv: Record<string, number>, hasTable = false): boolean {
+  if (Object.entries(inv).some(([k, v]) => k.endsWith('_axe') && v > 0)) return false;
+  const stone = (inv.cobblestone ?? 0) + (inv.cobbled_deepslate ?? 0) + (inv.blackstone ?? 0);
+  const planks = Object.entries(inv).reduce((a, [k, v]) => a + (k.endsWith('_planks') ? v : 0), 0);
+  const logs = Object.entries(inv).reduce((a, [k, v]) => a + ((k.endsWith('_log') || k.endsWith('_stem')) ? v : 0), 0);
+  const sticks = inv.stick ?? 0;
+  const tableReady = hasTable || (inv.crafting_table ?? 0) >= 1;
+  const stickPlankNeed = sticks >= 2 ? 0 : 2;
+  return stone >= 3 && tableReady && planks + logs * 4 >= stickPlankNeed;
+}
+
 function inventoryCounts(bot: Bot): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const it of bot.inventory.items()) counts[it.name] = (counts[it.name] ?? 0) + it.count;
@@ -158,7 +170,7 @@ async function ensureAxeForChop(ctx: SkillContext, countToChop: number, evidence
   const bot = ctx.bot;
   const counts = inventoryCounts(bot);
   const table = hasTableNear(bot);
-  const axe = preferredAxeToCraft(counts, countToChop, table);
+  const axe = preferredAxeToCraft(counts, countToChop, table) ?? (shouldCraftStoneAxeUpfront(counts, table) ? 'stone_axe' : null);
   if (!axe) return false;
   const log = ctx.log ?? console.log;
   const hasTable = table || (counts.crafting_table ?? 0) >= 1;

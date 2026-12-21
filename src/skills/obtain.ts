@@ -13,6 +13,7 @@ import { mobsDropping, huntSkill } from './hunt.js';
 import { buildBlazeBunker } from './blaze_spawner.js';
 import { buildEndermanRoof, findNearestWarpedFloorTarget, needsClimbToWarpedFloor } from './enderman_farm.js';
 import { pillarUp } from './pillar.js';
+import { findReusableTrackedStation, PortableStationKind, recoverTrackedStation } from './station_tracker.js';
 import { restSkill } from './rest.js';
 import { Vec3 } from 'vec3';
 import { goTo, setAllowPillar, sleep } from './world.js';
@@ -663,7 +664,22 @@ async function viaSmelting(job: Job, item: string, need: number, way: { station:
   // The station before the fuel: made after, the table and furnace used up the wood fetched to burn, and stage 2 on
   // seed 7 tried to cook three chickens on one stick.
   const station = way.station;
-  const stationNear = Boolean(bot.findBlock({ matching: (b: any) => b.name === station, maxDistance: 32 }));
+  const trackedStation = findReusableTrackedStation(bot, station as PortableStationKind, 96);
+  let canReuseTracked = false;
+  if (trackedStation && held(bot, [station]) === 0 && !job.ctx.signal.aborted) {
+    if (bot.entity.position.distanceTo(trackedStation.pos) <= 24) {
+      canReuseTracked = true;
+    } else {
+      const g = await goTo(job.ctx, new goals.GoalNear(trackedStation.pos.x, trackedStation.pos.y, trackedStation.pos.z, 2), () => bot.entity.position.distanceTo(trackedStation.pos), 15000, false);
+      if (g.ok) {
+        canReuseTracked = true;
+        job.ctx.log(`[obtain] reusing tracked ${station} at ${trackedStation.pos.x},${trackedStation.pos.y},${trackedStation.pos.z} instead of crafting a duplicate`);
+      } else {
+        canReuseTracked = await recoverTrackedStation(job.ctx, trackedStation.pos, trackedStation.blockName, job.evidence).catch(() => false);
+      }
+    }
+  }
+  const stationNear = canReuseTracked || Boolean(bot.findBlock({ matching: (b: any) => b.name === station, maxDistance: 64 }));
   if (!stationNear && held(bot, [station]) === 0) await acquire(job, station, 1);
   const ensureSmeltFuel = async (wantItems: number): Promise<void> => {
     const coal = held(bot, FUELS);

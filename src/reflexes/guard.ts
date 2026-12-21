@@ -1725,7 +1725,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       try { (bot as any).pathfinder?.setGoal?.(null); } catch { /* ignore */ }
       ledgeHitCount = 0;
     }
-    if (now - lastLedgeLog > 3000) {
+    if (now - lastLedgeLog > 10000) {
       lastLedgeLog = now;
       onEvent({ reflex: 'ledge', detail: `stopped at a drop ahead at ${pos.floored()}` });
     }
