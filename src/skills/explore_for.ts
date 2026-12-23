@@ -943,7 +943,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           const flat = Math.hypot(wx - me2.x, wz - me2.z);
           if (flat < 12) break;
           const step = Math.min(32, flat);
-          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y + 0.01), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
+          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y + 0.01), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60, corridorAxis ? 12 : 3);
           ctx.log(`[explore_for] corridor tunnel toward ${Math.floor(wx)},${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
           evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
           if (peek()) {

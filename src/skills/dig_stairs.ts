@@ -271,7 +271,7 @@ export function tunnelHeadings(at: { x: number; z: number }, tx: number, tz: num
  * down or up a block at a time toward the target's height, turns aside from liquids, fills gaps in the floor. Stops
  * within `range` blocks (flat) of the target or after `maxSteps`.
  */
-export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, maxSteps = 800): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, maxSteps = 800, maxOpenBridge = 3): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
@@ -317,7 +317,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           lastUnsafe = `a gap in the floor at ${p.floor.x} ${p.floor.y} ${p.floor.z} with nothing to place against`;
           continue;
         }
-        if (tooFarOverChasm(nether, isGap, deepGap(blockAt, p.floor), !isSolid(blockAt(p.floor.x, p.floor.y + 3, p.floor.z)), openBridgeRun)) {
+        if (tooFarOverChasm(nether, isGap, deepGap(blockAt, p.floor), !isSolid(blockAt(p.floor.x, p.floor.y + 3, p.floor.z)), openBridgeRun, maxOpenBridge)) {
           lastUnsafe = `open chasm ahead at ${p.floor.x} ${p.floor.y} ${p.floor.z}`;
           continue;
         }
