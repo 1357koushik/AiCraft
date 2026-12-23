@@ -1628,7 +1628,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
   };
   const climbUpToWarpedFloor = async (tx: number, tz: number): Promise<boolean> => {
     if (!inNether || job.ctx.signal.aborted) return false;
-    const nearbyTarget = findNearestWarpedFloorTarget(bot, 32);
+    const nearbyTarget = findNearestWarpedFloorTarget(bot, 64);
     const floorY = nearbyTarget?.y ?? forestFloorY(bot, tx, tz, 24);
     if (!needsClimbToWarpedFloor(bot.entity.position.y, floorY, 3) || floorY === null) return false;
     const goalX = nearbyTarget?.x ?? tx;
@@ -1654,6 +1654,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     return Math.abs(bot.entity.position.y - floorY) <= 3;
   };
+  let onWarpedLevel = true;
   if (item === 'ender_pearl') {
     await stepDownToWarpedFloor(bot.entity.position.x, bot.entity.position.z);
     if (inNether) {
@@ -1661,13 +1662,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     }
     await healIfLow(job, 18, 'before the first round of endermen');
     if (inNether && !job.ctx.signal.aborted) {
-      const nearFloor = findNearestWarpedFloorTarget(bot, 6);
-      const onWarpedLevel = nearFloor !== null && Math.abs(bot.entity.position.y - nearFloor.y) <= 2;
+      const nearFloor = findNearestWarpedFloorTarget(bot, 8);
+      onWarpedLevel = nearFloor !== null && Math.abs(bot.entity.position.y - nearFloor.y) <= 2;
       if (onWarpedLevel) {
         const roofOk = await buildEndermanRoof(job.ctx, bot.entity.position);
         if (roofOk) note(`built 3x3 Enderman roof at y+2 above ${bot.entity.position.floored()}`);
       } else {
-        note(`skipping 3x3 Enderman roof until on warped_nylium level (y=${Math.floor(bot.entity.position.y)}, target=${nearFloor?.y ?? 'none'})`);
+        note(`skipping 3x3 Enderman roof and bridge hunt until on warped_nylium level (y=${Math.floor(bot.entity.position.y)}, target=${nearFloor?.y ?? 'none'})`);
       }
     }
   }
@@ -1675,11 +1676,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     await buildBlazeBunker(job.ctx, spawnerAt, note);
   }
   const beforeHunt = held(bot, [item]);
-  let r = await step(job, `${need} ${item}`, huntSkill, {
-    item,
-    count: spawnerAt ? Math.min(need, 2) : need,
-    ...(spawnerAt ? { radius: 16 } : {}),
-  });
+  let r: SkillOutcome =
+    item === 'ender_pearl' && inNether && !onWarpedLevel
+      ? { status: 'failed', cause: 'not_found_nearby', message: 'Not on warped_nylium floor yet; killed none.', evidence: [] }
+      : await step(job, `${need} ${item}`, huntSkill, {
+          item,
+          count: spawnerAt ? Math.min(need, 2) : need,
+          ...(spawnerAt ? { radius: 16 } : {}),
+        });
   // At the spawner, two blazes at a time, backing off to heal between: seed 42 killed two, then went from 19 health to
   // dead in ten seconds under their fire.
   if (item === 'blaze_rod' && spawnerAt) {

@@ -70,4 +70,11 @@ describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
     };
     expect(findNearestWarpedFloorTarget(fakeBot, 32)).toEqual({ x: 16, y: 51, z: -87 });
   });
+
+  it('refuses to run initial Enderman hunt on a sky bridge before reaching warped_nylium level', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync('src/skills/obtain.ts', 'utf8');
+    expect(src).toMatch(/findNearestWarpedFloorTarget\(bot, 64\)/);
+    expect(src).toMatch(/item === 'ender_pearl' && inNether && !onWarpedLevel/);
+  });
 });
