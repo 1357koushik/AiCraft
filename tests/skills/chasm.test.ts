@@ -141,4 +141,13 @@ describe('crossesChasm', () => {
     expect(maxExploreIterations(16, true)).toBe(64);
     expect(maxExploreIterations(16, false)).toBe(16);
   });
+
+  it('forbids stepping backwards along a locked corridor bridge during tunnelToward breakouts', async () => {
+    const { isHeadingForbidden } = await import('../../src/skills/dig_stairs.js');
+    const forbidWest = { dx: -1, dz: 0 };
+    expect(isHeadingForbidden({ dx: -1, dz: 0 }, forbidWest)).toBe(true);
+    expect(isHeadingForbidden({ dx: 0, dz: -1 }, forbidWest)).toBe(false);
+    expect(isHeadingForbidden({ dx: 1, dz: 0 }, forbidWest)).toBe(false);
+    expect(isHeadingForbidden({ dx: -1, dz: 0 }, undefined)).toBe(false);
+  });
 });

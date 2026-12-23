@@ -943,7 +943,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           const flat = Math.hypot(wx - me2.x, wz - me2.z);
           if (flat < 12) break;
           const step = Math.min(32, flat);
-          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y + 0.01), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60, corridorAxis ? 12 : 3);
+          const forbidBack = corridorAxis ? { dx: -DIR_VECTORS[corridorAxis][0], dz: -DIR_VECTORS[corridorAxis][1] } : undefined;
+          const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y + 0.01), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60, corridorAxis ? 12 : 3, forbidBack);
           ctx.log(`[explore_for] corridor tunnel toward ${Math.floor(wx)},${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
           evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
           if (peek()) {
@@ -1034,7 +1035,8 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
             const mp = bot.entity.position.clone();
             if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
-            const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
+            const forbidBack = corridorAxis ? { dx: -DIR_VECTORS[corridorAxis][0], dz: -DIR_VECTORS[corridorAxis][1] } : undefined;
+            const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60, corridorAxis ? 12 : 3, forbidBack);
             ctx.log(`[explore_for] plateau breakout seg ${seg + 1} (${compass(ux, uz)}): ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
             evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
             reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));

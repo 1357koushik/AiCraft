@@ -271,7 +271,20 @@ export function tunnelHeadings(at: { x: number; z: number }, tx: number, tz: num
  * down or up a block at a time toward the target's height, turns aside from liquids, fills gaps in the floor. Stops
  * within `range` blocks (flat) of the target or after `maxSteps`.
  */
-export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, maxSteps = 800, maxOpenBridge = 3): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
+/** True when a candidate tunnel heading moves into a forbidden direction (e.g. backwards along a locked bridge). */
+export function isHeadingForbidden(h: { dx: number; dz: number }, forbidDir?: { dx: number; dz: number }): boolean {
+  if (!forbidDir) return false;
+  return h.dx * forbidDir.dx + h.dz * forbidDir.dz > 0;
+}
+
+export async function tunnelToward(
+  ctx: SkillContext,
+  target: Cell,
+  range = 2,
+  maxSteps = 800,
+  maxOpenBridge = 3,
+  forbidDir?: { dx: number; dz: number },
+): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
   const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
@@ -296,6 +309,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     let bestSolid: { p: { clear: Cell[]; floor: Cell }; h: { dx: number; dz: number } } | null = null;
     let bestGap: { p: { clear: Cell[]; floor: Cell }; h: { dx: number; dz: number } } | null = null;
     for (const h of tunnelHeadings(at, target.x + 0.5, target.z + 0.5)) {
+      if (isHeadingForbidden(h, forbidDir)) continue;
       if (prev && at.x + h.dx === prev.x && at.z + h.dz === prev.z) continue;
       if (blocked.has(`${at.x + h.dx},${at.z + h.dz}`)) continue;
       for (const dy of wantDy === 0 ? (nether && at.y > 40 ? [0, -1] : [0]) : [wantDy, 0]) {

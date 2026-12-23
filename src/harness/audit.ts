@@ -232,7 +232,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       commit = vm[1] === 'unknown' ? undefined : vm[1];
       dirty = vm[2] === 'true' ? true : vm[2] === 'false' ? false : undefined;
     }
-    if (prevTs !== null && ms - prevTs > opts.logStallLimitMs && !/^\[setup\] checkpoint start:/.test(msg) && !/^\[harness\] (?:waiting for a free server slot|using server slot)/.test(msg)) {
+    if (prevTs !== null && ms - prevTs > opts.logStallLimitMs && !/^\[setup\] checkpoint start:/.test(msg) && !/^\[harness\] (?:waiting for a free server slot|using server slot)/.test(msg) && !/^\[shelter\] wait_done\b/.test(msg)) {
       logGaps.push(`${m[1]}: silent gap of ${fmtDur(ms - prevTs)} before "${msg.slice(0, 80)}"`);
     }
     prevTs = ms;
