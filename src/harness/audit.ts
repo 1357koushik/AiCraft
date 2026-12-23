@@ -283,9 +283,10 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
 
     const reflexMatch = /^\[reflex\] ([^:]+): (.+)$/.exec(msg);
     if (reflexMatch && !/^(?:took over|released|state )/.test(reflexMatch[2])) {
-      // Bucket `ledge: ... (x, y, z)` by 10m cells so crossing 6 distinct bridge edges 12m apart
-      // isn't conflated with thrashing back and forth at the same ledge.
-      const normDetail = reflexMatch[1] === 'ledge'
+      // Bucket positional coordinates in `ledge` and `breath` step-away logs by 10m cells so
+      // forward travel along a ridge/bridge isn't conflated with thrashing at the same spot.
+      const isPositionalStep = reflexMatch[1] === 'ledge' || (reflexMatch[1] === 'breath' && /stepping away to /.test(reflexMatch[2]));
+      const normDetail = isPositionalStep
         ? reflexMatch[2].replace(/-?\d+(?:\.\d+)?/g, (n) => String(Math.round(Number(n) / 10))).replace(/\s+/g, ' ').trim()
         : reflexMatch[2].replace(/-?\d+(?:\.\d+)?/g, '#').replace(/\s+/g, ' ').trim();
       const sig = `${reflexMatch[1]}: ${normDetail}`;

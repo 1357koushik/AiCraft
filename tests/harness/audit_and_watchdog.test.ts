@@ -508,4 +508,15 @@ describe('revision tracking', () => {
     const report = auditRunDir(dir);
     expect(report.gateFailures.some((f) => f.rule === 'reflex_thrash')).toBe(false);
   });
+
+  it('does not flag reflex_thrash when breath rim step-aways advance across distinct 10m cells', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T14:20:40.000Z');
+    const lines = [36, 24, 12, 0, -12, -24].map(
+      (z, i) => `${new Date(base + i * 8000).toISOString()} [reflex] breath: beside a drop with a mob about: stepping away to -22 58 ${z}`,
+    );
+    fs.writeFileSync(path.join(dir, 'plan.log'), lines.join('\n') + '\n');
+    const report = auditRunDir(dir);
+    expect(report.gateFailures.some((f) => f.rule === 'reflex_thrash')).toBe(false);
+  });
 });
