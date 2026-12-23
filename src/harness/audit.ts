@@ -200,6 +200,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let microSmeltCycles = 0;
   const smeltingWindows: Array<{ startMs: number; endMs: number }> = [];
   const shelterWindows: Array<{ startMs: number; endMs: number }> = [];
+  let activeNestedShelterStartMs: number | null = null;
   let activeSmeltIdx: number | null = null;
   let placedStationsLog = 0;
   let recoveredStationsLog = 0;
@@ -252,6 +253,16 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
         }
         open.delete(key);
       }
+      if (activeNestedShelterStartMs !== null) {
+        shelterWindows.push({ startMs: activeNestedShelterStartMs, endMs: ms });
+        activeNestedShelterStartMs = null;
+      }
+    }
+    if (/^\[shelter\] waiting_for_morning\b/.test(msg)) {
+      activeNestedShelterStartMs = ms;
+    } else if (/^\[shelter\] wait_done\b/.test(msg) && activeNestedShelterStartMs !== null) {
+      shelterWindows.push({ startMs: activeNestedShelterStartMs, endMs: ms });
+      activeNestedShelterStartMs = null;
     }
 
     if (/1 furnace: craft/.test(msg)) furnaceCrafts++;
@@ -277,8 +288,16 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       waterLogWindowLastMs = ms;
     } else if (/\[boat\] (?:boarded|rode|crossed)|\[explore_for\] arrived|\[plan\] step \S+ ->/.test(msg)) {
       closeWaterLogWindow();
+  if (activeNestedShelterStartMs !== null && prevTs !== null) {
+    shelterWindows.push({ startMs: activeNestedShelterStartMs, endMs: prevTs });
+    activeNestedShelterStartMs = null;
+  }
     } else if (waterLogWindowLastMs !== null && ms - waterLogWindowLastMs > 45_000) {
       closeWaterLogWindow();
+  if (activeNestedShelterStartMs !== null && prevTs !== null) {
+    shelterWindows.push({ startMs: activeNestedShelterStartMs, endMs: prevTs });
+    activeNestedShelterStartMs = null;
+  }
     }
 
     const reflexMatch = /^\[reflex\] ([^:]+): (.+)$/.exec(msg);
@@ -335,6 +354,10 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     if (/respawn point set|spawn point set/i.test(msg)) respawnSetCount++;
   }
   closeWaterLogWindow();
+  if (activeNestedShelterStartMs !== null && prevTs !== null) {
+    shelterWindows.push({ startMs: activeNestedShelterStartMs, endMs: prevTs });
+    activeNestedShelterStartMs = null;
+  }
 
   const totalMs = rawSteps.length ? Math.max(1, rawSteps[rawSteps.length - 1].endMs - rawSteps[0].startMs) : 1;
   const steps: AuditStepRow[] = rawSteps.map((s) => {

@@ -1081,6 +1081,7 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
     await sleep(250);
   }
   const tod = timeOfDay(bot);
+  if (untilMorning) ctx.log(`[shelter] wait_done (${ended}; time of day ${tod ?? 'unknown'})`);
   evidence.push(`waited ${Math.round((Date.now() - startedAt) / 1000)} s; ended: ${ended}; time of day ${startTod} -> ${tod}`);
 
   // Open.

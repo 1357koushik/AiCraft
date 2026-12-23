@@ -519,4 +519,46 @@ describe('revision tracking', () => {
     const report = auditRunDir(dir);
     expect(report.gateFailures.some((f) => f.rule === 'reflex_thrash')).toBe(false);
   });
+
+  it('excludes nested shelter waiting_for_morning windows from both watchdog and offline stationary audit', async () => {
+    const { detectIntentionalExclusion } = await import('../../src/harness/heartbeat_watchdog.js');
+    expect(
+      detectIntentionalExclusion({
+        skillStack: ['obtain', 'shelter'],
+        activeStep: { index: 8, total: 17, skill: 'obtain', args: { item: 'food', count: 8 }, startedAt: '2026-12-23T15:05:00Z', startedAtMs: 0 },
+        lastLogLines: [
+          '2026-12-23T15:07:20Z [shelter] sealed in at 340,63,695 after 1 block(s)',
+          '2026-12-23T15:07:20Z [shelter] waiting_for_morning (time of day 14240)',
+        ],
+      }),
+    ).toBe('sleep');
+    expect(
+      detectIntentionalExclusion({
+        skillStack: ['obtain', 'shelter'],
+        activeStep: { index: 8, total: 17, skill: 'obtain', args: { item: 'food', count: 8 }, startedAt: '2026-12-23T15:05:00Z', startedAtMs: 0 },
+        lastLogLines: [
+          '2026-12-23T15:07:20Z [shelter] waiting_for_morning (time of day 14240)',
+          '2026-12-23T15:14:00Z [shelter] wait_done (morning; time of day 0)',
+        ],
+      }),
+    ).toBeNull();
+
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T15:07:20.000Z');
+    fs.writeFileSync(
+      path.join(dir, 'plan.log'),
+      [
+        `${new Date(base - 10_000).toISOString()} [plan] step 8/17: obtain {"item":"food","count":8}`,
+        `${new Date(base).toISOString()} [shelter] waiting_for_morning (time of day 14240)`,
+        `${new Date(base + 180_000).toISOString()} [shelter] wait_done (morning; time of day 0)`,
+      ].join('\n') + '\n',
+    );
+    const tlLines: string[] = [];
+    for (let s = 0; s <= 180; s += 10) {
+      tlLines.push(snap(new Date(base + s * 1000).toISOString(), [340.3, 63.0, 695.3]));
+    }
+    fs.writeFileSync(path.join(dir, 'timeline.ndjson'), tlLines.join('\n') + '\n');
+    const report = auditRunDir(dir);
+    expect(report.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(false);
+  });
 });

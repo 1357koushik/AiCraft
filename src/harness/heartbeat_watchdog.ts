@@ -358,6 +358,15 @@ export function detectIntentionalExclusion(input: {
   if (input.activeStep?.skill === 'shelter' && input.activeStep.args?.until === 'morning') {
     return 'sleep';
   }
+  // Nested `shelter {"until":"morning"}` triggered inside another skill (e.g. `obtain food` at dusk).
+  if (input.skillStack.includes('shelter')) {
+    let waiting = false;
+    for (const l of input.lastLogLines) {
+      if (/\[shelter\] waiting_for_morning\b/.test(l)) waiting = true;
+      else if (/\[shelter\] wait_done\b|\[plan\] step \S+ ->/.test(l)) waiting = false;
+    }
+    if (waiting) return 'sleep';
+  }
   // Only suppress during active short-lived combat reflexes, never for the entire duration of `hunt` or `fight_dragon`.
   if (input.bodyOwner === 'fight' || input.bodyOwner === 'flee') {
     return 'combat';
