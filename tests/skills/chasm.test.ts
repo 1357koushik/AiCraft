@@ -110,6 +110,10 @@ describe('crossesChasm', () => {
     const northBreak = breakoutAngles(0, 'north');
     expect(northBreak).toHaveLength(3);
     expect(northBreak.some((a) => Math.sin(a) > 0.5)).toBe(false); // never south!
+    // Never reverse straight back along the previous breakout direction (prevents north -> south spatial loops).
+    const afterNorth = breakoutAngles(0, 'east', -Math.PI / 2);
+    expect(afterNorth.some((a) => Math.sin(a) > 0.5)).toBe(false); // never south!
+    expect(afterNorth.some((a) => Math.cos(a) < -0.5)).toBe(false); // never west!
     expect(breakoutAngles(0, null)).toHaveLength(4);
   });
 

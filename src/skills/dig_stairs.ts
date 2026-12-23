@@ -298,7 +298,7 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     for (const h of tunnelHeadings(at, target.x + 0.5, target.z + 0.5)) {
       if (prev && at.x + h.dx === prev.x && at.z + h.dz === prev.z) continue;
       if (blocked.has(`${at.x + h.dx},${at.z + h.dz}`)) continue;
-      for (const dy of wantDy === 0 ? [0] : [wantDy, 0]) {
+      for (const dy of wantDy === 0 ? (nether && at.y > 40 ? [0, -1] : [0]) : [wantDy, 0]) {
         const p = tunnelStep(blockAt, at, h, dy as -1 | 0 | 1);
         if ('unsafe' in p) {
           lastUnsafe = p.unsafe;

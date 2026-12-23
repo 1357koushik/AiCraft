@@ -293,12 +293,24 @@ export function exploreSidesteps(inNether: boolean, targetLabel: string, legCros
  * When locked onto a straight `corridorAxis`, excludes the exact opposite heading so a breakout
  * can never dig backwards down the corridor it just carved.
  */
-export function breakoutAngles(breakoutIdx: number, corridorAxis: CardinalDirection | null): number[] {
+export function breakoutAngles(
+  breakoutIdx: number,
+  corridorAxis: CardinalDirection | null,
+  lastBreakoutAngle: number | null = null,
+): number[] {
   const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
   const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
-  if (!corridorAxis) return ordered;
-  const [cvx, cvz] = DIR_VECTORS[corridorAxis];
-  return ordered.filter((a) => Math.cos(a) * cvx + Math.sin(a) * cvz > -0.5);
+  return ordered.filter((a) => {
+    if (corridorAxis) {
+      const [cvx, cvz] = DIR_VECTORS[corridorAxis];
+      if (Math.cos(a) * cvx + Math.sin(a) * cvz <= -0.5) return false;
+    }
+    if (lastBreakoutAngle !== null) {
+      const dotPrev = Math.cos(a) * Math.cos(lastBreakoutAngle) + Math.sin(a) * Math.sin(lastBreakoutAngle);
+      if (dotPrev <= -0.5) return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -835,6 +847,9 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     let plateauStalls = 0;
     let breakoutsWithoutGain = 0;
     let breakoutIdx = 0;
+    let lastBreakoutAngle: number | null = null;
+    let zeroStepStallPos: Vec3 | null = null;
+    let zeroStepStalls = 0;
     let corridorAnchor = { x: start.x, z: start.z };
     const recentEnds: Array<{ x: number; z: number }> = [];
     const maxIters = maxExploreIterations(waypoints.length, corridorAxis !== null);
@@ -929,13 +944,24 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           if (flat < 12) break;
           const step = Math.min(32, flat);
           const tr = await tunnelToward(ctx, { x: Math.floor(me2.x + ((wx - me2.x) / flat) * step), y: netherTunnelY(me2.y + 0.01), z: Math.floor(me2.z + ((wz - me2.z) / flat) * step) }, 2, 60);
-          ctx.log(`[explore_for] corridor tunnel toward ${Math.floor(wx)},${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})`);
+          ctx.log(`[explore_for] corridor tunnel toward ${Math.floor(wx)},${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
           evidence.push(`tunnelled toward leg ${Math.floor(wx)} ${Math.floor(wz)}: ${tr.stop} after ${tr.steps} steps`);
           if (peek()) {
             end = 'stopped';
             break;
           }
-          if (tr.steps === 0) break;
+          if (tr.steps === 0) {
+            const pNow = bot.entity.position;
+            if (zeroStepStallPos && pNow.distanceTo(zeroStepStallPos) <= 2) zeroStepStalls++;
+            else {
+              zeroStepStallPos = pNow.clone();
+              zeroStepStalls = 1;
+            }
+            break;
+          } else {
+            zeroStepStalls = 0;
+            zeroStepStallPos = null;
+          }
         }
         if (end !== 'stopped') {
           end = await walkXZ(ctx, walk, wx, wz, 6, peek);
@@ -977,12 +1003,15 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
       }
       let ranBreakout = false;
       plateauLegs = reach <= prevReach + 8 ? plateauLegs + 1 : 0;
+      if (zeroStepStalls >= 2) plateauLegs = Math.max(plateauLegs, 4);
       if (end !== 'stopped' && shouldBreakNetherPlateau(inNether, legs, plateauLegs, reach, maxDist) && !ctx.signal.aborted) {
         ranBreakout = true;
+        zeroStepStalls = 0;
+        zeroStepStallPos = null;
         const beforeBreak = bot.entity.position.clone();
         const prevReachBeforeBreak = reach;
         const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
-        const ordered = breakoutAngles(breakoutIdx, corridorAxis);
+        const ordered = breakoutAngles(breakoutIdx, corridorAxis, lastBreakoutAngle);
         const safeAngles = ordered.filter((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
         // Prefer land/non-chasm directions only; do not radiate `+`/`T` bridges across multiple chasm directions from one spot.
         const tryAngles = safeAngles.length ? safeAngles : ordered.slice(0, 1);
@@ -1006,7 +1035,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
             const mp = bot.entity.position.clone();
             if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
             const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60);
-            ctx.log(`[explore_for] plateau breakout seg ${seg + 1} (${compass(ux, uz)}): ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})`);
+            ctx.log(`[explore_for] plateau breakout seg ${seg + 1} (${compass(ux, uz)}): ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
             evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
             reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
             if (peek()) {
@@ -1024,6 +1053,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           if (dirMoved >= 8) break;
         }
         const breakMoved = Math.max(bestMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
+        if (breakMoved >= 8) lastBreakoutAngle = dirs[lastTriedIdx] ?? null;
         if (corridorAxis && breakMoved >= 8) {
           const updated = reanchorCorridor(corridorAnchor, bot.entity.position, corridorAxis);
           if (updated.x !== corridorAnchor.x || updated.z !== corridorAnchor.z) {
