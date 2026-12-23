@@ -204,7 +204,23 @@ export function evaluateConstructionWaste(
       }
       const junctionDirs = [...new Set([...junctionBlocks].map((a) => a.dir))].sort();
       const countBlocks = [...junctionBlocks].reduce((s, a) => s + a.blocks.length, 0);
-      if (hasNS && hasEW && hasPerpendicularArms && countBlocks >= 8) {
+      // Distinguish a `+`/`T` junction (>= 3 directions, or overlapping/low-progress crossing) from a clean
+      // sequential 90-degree L-corner around a cliff (2 non-overlapping arms advancing forward).
+      const orderedJunction = [...junctionBlocks].sort((x, y) => x.blocks[0].ms - y.blocks[0].ms);
+      const isCleanLTurn = (() => {
+        if (junctionDirs.length !== 2 || orderedJunction.length !== 2) return false;
+        const firstA = orderedJunction[0];
+        const secondA = orderedJunction[1];
+        // Second arm must start after the first arm ended (sequential, not alternating back and forth).
+        if (secondA.blocks[0].ms < firstA.blocks[firstA.blocks.length - 1].ms) return false;
+        const startPos = firstA.blocks[0].pos;
+        const endPos = secondA.blocks[secondA.blocks.length - 1].pos;
+        const net = Math.hypot(endPos[0] - startPos[0], endPos[2] - startPos[2]);
+        const len1 = Math.hypot(firstA.blocks[firstA.blocks.length - 1].pos[0] - startPos[0], firstA.blocks[firstA.blocks.length - 1].pos[2] - startPos[2]);
+        const len2 = Math.hypot(endPos[0] - secondA.blocks[0].pos[0], endPos[2] - secondA.blocks[0].pos[2]);
+        return net >= Math.max(12, len1, len2);
+      })();
+      if (hasNS && hasEW && hasPerpendicularArms && countBlocks >= 8 && !isCleanLTurn) {
         multiDirBridge = true;
         cardinalDirs = junctionDirs;
         reasons.push(

@@ -229,6 +229,42 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(res.multiDirBridge).toBe(false);
   });
 
+  it('allows a clean sequential 90-degree L-corner bridge around a Nether cliff while still catching T/+ junctions', () => {
+    const start = Date.parse('2026-12-23T18:55:00.000Z');
+    const lCorner: NavBlockEvent[] = [
+      // Sequential north arm ending at (164, 72, -1)
+      ...[20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0].map((z, i) => ({
+        ms: start + i * 1000,
+        at: new Date(start + i * 1000).toISOString(),
+        pos: [164, 72, z] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+        skill: 'tunnelToward',
+      })),
+      // Sequential east arm starting at (165, 72, -1) -> (180, 72, -1)
+      ...[165, 167, 169, 171, 173, 175, 177, 179, 180].map((x, i) => ({
+        ms: start + 15_000 + i * 1000,
+        at: new Date(start + 15_000 + i * 1000).toISOString(),
+        pos: [x, 72, -1] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+        skill: 'tunnelToward',
+      })),
+    ];
+    expect(evaluateConstructionWaste(lCorner, {}, start + 30_000).multiDirBridge).toBe(false);
+    // Real T-junction (3 directions E, W, N) must still trigger immediately.
+    const tJunction: NavBlockEvent[] = [
+      ...[1, 2, 3, 4].map((x, i) => ({ ms: start + i * 1000, at: new Date(start + i * 1000).toISOString(), pos: [x, 80, 0] as [number, number, number], block: 'cobblestone', reason: 'bridge', dropBelow: 10, hazardBelow: 'lava' as const })),
+      ...[-1, -2, -3].map((x, i) => ({ ms: start + 5000 + i * 1000, at: new Date(start + 5000 + i * 1000).toISOString(), pos: [x, 80, 0] as [number, number, number], block: 'cobblestone', reason: 'bridge', dropBelow: 10, hazardBelow: 'lava' as const })),
+      ...[-1, -2, -3].map((z, i) => ({ ms: start + 10_000 + i * 1000, at: new Date(start + 10_000 + i * 1000).toISOString(), pos: [0, 80, z] as [number, number, number], block: 'cobblestone', reason: 'bridge', dropBelow: 10, hazardBelow: 'lava' as const })),
+    ];
+    expect(evaluateConstructionWaste(tJunction, {}, start + 15_000).multiDirBridge).toBe(true);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);
