@@ -280,6 +280,15 @@ describe('obtain goes through hunt for mob-only food', () => {
     const picked = pickTargets([swimmer, dry], ['pig'], new Vec3(0, 0, 0), new Vec3(0, 0, 0), 0, new Map(), 0, new Set(), bot);
     expect(picked.targets.map((t) => t.id)).toEqual([2, 1]);
   });
+
+  it('drops swimming passive food targets before drowning loops can repeat', async () => {
+    const { shouldSkipSwimmingFoodTarget } = await import('../../src/skills/hunt.js');
+    expect(shouldSkipSwimmingFoodTarget('pig', true, 14, 500)).toBe(true);
+    expect(shouldSkipSwimmingFoodTarget('pig', true, 20, 5000)).toBe(true);
+    expect(shouldSkipSwimmingFoodTarget('pig', true, 20, 1000)).toBe(false);
+    expect(shouldSkipSwimmingFoodTarget('pig', false, 10, 10000)).toBe(false);
+    expect(shouldSkipSwimmingFoodTarget('drowned', true, 10, 10000)).toBe(false);
+  });
 });
 
 describe('equipment expectation', () => {

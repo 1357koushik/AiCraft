@@ -173,6 +173,19 @@ interface Candidates {
   spared: number;
 }
 
+/** True when a passive food hunt should drop a swimming target immediately instead of risking drowning loops. */
+export function shouldSkipSwimmingFoodTarget(
+  targetName: string,
+  targetInWater: boolean,
+  botOxygenLevel: number | undefined,
+  engagedMs: number,
+): boolean {
+  if (!targetInWater) return false;
+  if (isHostileName(targetName) || (DROP_MOBS as readonly string[]).includes(targetName)) return false;
+  if (botOxygenLevel !== undefined && botOxygenLevel < 18) return true;
+  return engagedMs > 4000;
+}
+
 export function pickTargets(entities: Iterable<any>, species: readonly string[], me: Vec3, spot: Vec3, spare: number, ignored: Map<number, number>, now: number, dead: Set<number>, bot?: Bot, radius = SEARCH_RADIUS, pulled?: Set<number>): Candidates {
   const alive: Record<string, number> = {};
   const all: any[] = [];
@@ -598,6 +611,14 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
             if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
             continue;
           }
+        }
+        // Never dive repeatedly after passive food animals swimming in water (prevents stage 5 drown_repeat loops).
+        const targetInWater = Boolean(e.isInWater) || (typeof bot.blockAt === 'function' && /water/.test(bot.blockAt(e.position.floored())?.name ?? ''));
+        if (shouldSkipSwimmingFoodTarget(e.name, targetInWater, (bot as any).oxygenLevel, now - engagedSince.get(e.id)!)) {
+          ignored.set(e.id, now + IGNORE_MS);
+          engagedSince.delete(e.id);
+          ctx.log(`[hunt] skipping swimming ${e.name} ${e.id} to avoid drowning loop`);
+          continue;
         }
         const engageLimit = canopyHold ? 20000 : FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS;
         if (now - engagedSince.get(e.id)! > engageLimit) {
