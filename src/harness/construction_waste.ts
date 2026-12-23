@@ -170,22 +170,43 @@ export function evaluateConstructionWaste(
       const localDirs = [...new Set(localArms.map((a) => a.dir))].sort();
       const hasNS = localDirs.includes('N') || localDirs.includes('S');
       const hasEW = localDirs.includes('E') || localDirs.includes('W');
-      // Require genuinely perpendicular arm headings (|dot| < 0.5, ~60-120 deg apart) so a single
-      // straight diagonal stair-step bridge split across a drop does not false-positive as [E, N].
+      // Require genuinely perpendicular arm headings (|dot| < 0.5, ~60-120 deg apart) that actually
+      // share a local junction (nearest block-to-block gap <= 6m, elevation <= 4, built within 90s)
+      // so two separate straight bridges around a cliff corner do not false-positive as a `+`/`T` junction.
       let hasPerpendicularArms = false;
-      for (let i = 0; i < localArms.length && !hasPerpendicularArms; i++) {
+      const junctionBlocks = new Set<BridgeArm>();
+      for (let i = 0; i < localArms.length; i++) {
         for (let j = i + 1; j < localArms.length; j++) {
-          const dot = localArms[i].ux * localArms[j].ux + localArms[i].uz * localArms[j].uz;
-          if (Math.abs(dot) < 0.5) {
+          const a = localArms[i];
+          const b = localArms[j];
+          const dot = a.ux * b.ux + a.uz * b.uz;
+          if (Math.abs(dot) >= 0.5) continue;
+          const aStart = a.blocks[0].ms;
+          const aEnd = a.blocks[a.blocks.length - 1].ms;
+          const bStart = b.blocks[0].ms;
+          const bEnd = b.blocks[b.blocks.length - 1].ms;
+          const timeGap = Math.max(0, aStart - bEnd, bStart - aEnd);
+          if (timeGap > 90_000) continue;
+          let minGap = Infinity;
+          for (const ab of a.blocks) {
+            for (const bb of b.blocks) {
+              if (Math.abs(ab.pos[1] - bb.pos[1]) > 4) continue;
+              const d = Math.hypot(ab.pos[0] - bb.pos[0], ab.pos[2] - bb.pos[2]);
+              if (d < minGap) minGap = d;
+            }
+          }
+          if (minGap <= 6) {
             hasPerpendicularArms = true;
-            break;
+            junctionBlocks.add(a);
+            junctionBlocks.add(b);
           }
         }
       }
-      const countBlocks = localArms.reduce((s, a) => s + a.blocks.length, 0);
+      const junctionDirs = [...new Set([...junctionBlocks].map((a) => a.dir))].sort();
+      const countBlocks = [...junctionBlocks].reduce((s, a) => s + a.blocks.length, 0);
       if (hasNS && hasEW && hasPerpendicularArms && countBlocks >= 8) {
         multiDirBridge = true;
-        cardinalDirs = localDirs;
+        cardinalDirs = junctionDirs;
         reasons.push(
           `multi-direction bridge/breakout radiating along [${cardinalDirs.join(', ')}] around (${Math.round(clusterCx)}, ${Math.round(clusterCz)}) (${countBlocks} blocks)`,
         );

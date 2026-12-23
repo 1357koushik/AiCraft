@@ -187,6 +187,36 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(evaluateConstructionWaste(tunnelFills, {}, start + 10_000).unnecessaryBridging).toBe(false);
   });
 
+  it('does not false-positive separate north and east bridges around a re-anchored cliff corner', () => {
+    const start = Date.parse('2026-12-23T13:04:14.000Z');
+    const blocks: NavBlockEvent[] = [
+      // North breakout arm ending at (112, 79, 29)
+      ...[38, 37, 36, 35, 34, 33, 32, 31, 30, 29].map((z, i) => ({
+        ms: start + i * 1000,
+        at: new Date(start + i * 1000).toISOString(),
+        pos: [112, 79, z] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+        skill: 'tunnelToward',
+      })),
+      // East corridor arm 19m north and 131s later
+      ...[115, 116, 117, 118, 119, 120].map((x, i) => ({
+        ms: start + 141_000 + i * 1000,
+        at: new Date(start + 141_000 + i * 1000).toISOString(),
+        pos: [x, 79, 10] as [number, number, number],
+        block: 'cobblestone',
+        reason: 'bridge',
+        dropBelow: 24,
+        hazardBelow: null,
+        skill: 'tunnelToward',
+      })),
+    ];
+    const res = evaluateConstructionWaste(blocks, {}, start + 181_000);
+    expect(res.multiDirBridge).toBe(false);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);
