@@ -185,6 +185,18 @@ describe('construction-waste and multi-direction bridge detector', () => {
       skill: 'tunnelToward',
     }));
     expect(evaluateConstructionWaste(tunnelFills, {}, start + 10_000).unnecessaryBridging).toBe(false);
+    // Staircase blocks placed while climbing up in dig_stairs rest on solid ground (dropBelow=0) and are not bridges.
+    const stairSteps: NavBlockEvent[] = [0, 1, 2, 3, 4].map((i) => ({
+      ms: start + i * 1000,
+      at: new Date(start + i * 1000).toISOString(),
+      pos: [18, 52 + i, -98 - i] as [number, number, number],
+      block: 'netherrack',
+      reason: 'scaffolding',
+      dropBelow: 0,
+      hazardBelow: null,
+      skill: 'dig_stairs',
+    }));
+    expect(evaluateConstructionWaste(stairSteps, {}, start + 10_000).unnecessaryBridging).toBe(false);
   });
 
   it('does not false-positive separate north and east bridges around a re-anchored cliff corner', () => {

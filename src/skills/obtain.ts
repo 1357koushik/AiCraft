@@ -338,8 +338,9 @@ export function pickEndermanTargetFloorY(
     }
   }
   if (hasSameLevel) return by;
-  const mobFloorY = nearestEndermanFloorY(entities, botPos, minY, 48, 105);
-  return mobFloorY ?? nyliumFloorY;
+  const maxReachY = Math.min(90, by + 16);
+  const mobFloorY = nearestEndermanFloorY(entities, botPos, minY, 48, maxReachY);
+  return mobFloorY ?? (nyliumFloorY !== null && nyliumFloorY <= maxReachY ? nyliumFloorY : null);
 }
 
 export function nearestEndermanFloorY(

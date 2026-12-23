@@ -224,7 +224,8 @@ export function evaluateConstructionWaste(
       /^(bridge|floor_fill|scaffolding)$/.test(b.reason) &&
       b.dropBelow <= cfg.shallowDropMax &&
       !b.hazardBelow &&
-      !(b.reason === 'floor_fill' && b.skill === 'tunnelToward' && b.dropBelow <= 1),
+      !(b.reason === 'floor_fill' && b.skill === 'tunnelToward' && b.dropBelow <= 1) &&
+      !(b.reason === 'scaffolding' && b.skill === 'dig_stairs'),
   );
   const unnecessaryBridging = shallow.length >= cfg.minUnnecessaryCount;
   if (unnecessaryBridging) {

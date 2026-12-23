@@ -92,5 +92,8 @@ describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
     expect(pickEndermanTargetFloorY(highOnly, botPos, 79)).toBe(70);
     // When zero Endermen exist nearby, fall back to nyliumFloorY.
     expect(pickEndermanTargetFloorY([], botPos, 60)).toBe(60);
+    // Never climb up to Nether ceiling shelves (e.g. y=102) far above the current warped forest floor.
+    const ceilingOnly = [{ name: 'enderman', isValid: true, position: new Vec3(36, 102, -88) }];
+    expect(pickEndermanTargetFloorY(ceilingOnly, botPos, 102)).toBeNull();
   });
 });
