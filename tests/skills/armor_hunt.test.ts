@@ -289,6 +289,19 @@ describe('obtain goes through hunt for mob-only food', () => {
     expect(shouldSkipSwimmingFoodTarget('pig', false, 10, 10000)).toBe(false);
     expect(shouldSkipSwimmingFoodTarget('drowned', true, 10, 10000)).toBe(false);
   });
+
+  it('prefers same-level Endermen and abandons distant stalled pulls early', async () => {
+    const { shouldAbandonDistantEnderman } = await import('../../src/skills/hunt.js');
+    const me = new Vec3(0, 50, 0);
+    const highClose = animal(1, 'enderman', 8, 0);
+    highClose.position = new Vec3(8, 70, 0);
+    const sameLevel = animal(2, 'enderman', 14, 0);
+    sameLevel.position = new Vec3(14, 50, 0);
+    expect(pickTargets([highClose, sameLevel], ['enderman'], me, me, 0, new Map(), 0, new Set()).targets.map((t) => t.id)).toEqual([2, 1]);
+    expect(shouldAbandonDistantEnderman('enderman', 37.5, 9000)).toBe(true);
+    expect(shouldAbandonDistantEnderman('enderman', 10, 9000)).toBe(false);
+    expect(shouldAbandonDistantEnderman('enderman', 37.5, 5000)).toBe(false);
+  });
 });
 
 describe('equipment expectation', () => {

@@ -186,6 +186,32 @@ export function shouldSkipSwimmingFoodTarget(
   return engagedMs > 4000;
 }
 
+/** True when a canopy/Nether hunt should abandon a distant Enderman early instead of waiting 25s at d=38m. */
+export function shouldAbandonDistantEnderman(targetName: string, dist: number, engagedMs: number): boolean {
+  return targetName === 'enderman' && dist > 14 && engagedMs > 8000;
+}
+
+/** Finds an existing valid 3x3 Enderman canopy within `radius` blocks so hunts reuse instead of rebuilding. */
+export function findNearbyValidCanopy(bot: any, center: Vec3, radius = 10): Vec3 | null {
+  if (typeof bot?.blockAt !== 'function') return null;
+  let best: Vec3 | null = null;
+  let bestD = Infinity;
+  for (let dx = -radius; dx <= radius; dx++) {
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        const d = Math.hypot(dx, dy, dz);
+        if (d >= bestD) continue;
+        const cand = center.offset(dx, dy, dz);
+        if (isEndermanCanopyValid(bot, cand)) {
+          bestD = d;
+          best = cand;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 export function pickTargets(entities: Iterable<any>, species: readonly string[], me: Vec3, spot: Vec3, spare: number, ignored: Map<number, number>, now: number, dead: Set<number>, bot?: Bot, radius = SEARCH_RADIUS, pulled?: Set<number>): Candidates {
   const alive: Record<string, number> = {};
   const all: any[] = [];
@@ -201,7 +227,8 @@ export function pickTargets(entities: Iterable<any>, species: readonly string[],
   // targets keep focus first so hunt finishes them before exiting (seed 42 pulled 7416 then abandoned hunt 3 s later).
   const crowd = (e: any) => (e.name === 'enderman' ? all.filter((o) => o !== e && o.name === 'enderman' && o.position.distanceTo(e.position) <= 8).length * 24 : 0);
   const inWater = (e: any) => Boolean(e.isInWater) || (typeof (bot as any)?.blockAt === 'function' && /water/.test((bot as any).blockAt(e.position.floored())?.name ?? ''));
-  const score = (e: any) => e.position.distanceTo(me) + crowd(e) + (inWater(e) ? 40 : 0) - (pulled?.has(e.id) ? 32 : 0);
+  const verticalPenalty = (e: any) => (e.name === 'enderman' && Math.abs(e.position.y - me.y) > 4 ? 25 : 0);
+  const score = (e: any) => e.position.distanceTo(me) + crowd(e) + verticalPenalty(e) + (inWater(e) ? 40 : 0) - (pulled?.has(e.id) ? 32 : 0);
   const targets = all.filter((e) => spare === 0 || isHostileName(e.name) || (DROP_MOBS as readonly string[]).includes(e.name) || (alive[e.name] ?? 0) > spare).sort((a, b) => score(a) - score(b));
   return { targets, alive, spared: all.length - targets.length };
 }
@@ -278,6 +305,11 @@ async function buildEndermanCanopy(ctx: SkillContext): Promise<Vec3 | null> {
   const totalBlocks = bot.inventory.items().filter((i: any) => CANOPY_BLOCKS.includes(i.name)).reduce((s: number, i: any) => s + i.count, 0);
   if (totalBlocks < 11) return null;
   const me = bot.entity.position.floored();
+  const reused = findNearbyValidCanopy(bot, me, 10);
+  if (reused) {
+    ctx.log(`[hunt] reusing existing 3x3 enderman canopy at ${reused.x} ${reused.y} ${reused.z}`);
+    return reused;
+  }
   const isFlatCanopySpot = (cx: number, cy: number, cz: number): boolean => {
     const cFloor = bot.blockAt(new Vec3(cx, cy - 1, cz));
     if (!cFloor || cFloor.boundingBox !== 'block' || /lava|fire|magma/.test(cFloor.name ?? '')) return false;
@@ -621,7 +653,16 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           continue;
         }
         const engageLimit = canopyHold ? 20000 : FLYING.has(e.name) ? ENGAGE_MS * 2 : ENGAGE_MS;
-        if (now - engagedSince.get(e.id)! > engageLimit) {
+        const engagedMs = now - engagedSince.get(e.id)!;
+        if (shouldAbandonDistantEnderman(e.name, e.position.distanceTo(me), engagedMs)) {
+          ignored.set(e.id, now + IGNORE_MS);
+          engagedSince.delete(e.id);
+          giveUpsSinceKill++;
+          ctx.log(`[hunt] abandoning distant enderman ${e.id} after ${Math.round(engagedMs / 1000)} s (d=${e.position.distanceTo(me).toFixed(1)}, dy=${(e.position.y - me.y).toFixed(1)})`);
+          if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
+          continue;
+        }
+        if (engagedMs > engageLimit) {
           if ((await tryGazePull(e)) === 'pulled') continue;
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
