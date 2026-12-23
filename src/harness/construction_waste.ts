@@ -18,6 +18,7 @@ export interface NavBlockEvent {
   reason: string;
   dropBelow: number;
   hazardBelow: 'lava' | 'water' | 'magma' | null;
+  skill?: string;
 }
 
 export interface TacticEvent {
@@ -116,6 +117,8 @@ export function evaluateConstructionWaste(
     interface BridgeArm {
       blocks: NavBlockEvent[];
       dir: 'N' | 'S' | 'E' | 'W';
+      ux: number;
+      uz: number;
       cx: number;
       cy: number;
       cz: number;
@@ -143,11 +146,14 @@ export function evaluateConstructionWaste(
       const lastB = armBlocks[armBlocks.length - 1];
       const dx = lastB.pos[0] - firstB.pos[0];
       const dz = lastB.pos[2] - firstB.pos[2];
-      if (Math.hypot(dx, dz) < 1) continue;
+      const len = Math.hypot(dx, dz);
+      if (len < 1) continue;
       const dir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 'E' : 'W') : dz > 0 ? 'S' : 'N';
       arms.push({
         blocks: armBlocks,
         dir,
+        ux: dx / len,
+        uz: dz / len,
         cx: armBlocks.reduce((s, x) => s + x.pos[0], 0) / armBlocks.length,
         cy: armBlocks.reduce((s, x) => s + x.pos[1], 0) / armBlocks.length,
         cz: armBlocks.reduce((s, x) => s + x.pos[2], 0) / armBlocks.length,
@@ -164,8 +170,20 @@ export function evaluateConstructionWaste(
       const localDirs = [...new Set(localArms.map((a) => a.dir))].sort();
       const hasNS = localDirs.includes('N') || localDirs.includes('S');
       const hasEW = localDirs.includes('E') || localDirs.includes('W');
+      // Require genuinely perpendicular arm headings (|dot| < 0.5, ~60-120 deg apart) so a single
+      // straight diagonal stair-step bridge split across a drop does not false-positive as [E, N].
+      let hasPerpendicularArms = false;
+      for (let i = 0; i < localArms.length && !hasPerpendicularArms; i++) {
+        for (let j = i + 1; j < localArms.length; j++) {
+          const dot = localArms[i].ux * localArms[j].ux + localArms[i].uz * localArms[j].uz;
+          if (Math.abs(dot) < 0.5) {
+            hasPerpendicularArms = true;
+            break;
+          }
+        }
+      }
       const countBlocks = localArms.reduce((s, a) => s + a.blocks.length, 0);
-      if (hasNS && hasEW && countBlocks >= 8) {
+      if (hasNS && hasEW && hasPerpendicularArms && countBlocks >= 8) {
         multiDirBridge = true;
         cardinalDirs = localDirs;
         reasons.push(
@@ -178,12 +196,14 @@ export function evaluateConstructionWaste(
   }
 
   // Detect unnecessary bridging over shallow non-hazard drops (dropBelow <= 2 and no lava/water).
+  // Level tunnel pothole fills (`floor_fill` from `tunnelToward` with `dropBelow <= 1`) are exempt.
   const shallowPool = nowMs !== undefined ? windowBlocks : navBlocks;
   const shallow = shallowPool.filter(
     (b) =>
       /^(bridge|floor_fill|scaffolding)$/.test(b.reason) &&
       b.dropBelow <= cfg.shallowDropMax &&
-      !b.hazardBelow,
+      !b.hazardBelow &&
+      !(b.reason === 'floor_fill' && b.skill === 'tunnelToward' && b.dropBelow <= 1),
   );
   const unnecessaryBridging = shallow.length >= cfg.minUnnecessaryCount;
   if (unnecessaryBridging) {

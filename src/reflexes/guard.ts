@@ -1041,6 +1041,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   let unarmedFleeBlockedUntil = 0;
   const magmaFailedDest = new Map<string, number>();
   const magmaSpotHits = new Map<string, { count: number; until: number }>();
+  let lastMagmaLogAt = 0;
   const tick = () => {
     if (busy || !bot.entity) return;
     if (typeof bot.health === 'number') {
@@ -1221,13 +1222,18 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
             .find(Boolean);
           const feetCell = bot.entity.position.floored();
           const baseBlock = bot.blockAt(feetCell.offset(0, -1, 0));
-          if (placeItem && headClear && baseBlock && AIR_LIKE.test(bot.blockAt(feetCell)?.name ?? '')) {
+          const feetName = bot.blockAt(feetCell)?.name ?? '';
+          if (placeItem && headClear && baseBlock && (AIR_LIKE.test(feetName) || /fire|snow|carpet/.test(feetName))) {
             await bot.equip(placeItem, 'hand').catch(() => undefined);
             bot.setControlState('jump', true);
             await sleep(160);
             await placeBlockWithTimeout(bot, baseBlock, new Vec3(0, 1, 0), 350).catch(() => undefined);
             bot.setControlState('jump', false);
-            magmaSpotHits.delete(spotKey);
+            if (!isStandingOnMagma(bot)) {
+              magmaSpotHits.delete(spotKey);
+            } else {
+              await sleep(600);
+            }
             return;
           }
           if (!candidates.length) {
@@ -1237,7 +1243,10 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         }
         for (const p of candidates.slice(0, 4)) {
           if (!isStandingOnMagma(bot)) break;
-          onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${p.x} ${p.y + 1} ${p.z}` });
+          if (Date.now() - lastMagmaLogAt > 4000) {
+            lastMagmaLogAt = Date.now();
+            onEvent({ reflex: 'lava', detail: `magma underfoot: crouching off it to ${p.x} ${p.y + 1} ${p.z}` });
+          }
           const stepStart = bot.entity.position.clone();
           const stepAt = Date.now();
           const until = stepAt + 2000;

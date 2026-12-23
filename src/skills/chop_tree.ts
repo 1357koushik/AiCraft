@@ -493,7 +493,7 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
 
     try {
       // Craft a stone/wooden axe upfront if resources are already on hand (4x faster than bare hands).
-      if (!args.log && (await ensureAxeForChop(ctx, target - held(), evidence))) triedAxeCraft = true;
+      if (await ensureAxeForChop(ctx, target - held(), evidence)) triedAxeCraft = true;
       for (let guard = 0; guard < 40 && held() < target; guard++) {
         if (ctx.signal.aborted || watchdog.stuck) break;
         if (!canTakeLog(bot, args)) {
@@ -515,9 +515,8 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
         evidence.push(`tree ${trees} at ${tree.base}: cut ${res.cut}, held +${gain}`);
         if (gain > 0) watchdog.report(held());
         else failed.add(posKey(tree.base));
-        if (!triedAxeCraft && !args.log && held() > start && target - held() >= 2) {
-          triedAxeCraft = true;
-          await ensureAxeForChop(ctx, target - held(), evidence);
+        if (!triedAxeCraft && held() > start && target - held() >= 1) {
+          if (await ensureAxeForChop(ctx, target - held(), evidence)) triedAxeCraft = true;
         }
         if (full) break;
       }

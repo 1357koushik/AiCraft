@@ -147,6 +147,46 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(res.unnecessaryBridging).toBe(false);
   });
 
+  it('does not false-positive a single straight NE diagonal bridge split by an elevation drop, and exempts level tunnelToward floor fills', () => {
+    const start = Date.parse('2026-12-21T13:49:38.000Z');
+    const diag: NavBlockEvent[] = [
+      // Arm 1: stair-step NE at y=35
+      ...([[7, 35, -61], [7, 35, -62], [8, 35, -62], [8, 35, -63], [9, 35, -63], [9, 35, -64], [10, 35, -64], [10, 35, -65], [11, 35, -65], [11, 35, -66]] as Array<[number, number, number]>).map((pos, i) => ({
+        ms: start + i * 1000,
+        at: new Date(start + i * 1000).toISOString(),
+        pos,
+        block: 'netherrack',
+        reason: 'bridge',
+        dropBelow: 3,
+        hazardBelow: 'lava' as const,
+      })),
+      // Arm 2: same NE diagonal heading after dropping to y=32
+      ...([[15, 32, -70], [16, 32, -71], [17, 32, -72], [18, 32, -73], [19, 32, -74]] as Array<[number, number, number]>).map((pos, i) => ({
+        ms: start + 14_000 + i * 1500,
+        at: new Date(start + 14_000 + i * 1500).toISOString(),
+        pos,
+        block: 'dirt',
+        reason: 'bridge',
+        dropBelow: 0,
+        hazardBelow: 'lava' as const,
+      })),
+    ];
+    const diagRes = evaluateConstructionWaste(diag, {}, start + 25_000);
+    expect(diagRes.multiDirBridge).toBe(false);
+
+    const tunnelFills: NavBlockEvent[] = [0, 1, 2, 3, 4, 5].map((i) => ({
+      ms: start + i * 1000,
+      at: new Date(start + i * 1000).toISOString(),
+      pos: [112, 75, 44 - i] as [number, number, number],
+      block: 'cobblestone',
+      reason: 'floor_fill',
+      dropBelow: i === 5 ? 1 : 0,
+      hazardBelow: null,
+      skill: 'tunnelToward',
+    }));
+    expect(evaluateConstructionWaste(tunnelFills, {}, start + 10_000).unnecessaryBridging).toBe(false);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);

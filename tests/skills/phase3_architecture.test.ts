@@ -159,5 +159,8 @@ describe('extracted obtain modules and centralized bot_timeout', () => {
     const guardSrc = readFileSync('src/reflexes/guard.ts', 'utf8');
     expect(guardSrc).toMatch(/now - lastLedgeLog > 10000/);
     expect(guardSrc).toMatch(/!candidates\.length \|\| hitCount >= 2/);
+    expect(guardSrc).toMatch(/lastMagmaLogAt/);
+    const exploreSrc = readFileSync('src/skills/explore_for.ts', 'utf8');
+    expect(exploreSrc).toMatch(/\[explore_for\] plateau breakout seg/);
   });
 });

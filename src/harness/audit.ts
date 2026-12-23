@@ -425,6 +425,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
             reason: String(ev.reason ?? ''),
             dropBelow: Number(ev.dropBelow ?? 0),
             hazardBelow: ev.hazardBelow === 'lava' || ev.hazardBelow === 'water' || ev.hazardBelow === 'magma' ? ev.hazardBelow : null,
+            ...(typeof ev.skill === 'string' ? { skill: ev.skill } : {}),
           });
         }
       } else if (ev.kind === 'tactic_event') {
