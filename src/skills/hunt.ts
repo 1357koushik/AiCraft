@@ -444,7 +444,7 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
       stopPathfinder(ctx.bot);
       goalFor = null;
       const before = e.position.distanceTo(bot.entity.position);
-      const until = Date.now() + 4200;
+      const until = Date.now() + 5000;
       while (Date.now() < until && !ctx.signal.aborted && !body.reflexActive && e.isValid !== false) {
         if (e.position.distanceTo(bot.entity.position) <= SWING_REACH + 3) break;
         await bot.lookAt(endermanEyePoint(e, bot.entity.position), true);
@@ -605,7 +605,9 @@ export const huntSkill: SkillDefinition<HuntArgs> = {
           ignored.set(e.id, now + IGNORE_MS);
           engagedSince.delete(e.id);
           giveUpsSinceKill++;
-          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${engageLimit / 1000} s`);
+          const curDist = e.position.distanceTo(me);
+          const curDy = e.position.y - me.y;
+          ctx.log(`[hunt] giving up on ${e.name} ${e.id} for a while: not dead after ${engageLimit / 1000} s (d=${curDist.toFixed(1)}, dy=${curDy.toFixed(1)})`);
           if (shouldStopUnreachableHunt(giveUpsSinceKill, mobDrops)) break;
           continue;
         }

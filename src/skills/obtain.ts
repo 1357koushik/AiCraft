@@ -314,6 +314,34 @@ export function pillarFallbackHeight(
   return Math.min(12, gap);
 }
 
+/**
+ * Chooses the target Y floor while hunting Endermen in a warped forest.
+ * Stays on the bot's current elevation whenever Endermen are already nearby at the same level (`|dy| <= 4`)
+ * so the bot never climbs away to an empty upper warped_nylium shelf (`y=70`/`y=79`).
+ */
+export function pickEndermanTargetFloorY(
+  entities: Iterable<any>,
+  botPos: { x: number; y: number; z: number },
+  nyliumFloorY: number | null,
+  minY = NETHER_SAFE_Y,
+  maxHoriz = 36,
+): number | null {
+  const by = Math.floor(botPos.y);
+  let hasSameLevel = false;
+  for (const e of entities) {
+    if (e?.name !== 'enderman' || e.isValid === false || !e.position) continue;
+    const hd = Math.hypot(e.position.x - botPos.x, e.position.z - botPos.z);
+    if (hd > maxHoriz) continue;
+    if (Math.abs(Math.floor(e.position.y) - by) <= 4) {
+      hasSameLevel = true;
+      break;
+    }
+  }
+  if (hasSameLevel) return by;
+  const mobFloorY = nearestEndermanFloorY(entities, botPos, minY, 48, 105);
+  return mobFloorY ?? nyliumFloorY;
+}
+
 export function nearestEndermanFloorY(
   entities: Iterable<any>,
   botPos: { x: number; y: number; z: number },
@@ -1772,10 +1800,9 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const goalX = bot.entity.position.x + dx;
       const goalZ = bot.entity.position.z + dz;
       const nyliumFloorY = inNether ? forestFloorY(bot, goalX, goalZ, 16) : null;
-      const mobFloorY = inNether && (nyliumFloorY === null || bot.entity.position.y <= nyliumFloorY + 4)
-        ? nearestEndermanFloorY(Object.values(bot.entities ?? {}), bot.entity.position)
+      const floorY = inNether
+        ? pickEndermanTargetFloorY(Object.values(bot.entities ?? {}), bot.entity.position, nyliumFloorY)
         : null;
-      const floorY = mobFloorY ?? nyliumFloorY;
       const offFloor = floorY !== null && Math.abs(bot.entity.position.y - floorY) > 4;
       if (offFloor && floorY !== null && bot.entity.position.y > floorY + 4 && !job.ctx.signal.aborted) {
         if (await stepDownToWarpedFloor(goalX, goalZ)) tunnelSteps = Math.max(tunnelSteps, 4);
@@ -1821,7 +1848,17 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       r = await step(job, `${left} ${item}`, huntSkill, { item, count: left });
       const progressed = held(bot, [item]) > beforeRoundHeld || !/killed none/i.test(r.message ?? '');
       idleWalks = progressed ? 0 : idleWalks + 1;
-      skipNear = (r.status === 'failed' && /killed none/i.test(r.message ?? '')) ? bot.entity.position.clone() : null;
+      const sameLevelNearby = Object.values(bot.entities ?? {}).some(
+        (e: any) =>
+          e?.name === 'enderman' &&
+          e.isValid !== false &&
+          e.position &&
+          Math.abs(e.position.y - bot.entity.position.y) <= 4 &&
+          e.position.distanceTo(bot.entity.position) <= 28,
+      );
+      skipNear = (r.status === 'failed' && /killed none/i.test(r.message ?? '') && !sameLevelNearby)
+        ? bot.entity.position.clone()
+        : null;
     }
   }
   // Back to the portal the Nether hunt started by, so the next step can go through it.

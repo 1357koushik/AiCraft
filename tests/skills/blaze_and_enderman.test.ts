@@ -77,4 +77,20 @@ describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
     expect(src).toMatch(/findNearestWarpedFloorTarget\(bot, 64\)/);
     expect(src).toMatch(/item === 'ender_pearl' && inNether && !onWarpedLevel/);
   });
+
+  it('keeps the bot on its current floor when same-level Endermen are already nearby', async () => {
+    const { pickEndermanTargetFloorY } = await import('../../src/skills/obtain.js');
+    const botPos = { x: 26, y: 55, z: -85 };
+    const entities = [
+      { name: 'enderman', isValid: true, position: new Vec3(36, 56, -88) },
+      { name: 'enderman', isValid: true, position: new Vec3(40, 70, -90) },
+    ];
+    // Even though nyliumFloorY reports an upper shelf at y=70, stay at y=55!
+    expect(pickEndermanTargetFloorY(entities, botPos, 70)).toBe(55);
+    // When only high-shelf Endermen exist, target their elevation instead of empty ground.
+    const highOnly = [{ name: 'enderman', isValid: true, position: new Vec3(36, 70, -88) }];
+    expect(pickEndermanTargetFloorY(highOnly, botPos, 79)).toBe(70);
+    // When zero Endermen exist nearby, fall back to nyliumFloorY.
+    expect(pickEndermanTargetFloorY([], botPos, 60)).toBe(60);
+  });
 });

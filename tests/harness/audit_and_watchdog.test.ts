@@ -461,4 +461,26 @@ describe('revision tracking', () => {
     expect(report.metrics.postLedgeFalls).toBe(1);
     expect(report.gateFailures.some((f) => f.rule === 'post_ledge_fall')).toBe(true);
   });
+
+  it('flags low hunt yield when an ender_pearl or blaze_rod obtain step runs >= 8m for <= 2 items', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T12:54:32.000Z');
+    fs.writeFileSync(
+      path.join(dir, 'plan.log'),
+      [
+        `${new Date(base).toISOString()} [plan] step 1/1: obtain {"item":"ender_pearl","count":14}`,
+        `${new Date(base + 600_000).toISOString()} [plan] step 1 -> partial (interrupted): got 1 of 14`,
+      ].join('\n') + '\n',
+    );
+    fs.writeFileSync(
+      path.join(dir, 'timeline.ndjson'),
+      [
+        JSON.stringify({ at: new Date(base + 1000).toISOString(), kind: 'snapshot', player: { name: 'dragonai', online: true, pos: [20, 55, -85], dimension: 'minecraft:the_nether', items: {}, equipment: {} } }),
+        JSON.stringify({ at: new Date(base + 590_000).toISOString(), kind: 'snapshot', player: { name: 'dragonai', online: true, pos: [24, 55, -86], dimension: 'minecraft:the_nether', items: { ender_pearl: 1 }, equipment: {} } }),
+      ].join('\n') + '\n',
+    );
+    const report = auditRunDir(dir);
+    expect(report.metrics.lowHuntYields).toHaveLength(1);
+    expect(report.findings.some((f) => /Low hunt yield/i.test(f))).toBe(true);
+  });
 });

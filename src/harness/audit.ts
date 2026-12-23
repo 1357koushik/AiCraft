@@ -88,6 +88,7 @@ export interface AuditMetrics {
   nightWaitMs: number;
   nightWaitCount: number;
   stepBlowups: StepBlowup[];
+  lowHuntYields: Array<{ step: string; item: string; gained: number; durationMs: number }>;
   exploreMetrics: ExploreProgressMetric[];
   logGaps: string[];
 }
@@ -683,6 +684,27 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   const allLedgeTriggers = [...ledgeEventTimes, ...highDropBridgeTimes];
   const postLedgeFalls = fallDeathTimes.filter((fd) => allLedgeTriggers.some((t) => fd.ms >= t && fd.ms - t <= 30_000)).length;
 
+  // Low hunt/drop yield detector: catches multi-minute Enderman/blaze loops that roam without converting kills.
+  const lowHuntYields: Array<{ step: string; item: string; gained: number; durationMs: number }> = [];
+  for (const s of steps) {
+    if (s.durationMs < 480_000) continue; // >= 8m
+    const hm = /"item":"(ender_pearl|blaze_rod)"/.exec(s.detail);
+    if (!hm) continue;
+    const item = hm[1];
+    const windowSnaps = snapshots.filter((sn) => sn.ms >= s.startMs && sn.ms <= s.endMs);
+    if (windowSnaps.length < 2) continue;
+    const startCount = Number(windowSnaps[0].items[item] ?? 0);
+    let maxCount = startCount;
+    for (const sn of windowSnaps) {
+      const c = Number(sn.items[item] ?? 0);
+      if (c > maxCount) maxCount = c;
+    }
+    const gained = Math.max(0, maxCount - startCount);
+    if (gained <= 2) {
+      lowHuntYields.push({ step: s.step, item, gained, durationMs: s.durationMs });
+    }
+  }
+
   // Findings (original checks + new blind-spot checks)
   if (furnaceCrafts > 1) findings.push(`Repeated furnace crafting: ${furnaceCrafts}x`);
   if (tableCrafts > 1) findings.push(`Repeated crafting_table crafting: ${tableCrafts}x`);
@@ -729,6 +751,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   }
   for (const b of stepBlowups) {
     findings.push(`Step time blowup: step ${b.step} took ${fmtDur(b.durationMs)} (budget ${fmtDur(b.budgetMs)}) for ${b.detail}`);
+  }
+  for (const hy of lowHuntYields) {
+    findings.push(`Low hunt yield: step ${hy.step} gained only ${hy.gained} ${hy.item}(s) in ${fmtDur(hy.durationMs)}`);
   }
   if (microSmeltCycles >= 2) {
     findings.push(`Micro-smelting waste: ${microSmeltCycles} tiny smelt cycle(s) (<= 2 items) out of ${smeltCycles} total`);
@@ -920,6 +945,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       nightWaitMs,
       nightWaitCount,
       stepBlowups,
+      lowHuntYields,
       exploreMetrics,
       logGaps,
     },
