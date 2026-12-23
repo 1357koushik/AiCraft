@@ -149,5 +149,11 @@ describe('crossesChasm', () => {
     expect(isHeadingForbidden({ dx: 0, dz: -1 }, forbidWest)).toBe(false);
     expect(isHeadingForbidden({ dx: 1, dz: 0 }, forbidWest)).toBe(false);
     expect(isHeadingForbidden({ dx: -1, dz: 0 }, undefined)).toBe(false);
+    // Forbid both corridor reverse (west) and active breakout reverse (south) to block 180-degree U-turns.
+    const forbidBoth = [{ dx: -1, dz: 0 }, { dx: 0, dz: 1 }];
+    expect(isHeadingForbidden({ dx: 0, dz: 1 }, forbidBoth)).toBe(true);
+    expect(isHeadingForbidden({ dx: -1, dz: 0 }, forbidBoth)).toBe(true);
+    expect(isHeadingForbidden({ dx: 1, dz: 0 }, forbidBoth)).toBe(false);
+    expect(isHeadingForbidden({ dx: 0, dz: -1 }, forbidBoth)).toBe(false);
   });
 });

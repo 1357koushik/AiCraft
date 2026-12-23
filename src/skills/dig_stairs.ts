@@ -271,10 +271,14 @@ export function tunnelHeadings(at: { x: number; z: number }, tx: number, tz: num
  * down or up a block at a time toward the target's height, turns aside from liquids, fills gaps in the floor. Stops
  * within `range` blocks (flat) of the target or after `maxSteps`.
  */
-/** True when a candidate tunnel heading moves into a forbidden direction (e.g. backwards along a locked bridge). */
-export function isHeadingForbidden(h: { dx: number; dz: number }, forbidDir?: { dx: number; dz: number }): boolean {
-  if (!forbidDir) return false;
-  return h.dx * forbidDir.dx + h.dz * forbidDir.dz > 0;
+/** True when a candidate tunnel heading moves into any forbidden direction (e.g. backwards along a bridge/breakout). */
+export function isHeadingForbidden(
+  h: { dx: number; dz: number },
+  forbid?: { dx: number; dz: number } | ReadonlyArray<{ dx: number; dz: number }>,
+): boolean {
+  if (!forbid) return false;
+  const list = Array.isArray(forbid) ? forbid : [forbid];
+  return list.some((d) => h.dx * d.dx + h.dz * d.dz > 0);
 }
 
 export async function tunnelToward(
@@ -283,7 +287,7 @@ export async function tunnelToward(
   range = 2,
   maxSteps = 800,
   maxOpenBridge = 3,
-  forbidDir?: { dx: number; dz: number },
+  forbidDir?: { dx: number; dz: number } | ReadonlyArray<{ dx: number; dz: number }>,
 ): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;

@@ -1035,8 +1035,14 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           for (let seg = 0; seg < 6 && !ctx.signal.aborted; seg++) {
             const mp = bot.entity.position.clone();
             if (seg > 0 && crossesChasm(bot, mp.x + ux * 12, mp.z + uz * 12)) break;
-            const forbidBack = corridorAxis ? { dx: -DIR_VECTORS[corridorAxis][0], dz: -DIR_VECTORS[corridorAxis][1] } : undefined;
-            const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60, corridorAxis ? 12 : 3, forbidBack);
+            const forbidDirs: Array<{ dx: number; dz: number }> = [];
+            if (corridorAxis) forbidDirs.push({ dx: -DIR_VECTORS[corridorAxis][0], dz: -DIR_VECTORS[corridorAxis][1] });
+            const bux = -Math.round(ux);
+            const buz = -Math.round(uz);
+            if ((bux !== 0 || buz !== 0) && !forbidDirs.some((d) => d.dx === bux && d.dz === buz)) {
+              forbidDirs.push({ dx: bux, dz: buz });
+            }
+            const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60, corridorAxis ? 12 : 3, forbidDirs);
             ctx.log(`[explore_for] plateau breakout seg ${seg + 1} (${compass(ux, uz)}): ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
             evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
             reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
