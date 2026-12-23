@@ -125,4 +125,10 @@ describe('fireball sidestep cliff & lava guard', () => {
     expect(shouldRetreatFromGhastBombardment(2, true)).toBe(true);
     expect(shouldRetreatFromGhastBombardment(3, false)).toBe(false);
   });
+
+  it('cools down reached rim target cells unconditionally to avoid bridge-tip ping-pong', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync('src/reflexes/breath_guard.ts', 'utf8');
+    expect(src).toMatch(/Cool down `c` unconditionally[\s\S]*?recentRimCells\.set\(`\$\{c\.x\},\$\{c\.y\},\$\{c\.z\}`, Date\.now\(\) \+ 20000\);/);
+  });
 });

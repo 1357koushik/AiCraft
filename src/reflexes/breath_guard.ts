@@ -558,7 +558,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         if (recentRimCells.size > 32) {
           for (const [k, exp] of recentRimCells) if (exp <= Date.now()) recentRimCells.delete(k);
         }
-        if (Date.now() - lastRimLogAt > 3000) {
+        if (Date.now() - lastRimLogAt > 6000) {
           lastRimLogAt = Date.now();
           onEvent({ reflex: 'breath', detail: `beside a drop with a mob about: stepping away to ${c.x} ${c.y} ${c.z}` });
         }
@@ -569,9 +569,9 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         const until = Date.now() + 650;
         while (Date.now() < until && bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) await new Promise((r) => setTimeout(r, 50));
         bot.clearControlStates();
-        // If we failed to reach `c`, cool down `c` too so we do not thrash on the exact same blocked target cell.
+        // Cool down `c` unconditionally (reached or not) so a 1-wide bridge tip cannot ping-pong onto the same rim cell.
+        recentRimCells.set(`${c.x},${c.y},${c.z}`, Date.now() + 20000);
         if (bot.entity.position.floored().distanceTo(new Vec3(c.x, c.y, c.z)) > 0) {
-          recentRimCells.set(`${c.x},${c.y},${c.z}`, Date.now() + 20000);
           break;
         }
       }
