@@ -302,6 +302,22 @@ describe('obtain goes through hunt for mob-only food', () => {
     expect(shouldAbandonDistantEnderman('enderman', 10, 9000)).toBe(false);
     expect(shouldAbandonDistantEnderman('enderman', 37.5, 5000)).toBe(false);
   });
+
+  it('rejects solid cave walls and enclosed tunnels as reusable Enderman canopies', async () => {
+    const { isEndermanCanopyValid } = await import('../../src/skills/hunt.js');
+    const c = new Vec3(10, 55, -100);
+    const makeBot = (solidFn: (x: number, y: number, z: number) => boolean) => ({
+      blockAt: (p: Vec3) => ({ name: solidFn(p.x, p.y, p.z) ? 'netherrack' : 'air', boundingBox: solidFn(p.x, p.y, p.z) ? 'block' : 'empty' }),
+    });
+    // Real open 3x3 canopy: floor at y=54, roof at y=57, open feet+head on all 4 sides.
+    const openCanopy = makeBot((x, y, z) => (y === 54 && x === 10 && z === -100) || (y === 57 && Math.abs(x - 10) <= 1 && Math.abs(z + 100) <= 1));
+    expect(isEndermanCanopyValid(openCanopy, c)).toBe(true);
+    // Solid cave/tunnel wall: rock fills center or 2+ sides -> must NOT match!
+    const solidCenter = makeBot((x, y, z) => y === 54 || y === 57 || (x === 10 && z === -100 && y === 55));
+    expect(isEndermanCanopyValid(solidCenter, c)).toBe(false);
+    const narrowTunnel = makeBot((x, y, z) => y === 54 || y === 57 || (x !== 10 && Math.abs(y - 55.5) < 1));
+    expect(isEndermanCanopyValid(narrowTunnel, c)).toBe(false);
+  });
 });
 
 describe('equipment expectation', () => {

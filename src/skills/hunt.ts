@@ -283,16 +283,22 @@ function pickCanopyBlock(bot: Bot): string | null {
   return null;
 }
 
-function isEndermanCanopyValid(bot: any, c: Vec3): boolean {
+export function isEndermanCanopyValid(bot: any, c: Vec3): boolean {
   if (typeof bot.blockAt !== 'function') return false;
-  const roof = bot.blockAt(c.offset(0, 2, 0));
-  if (roof?.boundingBox !== 'block') return false;
-  const floor = bot.blockAt(c.offset(0, -1, 0));
-  if (floor?.boundingBox !== 'block') return false;
+  const isSolidBlock = (p: Vec3) => bot.blockAt(p)?.boundingBox === 'block';
+  if (!isSolidBlock(c.offset(0, 2, 0))) return false;
+  if (!isSolidBlock(c.offset(0, -1, 0))) return false;
+  // Require open standing space inside the canopy (never treat solid rock/tunnel walls as a canopy).
+  if (isSolidBlock(c) || isSolidBlock(c.offset(0, 1, 0))) return false;
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    if (bot.blockAt(c.offset(dx, 2, dz))?.boundingBox !== 'block') return false;
+    if (!isSolidBlock(c.offset(dx, 2, dz))) return false;
   }
-  return true;
+  // Require at least 3 open sides at feet+head height so Endermen can approach into melee reach.
+  let openSides = 0;
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (!isSolidBlock(c.offset(dx, 0, dz)) && !isSolidBlock(c.offset(dx, 1, dz))) openSides++;
+  }
+  return openSides >= 3;
 }
 
 /**
