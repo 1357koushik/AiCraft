@@ -637,6 +637,12 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
                 onEvent({ reflex: 'breath', detail: `ghast rim cover: placing ${blockItem.name} at ${cover.target.x} ${cover.target.y} ${cover.target.z}` });
                 await bot.equip(blockItem, 'hand');
                 await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 900).catch(() => undefined);
+                // Stack a second block at eye height so the fireball cannot fly over the 1-high wall and blast the bot off.
+                const lower = bot.blockAt(new Vec3(cover.target.x, cover.target.y, cover.target.z));
+                const upper = bot.blockAt(new Vec3(cover.target.x, cover.target.y + 1, cover.target.z));
+                if (lower?.boundingBox === 'block' && (!upper || upper.boundingBox !== 'block')) {
+                  await placeBlockWithTimeout(bot, lower, new Vec3(0, 1, 0), 900).catch(() => undefined);
+                }
               } catch { /* keep shielding */ }
             }
           }

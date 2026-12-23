@@ -131,4 +131,10 @@ describe('fireball sidestep cliff & lava guard', () => {
     const src = fs.readFileSync('src/reflexes/breath_guard.ts', 'utf8');
     expect(src).toMatch(/Cool down `c` unconditionally[\s\S]*?recentRimCells\.set\(`\$\{c\.x\},\$\{c\.y\},\$\{c\.z\}`, Date\.now\(\) \+ 20000\);/);
   });
+
+  it('stacks ghast rim cover two blocks tall to block eye-height fireballs', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync('src/reflexes/breath_guard.ts', 'utf8');
+    expect(src).toMatch(/Stack a second block at eye height[\s\S]*?cover\.target\.y \+ 1/);
+  });
 });
