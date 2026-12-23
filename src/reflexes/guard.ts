@@ -1105,7 +1105,16 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
         const startedAt = Date.now();
         const until = startedAt + 12000;
         const FILL_BLOCKS = ['netherrack', 'cobblestone', 'cobbled_deepslate', 'dirt', 'soul_sand', 'soul_soil', 'basalt', 'blackstone', 'nether_bricks', 'stone', 'oak_planks'];
-        while (Date.now() < until && isTouchingLava(bot)) {
+        let drySince = 0;
+        while (Date.now() < until) {
+          if (isTouchingLava(bot)) {
+            drySince = 0;
+          } else {
+            if (drySince === 0) drySince = Date.now();
+            // Exit hysteresis: stay in lava escape until grounded and dry for >= 400ms
+            // so mid-jump air ticks do not release the bot straight back into the same lava pool.
+            if (bot.entity?.onGround && Date.now() - drySince >= 400) break;
+          }
           const fyNow = Math.floor(bot.entity.position.y);
           const dryOpen = (b: any) => Boolean(b?.position) && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 1, 0))?.name ?? '') && AIR_LIKE.test(bot.blockAt(b.position.offset(0, 2, 0))?.name ?? '');
           const noAdjacentLava = (b: any) => Boolean(b?.position) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => /lava/.test(bot.blockAt(b.position.offset(dx, 1, dz))?.name ?? ''));
