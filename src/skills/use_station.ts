@@ -12,7 +12,7 @@ import { sleep } from './world.js';
 import { bagCounts } from './store.js';
 import { WINDOW_LAYOUTS, runSpecialStation } from './windows.js';
 import { equipWithTimeout, placeBlockWithTimeout } from '../utils/bot_timeout.js';
-import { recordPlacedStation, recoverTrackedStation, shouldRecoverStation } from './station_tracker.js';
+import { findReusableTrackedStation, PortableStationKind, recordPlacedStation, recoverTrackedStation, shouldRecoverStation } from './station_tracker.js';
 
 /**
  * use_station: run a furnace, smoker, blast furnace or stonecutter job from start to finish.
@@ -863,12 +863,16 @@ export const useStationSkill: SkillDefinition<UseStationArgs> = {
     const recipe = r.plan!.recipe!;
     const out = args.station === 'stonecutter' ? await runCutting(ctx, args, recipe, block, evidence) : await runCooking(ctx, args, recipe, block, evidence);
     const broken: { x: number; y: number; z: number; block: string }[] = [];
-    if (acq.placed && !ctx.signal.aborted && shouldRecoverPlacedFurnace(args.station, out.status, bag(ctx.bot), args.input)) {
-      if (await recoverTrackedStation(ctx, acq.placed, args.station, evidence)) {
-        broken.push(acq.placed);
+    const reused = !acq.placed && /^(furnace|smoker|blast_furnace)$/.test(args.station)
+      ? findReusableTrackedStation(ctx.bot, args.station as PortableStationKind, 16)
+      : null;
+    const recoverPos = acq.placed ?? (reused ? { x: reused.pos.x, y: reused.pos.y, z: reused.pos.z, block: args.station } : null);
+    if (recoverPos && !ctx.signal.aborted && shouldRecoverPlacedFurnace(args.station, out.status, bag(ctx.bot), args.input)) {
+      if (await recoverTrackedStation(ctx, recoverPos, args.station, evidence)) {
+        broken.push(recoverPos);
       }
     }
-    if (acq.placed) out.worldDelta = { placed: [acq.placed], broken };
+    if (acq.placed || broken.length) out.worldDelta = { placed: acq.placed ? [acq.placed] : [], broken };
     return out;
   },
 };

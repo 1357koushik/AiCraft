@@ -249,6 +249,7 @@ describe('gameplay invariant audits', () => {
 
     const stationSrc = read('src/skills/use_station.ts');
     expect(stationSrc).toMatch(/recordPlacedStation\(/);
+    expect(stationSrc).toMatch(/findReusableTrackedStation\(/);
     expect(stationSrc).toMatch(/recoverTrackedStation\(/);
   });
 
