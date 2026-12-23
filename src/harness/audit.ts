@@ -283,7 +283,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
 
     const reflexMatch = /^\[reflex\] ([^:]+): (.+)$/.exec(msg);
     if (reflexMatch && !/^(?:took over|released|state )/.test(reflexMatch[2])) {
-      const normDetail = reflexMatch[2].replace(/-?\d+(?:\.\d+)?/g, '#').replace(/\s+/g, ' ').trim();
+      // Bucket `ledge: ... (x, y, z)` by 10m cells so crossing 6 distinct bridge edges 12m apart
+      // isn't conflated with thrashing back and forth at the same ledge.
+      const normDetail = reflexMatch[1] === 'ledge'
+        ? reflexMatch[2].replace(/-?\d+(?:\.\d+)?/g, (n) => String(Math.round(Number(n) / 10))).replace(/\s+/g, ' ').trim()
+        : reflexMatch[2].replace(/-?\d+(?:\.\d+)?/g, '#').replace(/\s+/g, ' ').trim();
       const sig = `${reflexMatch[1]}: ${normDetail}`;
       const arr = reflexMsgTimes.get(sig) ?? [];
       arr.push(ms);

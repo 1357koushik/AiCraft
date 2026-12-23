@@ -497,4 +497,15 @@ describe('revision tracking', () => {
     const report = auditRunDir(dir);
     expect(report.findings.some((f) => /Premature exploration exit/i.test(f))).toBe(true);
   });
+
+  it('does not flag reflex_thrash when ledge stops advance across distinct 10m bridge segments', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T14:16:00.000Z');
+    const lines = [300, 311, 322, 336, 347, 360].map(
+      (x, i) => `${new Date(base + i * 8000).toISOString()} [reflex] ledge: stopped at a drop ahead at (${x}, 89, -28)`,
+    );
+    fs.writeFileSync(path.join(dir, 'plan.log'), lines.join('\n') + '\n');
+    const report = auditRunDir(dir);
+    expect(report.gateFailures.some((f) => f.rule === 'reflex_thrash')).toBe(false);
+  });
 });
