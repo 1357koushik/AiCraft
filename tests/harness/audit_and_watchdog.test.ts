@@ -444,5 +444,6 @@ describe('revision tracking', () => {
     expect(report.metrics.nightWaitCount).toBe(1);
     expect(report.metrics.nightWaitMs).toBe(383_000);
     expect(report.findings.some((f) => /Night wait waste/i.test(f))).toBe(true);
+    expect(report.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(false);
   });
 });

@@ -101,4 +101,15 @@ describe('crossesChasm', () => {
     expect(exploreSidesteps(true, 'warped_nylium', true)).toEqual([]);
     expect(exploreSidesteps(false, 'village', false)).toEqual([60, -60, 120, -120]);
   });
+
+  it('never includes the opposite direction when breaking out of a locked cardinal corridor', async () => {
+    const { breakoutAngles } = await import('../../src/skills/explore_for.js');
+    const eastBreak = breakoutAngles(0, 'east');
+    expect(eastBreak).toHaveLength(3);
+    expect(eastBreak.some((a) => Math.cos(a) < -0.5)).toBe(false); // never west!
+    const northBreak = breakoutAngles(0, 'north');
+    expect(northBreak).toHaveLength(3);
+    expect(northBreak.some((a) => Math.sin(a) > 0.5)).toBe(false); // never south!
+    expect(breakoutAngles(0, null)).toHaveLength(4);
+  });
 });

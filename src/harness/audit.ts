@@ -195,6 +195,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let smeltCycles = 0;
   let microSmeltCycles = 0;
   const smeltingWindows: Array<{ startMs: number; endMs: number }> = [];
+  const shelterWindows: Array<{ startMs: number; endMs: number }> = [];
   let activeSmeltIdx: number | null = null;
   let placedStationsLog = 0;
   let recoveredStationsLog = 0;
@@ -242,6 +243,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       const st = open.get(key);
       if (st) {
         rawSteps.push({ step: key, startMs: st.startMs, endMs: ms, status: em[2], detail: st.detail, endMsg: em[3] });
+        if (/^shelter\b.*"until":"morning"/.test(st.detail)) {
+          shelterWindows.push({ startMs: st.startMs, endMs: ms });
+        }
         open.delete(key);
       }
     }
@@ -462,10 +466,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       }
 
       const inSmeltingWindow = smeltingWindows.some((w) => ms >= w.startMs && ms <= w.endMs);
+      const inShelterWindow = shelterWindows.some((w) => ms >= w.startMs && ms <= w.endMs);
       if (!lastMovePos) {
         lastMovePos = pos;
         lastMoveMs = ms;
-      } else if (inSmeltingWindow) {
+      } else if (inSmeltingWindow || inShelterWindow) {
         lastMovePos = pos;
         lastMoveMs = ms;
       } else {

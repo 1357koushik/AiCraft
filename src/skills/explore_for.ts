@@ -288,6 +288,19 @@ export function exploreSidesteps(inNether: boolean, targetLabel: string, legCros
   return [60, -60];
 }
 
+/**
+ * Candidate plateau breakout angles (radians, atan2(dz, dx)).
+ * When locked onto a straight `corridorAxis`, excludes the exact opposite heading so a breakout
+ * can never dig backwards down the corridor it just carved.
+ */
+export function breakoutAngles(breakoutIdx: number, corridorAxis: CardinalDirection | null): number[] {
+  const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+  const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
+  if (!corridorAxis) return ordered;
+  const [cvx, cvz] = DIR_VECTORS[corridorAxis];
+  return ordered.filter((a) => Math.cos(a) * cvx + Math.sin(a) * cvz > -0.5);
+}
+
 export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number, maxDist = 1024): boolean {
   return inNether && legs >= 4 && plateauLegs >= 4 && reach < maxDist * 0.75;
 }
@@ -922,7 +935,7 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
         const beforeBreak = bot.entity.position.clone();
         const prevReachBeforeBreak = reach;
         const dirs = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
-        const ordered = dirs.map((_, idx) => dirs[(breakoutIdx + idx) % dirs.length]);
+        const ordered = breakoutAngles(breakoutIdx, corridorAxis);
         const safeAngles = ordered.filter((a) => !crossesChasm(bot, beforeBreak.x + Math.cos(a) * 20, beforeBreak.z + Math.sin(a) * 20));
         // Prefer land/non-chasm directions only; do not radiate `+`/`T` bridges across multiple chasm directions from one spot.
         const tryAngles = safeAngles.length ? safeAngles : ordered.slice(0, 1);
