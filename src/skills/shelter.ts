@@ -18,6 +18,7 @@ import { craftWithTableDeps } from './craft_deps.js';
 import { craftableBedColor, trySleepThroughNight } from './sleep.js';
 import { chopTreeSkill } from './chop_tree.js';
 import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
+import { emitTimelineEvent } from '../utils/timeline_sink.js';
 
 /**
  * shelter: the "no bed at night" move. Seal the bot into a closed 1x1x2 space no mob can reach, wait there until
@@ -1019,6 +1020,10 @@ async function runShelter(ctx: Ctx, args: ShelterArgs): Promise<SkillOutcome> {
   // Wait.
   const startTod = timeOfDay(bot);
   const untilMorning = args.minutes === undefined;
+  if (untilMorning) {
+    ctx.log(`[shelter] waiting_for_morning (time of day ${startTod ?? 'unknown'})`);
+    emitTimelineEvent('shelter_wait_morning', { pos: [feet.x, feet.y, feet.z], timeOfDay: startTod ?? null });
+  }
   const deadline = untilMorning ? startedAt + MAX_WAIT_MORNING_MS : Date.now() + args.minutes! * 60000;
   let repairs = 0;
   let ended = 'time ran out';

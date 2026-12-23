@@ -68,7 +68,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const file = resolvePlanPath(args.shift());
   if (!file || !fs.existsSync(file)) {
-    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n] [--save-checkpoint name] [--from-checkpoint name] [--save-micro-checkpoints] [--parallel [n]] [--bail] [--no-efficiency-gate]');
+    console.log('Usage: npm run plan -- <scenarios/plans/plan.json> [--seeds a,b,c] [--repeat n] [--save-checkpoint name] [--from-checkpoint name] [--save-micro-checkpoints] [--fast-night] [--parallel [n]] [--bail] [--no-efficiency-gate]');
     process.exit(2);
   }
   const spec = loadPlanFile(file);
@@ -77,6 +77,7 @@ async function main(): Promise<void> {
   let saveCheckpoint: string | undefined;
   let fromCheckpoint: string | undefined;
   let saveMicroCheckpoints = false;
+  let fastNight = false;
   let parallelMode: 'auto' | number | undefined;
   let bail = false;
   let workerOut: string | undefined;
@@ -88,6 +89,7 @@ async function main(): Promise<void> {
     else if (flag === '--save-checkpoint') saveCheckpoint = args.shift();
     else if (flag === '--from-checkpoint') fromCheckpoint = args.shift();
     else if (flag === '--save-micro-checkpoints') saveMicroCheckpoints = true;
+    else if (flag === '--fast-night') fastNight = true;
     else if (flag === '--parallel') {
       const next = args[0];
       if (next && !next.startsWith('--')) {
@@ -129,6 +131,7 @@ async function main(): Promise<void> {
           if (saveCheckpoint) childArgs.push('--save-checkpoint', saveCheckpoint);
           if (fromCheckpoint) childArgs.push('--from-checkpoint', fromCheckpoint);
           if (saveMicroCheckpoints) childArgs.push('--save-micro-checkpoints');
+          if (fastNight) childArgs.push('--fast-night');
           if (!efficiencyGate) childArgs.push('--no-efficiency-gate');
           const { code } = await spawnTsxWorker('scripts/run_plan.ts', childArgs, {
             label: `seed:${job.seed ?? 'random'}#${job.repeatIndex}`,
@@ -165,9 +168,12 @@ async function main(): Promise<void> {
         if (fromCheckpoint?.startsWith('micro:')) {
           console.log(`[plan] iterating from micro-checkpoint ${fromCheckpoint} (not an acceptance run)`);
         }
+        if (fastNight) {
+          console.log('[plan] --fast-night enabled: skipping shelter until-morning waits via RCON time set day (non-acceptance; official checkpoint saves disabled)');
+        }
         const out = await runPlanSpec(
           { ...spec, seed, checkpoint: effectiveCheckpoint },
-          { saveCheckpoint: fromCheckpoint?.startsWith('micro:') ? undefined : saveCheckpoint, saveMicroCheckpoints },
+          { saveCheckpoint: fromCheckpoint?.startsWith('micro:') || fastNight ? undefined : saveCheckpoint, saveMicroCheckpoints, fastNight },
         );
         const audit = auditFinishedRun(out.runDir, efficiencyGate);
         entry = {

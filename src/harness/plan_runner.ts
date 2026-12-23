@@ -58,7 +58,7 @@ export function loadPlanFile(filePath: string): PlanSpec {
 
 export async function runPlanSpec(
   spec: PlanSpec,
-  opts: { registry?: SkillRegistry; botName?: string; log?: (l: string) => void; saveCheckpoint?: string; saveMicroCheckpoints?: boolean } = {}
+  opts: { registry?: SkillRegistry; botName?: string; log?: (l: string) => void; saveCheckpoint?: string; saveMicroCheckpoints?: boolean; fastNight?: boolean } = {}
 ): Promise<PlanRunOutput> {
   const registry = opts.registry ?? buildRegistry();
   const check = validatePlan(spec.plan, registry);
@@ -98,7 +98,7 @@ export async function runPlanSpec(
         ].join('\n'),
       };
     },
-    { botName: opts.botName, log: opts.log, extraFiles: { 'plan.json': spec }, saveCheckpoint: opts.saveCheckpoint, saveMicroCheckpoints: opts.saveMicroCheckpoints }
+    { botName: opts.botName, log: opts.log, extraFiles: { 'plan.json': spec }, saveCheckpoint: opts.saveCheckpoint, saveMicroCheckpoints: opts.saveMicroCheckpoints, fastNight: opts.fastNight }
   );
   return { ...out, plan: planResult };
 }

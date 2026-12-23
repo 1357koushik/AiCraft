@@ -84,6 +84,8 @@ export interface AuditMetrics {
   navBlockCount: number;
   tacticEventCount: number;
   tactical: TacticalAuditSummary;
+  nightWaitMs: number;
+  nightWaitCount: number;
   stepBlowups: StepBlowup[];
   exploreMetrics: ExploreProgressMetric[];
   logGaps: string[];
@@ -607,6 +609,19 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     hadBedBeforeNether,
   };
 
+  // Detect wasted real-time night waits in sealed shelters without sleeping.
+  let nightWaitMs = 0;
+  let nightWaitCount = 0;
+  for (const s of steps) {
+    if (/^shelter\b.*"until":"morning"/.test(s.detail) && s.durationMs > 90_000) {
+      nightWaitCount++;
+      nightWaitMs += s.durationMs;
+    }
+  }
+  if (nightWaitCount > 0) {
+    findings.push(`Night wait waste: waited ${fmtDur(nightWaitMs)} across ${nightWaitCount} shelter until-morning step(s) (>90s each) — use a bed or --fast-night for dev loops`);
+  }
+
   // Per-step time blowups
   const stepBlowups: StepBlowup[] = [];
   for (const s of steps) {
@@ -873,6 +888,8 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       navBlockCount: navBlocks.length,
       tacticEventCount: tacticEvents.length,
       tactical,
+      nightWaitMs,
+      nightWaitCount,
       stepBlowups,
       exploreMetrics,
       logGaps,

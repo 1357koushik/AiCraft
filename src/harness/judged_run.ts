@@ -182,7 +182,7 @@ async function connectBot(port: number, username: string): Promise<Bot> {
 export async function runJudged(
   spec: JudgedSpec,
   body: (ctx: BodyContext) => Promise<BodyOutput>,
-  opts: { botName?: string; log?: (l: string) => void; extraFiles?: Record<string, unknown>; saveCheckpoint?: string; saveMicroCheckpoints?: boolean } = {}
+  opts: { botName?: string; log?: (l: string) => void; extraFiles?: Record<string, unknown>; saveCheckpoint?: string; saveMicroCheckpoints?: boolean; fastNight?: boolean } = {}
 ): Promise<JudgedOutput> {
   const log = opts.log ?? ((l: string) => console.log(l));
   const botName = opts.botName ?? 'dragonai';
@@ -200,10 +200,35 @@ export async function runJudged(
   // A frozen main thread runs nothing else: catch it, write where it was stuck, and end the run (see stall_watch.ts).
   const stopStallWatch = startStallWatch(path.join(runDir, 'stall.txt'));
   let microRecorder: MicroCheckpointRecorder | null = null;
+  const fastNight = Boolean(opts.fastNight || process.env.AICRAFT_FAST_NIGHT === '1');
+  let lastFastNightAt = 0;
+  let running: RunningServer | null = null;
+  let bot: Bot | null = null;
   const runLog = (line: string) => {
     fileLog.write(`${new Date().toISOString()} ${line}\n`);
     microRecorder?.onLogLine(line);
     log(line);
+    if (
+      fastNight &&
+      running &&
+      /^\[shelter\] waiting_for_morning\b/.test(line) &&
+      /overworld/.test(String((bot as any)?.game?.dimension ?? 'overworld')) &&
+      Date.now() - lastFastNightAt > 5000
+    ) {
+      lastFastNightAt = Date.now();
+      void running.rcon
+        .command('time set day')
+        .then((res) => {
+          const msg = `[fast-night] skipped morning wait via RCON time set day -> ${String(res).trim()} (non-acceptance)`;
+          fileLog.write(`${new Date().toISOString()} ${msg}\n`);
+          log(msg);
+        })
+        .catch((err) => {
+          const msg = `[fast-night] time set day failed: ${(err as Error).message}`;
+          fileLog.write(`${new Date().toISOString()} ${msg}\n`);
+          log(msg);
+        });
+    }
   };
   runLog(`[version] ${formatCodeVersion(codeVersion())}`);
 
@@ -223,8 +248,6 @@ export async function runJudged(
   server.prepareWorld(world);
   log(`[${spec.kind}] run ${runId}: starting server (seed ${spec.seed ?? 'random'})`);
 
-  let running: RunningServer | null = null;
-  let bot: Bot | null = null;
   let owner: OwnerSim | null = null;
   let verdict: Verdict;
   let summary = '';
@@ -509,14 +532,18 @@ export async function runJudged(
   if (Object.keys(gameRules).length) (verdict as any).gameRules = gameRules;
   Object.assign(verdict, codeVersion());
   if (opts.saveCheckpoint) {
-    const why = refuseToSave(verdict) ?? (spec.seed ? null : 'the run has no seed');
-    if (why) log(`[${spec.kind}] not saving checkpoint ${opts.saveCheckpoint}: ${why}`);
-    else {
-      try {
-        const dir = writeCheckpoint({ worldDir: server.worldDir(runId), placesFile: path.join(runDir, 'places.json'), manifest: manifestFromRun(opts.saveCheckpoint, spec.seed!, runId, verdict) });
-        log(`[${spec.kind}] saved checkpoint ${dir}`);
-      } catch (err) {
-        log(`[${spec.kind}] could not save checkpoint ${opts.saveCheckpoint}: ${(err as Error).message}`);
+    if (fastNight) {
+      log(`[${spec.kind}] not saving official checkpoint ${opts.saveCheckpoint}: --fast-night was enabled (non-acceptance)`);
+    } else {
+      const why = refuseToSave(verdict) ?? (spec.seed ? null : 'the run has no seed');
+      if (why) log(`[${spec.kind}] not saving checkpoint ${opts.saveCheckpoint}: ${why}`);
+      else {
+        try {
+          const dir = writeCheckpoint({ worldDir: server.worldDir(runId), placesFile: path.join(runDir, 'places.json'), manifest: manifestFromRun(opts.saveCheckpoint, spec.seed!, runId, verdict) });
+          log(`[${spec.kind}] saved checkpoint ${dir}`);
+        } catch (err) {
+          log(`[${spec.kind}] could not save checkpoint ${opts.saveCheckpoint}: ${(err as Error).message}`);
+        }
       }
     }
   }

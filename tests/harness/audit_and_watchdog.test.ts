@@ -429,4 +429,20 @@ describe('revision tracking', () => {
     const idleReport = auditRunDir(idleDir);
     expect(idleReport.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(true);
   });
+
+  it('flags long sealed shelter until-morning waits as night wait waste', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T12:26:08.000Z');
+    fs.writeFileSync(
+      path.join(dir, 'plan.log'),
+      [
+        `${new Date(base).toISOString()} [plan] step 7/17: shelter {"until":"morning"}`,
+        `${new Date(base + 383_000).toISOString()} [plan] step 7 -> done: Sealed in, waited until morning.`,
+      ].join('\n') + '\n',
+    );
+    const report = auditRunDir(dir);
+    expect(report.metrics.nightWaitCount).toBe(1);
+    expect(report.metrics.nightWaitMs).toBe(383_000);
+    expect(report.findings.some((f) => /Night wait waste/i.test(f))).toBe(true);
+  });
 });
