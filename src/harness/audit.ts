@@ -684,6 +684,20 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   const allLedgeTriggers = [...ledgeEventTimes, ...highDropBridgeTimes];
   const postLedgeFalls = fallDeathTimes.filter((fd) => allLedgeTriggers.some((t) => fd.ms >= t && fd.ms - t <= 30_000)).length;
 
+  // Premature exploration exit: stopped with not_found_nearby far below maxDistance and before wall-clock cap.
+  const prematureExplores: Array<{ step: string; reach: number; limit: number; durationMs: number }> = [];
+  for (const s of rawSteps) {
+    if (!/^explore_for\b/.test(s.detail) || s.status !== 'failed') continue;
+    const pm = /up to about (\d+) blocks from the start \(limit (\d+)\)/.exec(s.endMsg);
+    if (!pm) continue;
+    const reach = Number(pm[1]);
+    const limit = Number(pm[2]);
+    const durationMs = Math.max(0, s.endMs - s.startMs);
+    if (limit > 0 && reach < limit * 0.35 && durationMs < 780_000) {
+      prematureExplores.push({ step: s.step, reach, limit, durationMs });
+    }
+  }
+
   // Low hunt/drop yield detector: catches multi-minute Enderman/blaze loops that roam without converting kills.
   const lowHuntYields: Array<{ step: string; item: string; gained: number; durationMs: number }> = [];
   for (const s of steps) {
@@ -751,6 +765,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   }
   for (const b of stepBlowups) {
     findings.push(`Step time blowup: step ${b.step} took ${fmtDur(b.durationMs)} (budget ${fmtDur(b.budgetMs)}) for ${b.detail}`);
+  }
+  for (const pe of prematureExplores) {
+    findings.push(`Premature exploration exit: step ${pe.step} stopped at ${pe.reach}m of ${pe.limit}m limit (${Math.round((pe.reach / pe.limit) * 100)}%) after ${fmtDur(pe.durationMs)}`);
   }
   for (const hy of lowHuntYields) {
     findings.push(`Low hunt yield: step ${hy.step} gained only ${hy.gained} ${hy.item}(s) in ${fmtDur(hy.durationMs)}`);

@@ -131,4 +131,10 @@ describe('crossesChasm', () => {
     expect(tunnelLateralDriftExceeded(113.28, 32.43, 113.5, 30.5, 1, 0)).toBe(true);
     expect(tunnelLateralDriftExceeded(113.1, 30.6, 113.5, 30.5, 1, 0)).toBe(false);
   });
+
+  it('gives locked Nether corridors enough loop iterations to tolerate chasm skips and short stops', async () => {
+    const { maxExploreIterations } = await import('../../src/skills/explore_for.js');
+    expect(maxExploreIterations(16, true)).toBe(64);
+    expect(maxExploreIterations(16, false)).toBe(16);
+  });
 });

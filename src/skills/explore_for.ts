@@ -306,6 +306,15 @@ export function breakoutAngles(breakoutIdx: number, corridorAxis: CardinalDirect
  * perpendicularly after plateau breakouts so the bot advances from its new lane instead of doubling back
  * into the cliff it just escaped).
  */
+/**
+ * Maximum loop iterations for an outward search.
+ * Straight Nether corridors recompute `nextDist` from live `reach`, so short unsafe/chasm stops must not
+ * exhaust the fixed `maxDist / 64` waypoint count at 260m while still under the walk/time/stall caps.
+ */
+export function maxExploreIterations(waypointCount: number, corridorActive: boolean): number {
+  return corridorActive ? Math.max(waypointCount * 4, 64) : waypointCount;
+}
+
 export function corridorWaypointXZ(
   start: { x: number; z: number },
   anchor: { x: number; z: number },
@@ -828,10 +837,12 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     let breakoutIdx = 0;
     let corridorAnchor = { x: start.x, z: start.z };
     const recentEnds: Array<{ x: number; z: number }> = [];
-    for (let wi = 0; wi < waypoints.length; wi++) {
+    const maxIters = maxExploreIterations(waypoints.length, corridorAxis !== null);
+    for (let wi = 0; wi < maxIters; wi++) {
       if (ctx.signal.aborted) return interrupted();
       if (walk.walked > cap) break;
-      let w = waypoints[wi];
+      if (corridorAxis && reach >= maxDist - 8) break;
+      let w = waypoints[Math.min(wi, waypoints.length - 1)];
       let wx = start.x + w.dx;
       let wz = start.z + w.dz;
       // On straight Nether fortress corridors, aim ahead of current `reach` from the re-anchored lane so

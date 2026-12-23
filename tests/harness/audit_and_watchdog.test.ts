@@ -483,4 +483,18 @@ describe('revision tracking', () => {
     expect(report.metrics.lowHuntYields).toHaveLength(1);
     expect(report.findings.some((f) => /Low hunt yield/i.test(f))).toBe(true);
   });
+
+  it('flags premature explore_for exits far below maxDistance before the time cap', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T13:08:19.000Z');
+    fs.writeFileSync(
+      path.join(dir, 'plan.log'),
+      [
+        `${new Date(base).toISOString()} [plan] step 1/2: explore_for {"target":"fortress","maxDistance":1024}`,
+        `${new Date(base + 661_000).toISOString()} [plan] step 1 -> failed (not_found_nearby): No nether_fortress found: searched in a spiral, up to about 260 blocks from the start (limit 1024), walking 158 blocks.`,
+      ].join('\n') + '\n',
+    );
+    const report = auditRunDir(dir);
+    expect(report.findings.some((f) => /Premature exploration exit/i.test(f))).toBe(true);
+  });
 });
