@@ -112,4 +112,23 @@ describe('crossesChasm', () => {
     expect(northBreak.some((a) => Math.sin(a) > 0.5)).toBe(false); // never south!
     expect(breakoutAngles(0, null)).toHaveLength(4);
   });
+
+  it('re-anchors a locked Nether corridor perpendicular lane after a plateau breakout', async () => {
+    const { reanchorCorridor, corridorWaypointXZ } = await import('../../src/skills/explore_for.js');
+    const start = { x: 45, z: 88 };
+    const shifted = reanchorCorridor(start, { x: 112, z: 1 }, 'east');
+    expect(shifted).toEqual({ x: 45, z: 1 });
+    expect(corridorWaypointXZ(start, shifted, 'east', 128)).toEqual({ x: 173, z: 1 });
+    // Small drift does not re-anchor the lane.
+    expect(reanchorCorridor(start, { x: 112, z: 82 }, 'east')).toEqual(start);
+  });
+
+  it('never jumps on a non-upward Nether tunnel step near a drop and detects lateral drift', async () => {
+    const { shouldJumpDuringTunnelStep, tunnelLateralDriftExceeded } = await import('../../src/skills/dig_stairs.js');
+    expect(shouldJumpDuringTunnelStep(false, true, true, 4)).toBe(false);
+    expect(shouldJumpDuringTunnelStep(false, true, false, 4)).toBe(true);
+    expect(shouldJumpDuringTunnelStep(true, true, true, 0)).toBe(true);
+    expect(tunnelLateralDriftExceeded(113.28, 32.43, 113.5, 30.5, 1, 0)).toBe(true);
+    expect(tunnelLateralDriftExceeded(113.1, 30.6, 113.5, 30.5, 1, 0)).toBe(false);
+  });
 });

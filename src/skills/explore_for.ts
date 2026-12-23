@@ -301,6 +301,39 @@ export function breakoutAngles(breakoutIdx: number, corridorAxis: CardinalDirect
   return ordered.filter((a) => Math.cos(a) * cvx + Math.sin(a) * cvz > -0.5);
 }
 
+/**
+ * Computes the next straight Nether corridor target from the current corridor anchor (which re-anchors
+ * perpendicularly after plateau breakouts so the bot advances from its new lane instead of doubling back
+ * into the cliff it just escaped).
+ */
+export function corridorWaypointXZ(
+  start: { x: number; z: number },
+  anchor: { x: number; z: number },
+  axis: CardinalDirection,
+  nextDist: number,
+): { x: number; z: number } {
+  const [cvx, cvz] = DIR_VECTORS[axis];
+  if (cvx !== 0) return { x: start.x + Math.round(cvx * nextDist), z: anchor.z };
+  return { x: anchor.x, z: start.z + Math.round(cvz * nextDist) };
+}
+
+/**
+ * Re-anchors the perpendicular coordinate of a locked Nether corridor when a breakout displaced the bot
+ * off-axis by at least `minShift` blocks.
+ */
+export function reanchorCorridor(
+  anchor: { x: number; z: number },
+  pos: { x: number; z: number },
+  axis: CardinalDirection,
+  minShift = 12,
+): { x: number; z: number } {
+  const [cvx] = DIR_VECTORS[axis];
+  if (cvx !== 0) {
+    return Math.abs(pos.z - anchor.z) >= minShift ? { x: anchor.x, z: pos.z } : anchor;
+  }
+  return Math.abs(pos.x - anchor.x) >= minShift ? { x: pos.x, z: anchor.z } : anchor;
+}
+
 export function shouldBreakNetherPlateau(inNether: boolean, legs: number, plateauLegs: number, reach: number, maxDist = 1024): boolean {
   return inNether && legs >= 4 && plateauLegs >= 4 && reach < maxDist * 0.75;
 }
@@ -793,20 +826,23 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
     let plateauStalls = 0;
     let breakoutsWithoutGain = 0;
     let breakoutIdx = 0;
+    let corridorAnchor = { x: start.x, z: start.z };
     const recentEnds: Array<{ x: number; z: number }> = [];
     for (let wi = 0; wi < waypoints.length; wi++) {
       if (ctx.signal.aborted) return interrupted();
       if (walk.walked > cap) break;
       let w = waypoints[wi];
-      // On straight Nether fortress corridors, aim ahead of current `reach` so short unsafe/chasm stops
-      // do not burn through waypoints up to maxDist while the bot is still at ~300m.
+      let wx = start.x + w.dx;
+      let wz = start.z + w.dz;
+      // On straight Nether fortress corridors, aim ahead of current `reach` from the re-anchored lane so
+      // short unsafe/chasm stops do not burn waypoints and plateau breakouts never double back into old cliffs.
       if (corridorAxis && reach < maxDist - NETHER_SCAN_STEP) {
-        const [cvx, cvz] = DIR_VECTORS[corridorAxis];
         const nextDist = Math.min(maxDist, Math.max(NETHER_SCAN_STEP, Math.floor(reach / NETHER_SCAN_STEP + 1) * NETHER_SCAN_STEP));
-        w = { dx: Math.round(cvx * nextDist), dz: Math.round(cvz * nextDist) };
+        const targetXZ = corridorWaypointXZ(start, corridorAnchor, corridorAxis, nextDist);
+        wx = targetXZ.x;
+        wz = targetXZ.z;
+        w = { dx: wx - start.x, dz: wz - start.z };
       }
-      const wx = start.x + w.dx;
-      const wz = start.z + w.dz;
       headings.add(compass(w.dx, w.dz));
       const inNether = /nether/.test(String((bot.game as any)?.dimension ?? ''));
       if (inNether && (bot.health ?? 20) < 12 && !ctx.signal.aborted) {
@@ -977,6 +1013,13 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           if (dirMoved >= 8) break;
         }
         const breakMoved = Math.max(bestMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
+        if (corridorAxis && breakMoved >= 8) {
+          const updated = reanchorCorridor(corridorAnchor, bot.entity.position, corridorAxis);
+          if (updated.x !== corridorAnchor.x || updated.z !== corridorAnchor.z) {
+            corridorAnchor = updated;
+            ctx.log(`[explore_for] re-anchored ${corridorAxis} corridor lane to (${Math.round(corridorAnchor.x)}, ${Math.round(corridorAnchor.z)})`);
+          }
+        }
         breakoutIdx = nextBreakoutIdx(lastTriedIdx, breakMoved >= 8 && gainedReach, dirs.length);
         if (breakMoved >= 8 && gainedReach) {
           okLegs++;

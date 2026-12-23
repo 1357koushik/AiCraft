@@ -397,13 +397,14 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           }
         }
       }
+      const nearDrop = nether && (deepGap(blockAt, plan.floor) || deepGap(blockAt, { x: at.x, y: at.y - 1, z: at.z }));
       await bot.lookAt(dest.offset(0, 1.6, 0), true);
       suspendLedgeStop(nether ? 3500 : 1700);
       try {
         // Crouched in the Nether: a crouching player does not walk off an edge (the client's physics clips the move).
         if (nether) bot.setControlState('sneak', true);
         bot.setControlState('forward', true);
-        if (up || attempt >= 3) bot.setControlState('jump', true);
+        if (shouldJumpDuringTunnelStep(up, nether, nearDrop, attempt)) bot.setControlState('jump', true);
         const until = Date.now() + (nether ? 3000 : 1500);
         while (Date.now() < until && !ctx.signal.aborted) {
           const p = bot.entity.position;
@@ -411,6 +412,8 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
           // Never past the middle of the cell along the heading: the ledge stop stands aside for these steps, and seed 7's
           // tunnel went a block past a cell at a rim's edge and into the lava sea.
           if ((p.x - dest.x) * used.dx + (p.z - dest.z) * used.dz > 0.05) break;
+          // Stop immediately if pushed or drifted sideways off the planned bridge centerline in the Nether.
+          if (nether && tunnelLateralDriftExceeded(p.x, p.z, dest.x, dest.z, used.dx, used.dz)) break;
           await sleep(25);
         }
       } finally {
@@ -434,6 +437,29 @@ export async function tunnelToward(ctx: SkillContext, target: Cell, range = 2, m
     openBridgeRun = bridgedOpen ? openBridgeRun + 1 : 0;
   }
   return { steps: maxSteps, stop: 'limit' };
+}
+
+/**
+ * Jumping in Minecraft bypasses crouch edge-clipping. In the Nether, never jump on a non-upward step
+ * over or beside a deep drop (seed 7 micro_fortress_check jumped off z=31 at attempt >= 3 into a 45-block pit).
+ */
+export function shouldJumpDuringTunnelStep(up: boolean, nether: boolean, nearDrop: boolean, attempt: number): boolean {
+  if (up) return true;
+  if (nether && nearDrop) return false;
+  return attempt >= 3;
+}
+
+/** True when the bot drifted too far laterally from a Nether tunnel/bridge centerline to step safely. */
+export function tunnelLateralDriftExceeded(
+  px: number,
+  pz: number,
+  destX: number,
+  destZ: number,
+  ux: number,
+  uz: number,
+  maxDrift = 0.65,
+): boolean {
+  return Math.abs((px - destX) * uz - (pz - destZ) * ux) > maxDrift;
 }
 
 /**

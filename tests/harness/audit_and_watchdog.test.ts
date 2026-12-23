@@ -446,4 +446,19 @@ describe('revision tracking', () => {
     expect(report.findings.some((f) => /Night wait waste/i.test(f))).toBe(true);
     expect(report.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(false);
   });
+
+  it('flags fatal falls occurring within 30s of a ledge stop or high-drop bridge', () => {
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-23T12:57:07.000Z');
+    fs.writeFileSync(
+      path.join(dir, 'plan.log'),
+      [
+        `${new Date(base).toISOString()} [reflex] ledge: stopped at a drop ahead at (112, 80, 29)`,
+        `${new Date(base + 11_000).toISOString()} [death] respawned at 213.5 67 533.5; cause: dragonai fell from a high place`,
+      ].join('\n') + '\n',
+    );
+    const report = auditRunDir(dir);
+    expect(report.metrics.postLedgeFalls).toBe(1);
+    expect(report.gateFailures.some((f) => f.rule === 'post_ledge_fall')).toBe(true);
+  });
 });

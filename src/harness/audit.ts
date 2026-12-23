@@ -55,6 +55,7 @@ export interface AuditMetrics {
   drownBurstMax: number;
   reflexThrashCount: number;
   reflexThrashTop: string;
+  postLedgeFalls: number;
   deaths: number;
   maxStationaryMs: number;
   maxStationaryAt: string;
@@ -191,6 +192,8 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let reflexThrashCount = 0;
   let reflexThrashTop = '';
   const deaths: string[] = [];
+  const ledgeEventTimes: number[] = [];
+  const fallDeathTimes: Array<{ ms: number; msg: string }> = [];
 
   let smeltCycles = 0;
   let microSmeltCycles = 0;
@@ -291,7 +294,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       }
     }
 
-    if (/\[death\] respawned/.test(msg)) deaths.push(`${m[1]} ${msg}`);
+    if (/^\[reflex\] ledge:/.test(msg)) ledgeEventTimes.push(ms);
+    if (/\[death\] respawned/.test(msg)) {
+      deaths.push(`${m[1]} ${msg}`);
+      if (/fell from a high place/i.test(msg)) fallDeathTimes.push({ ms, msg });
+    }
 
     const smeltMatch = /use_station \{"station":"(?:furnace|smoker|blast_furnace)".*?"count":(\d+)/.exec(msg);
     if (smeltMatch) {
@@ -671,6 +678,11 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     });
   }
 
+  // Detect Nether fall deaths that happen within 30s of a ledge stop or high-drop bridge placement.
+  const highDropBridgeTimes = navBlocks.filter((b) => b.dropBelow >= 4).map((b) => b.ms);
+  const allLedgeTriggers = [...ledgeEventTimes, ...highDropBridgeTimes];
+  const postLedgeFalls = fallDeathTimes.filter((fd) => allLedgeTriggers.some((t) => fd.ms >= t && fd.ms - t <= 30_000)).length;
+
   // Findings (original checks + new blind-spot checks)
   if (furnaceCrafts > 1) findings.push(`Repeated furnace crafting: ${furnaceCrafts}x`);
   if (tableCrafts > 1) findings.push(`Repeated crafting_table crafting: ${tableCrafts}x`);
@@ -680,6 +692,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   if (drownReflex >= 4) findings.push(`Extended swimming/water hazard: ${drownReflex}x drowning reflex (check boat crafting)`);
   if (drownBurstMax >= 4) findings.push(`Repeated drowning reflex burst: ${drownBurstMax}x within 120s`);
   if (reflexThrashCount >= 6) findings.push(`Reflex thrashing detected: ${reflexThrashCount}x within 60s for "${reflexThrashTop}"`);
+  if (postLedgeFalls > 0) {
+    findings.push(`Post-ledge fall death(s): ${postLedgeFalls}x fell from a high place within 30s of a ledge stop or high-drop bridge`);
+  }
   if (deaths.length) findings.push(`Deaths (${deaths.length}): ${deaths.join(' | ')}`);
   for (const g of logGaps) findings.push(`Log stall: ${g}`);
   if (maxStationaryMs > opts.stationaryLimitMs) {
@@ -847,6 +862,14 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       message: `Drowning reflex triggered ${drownBurstMax}x within 120s`,
     });
   }
+  if (postLedgeFalls > 0) {
+    gateFailures.push({
+      rule: 'post_ledge_fall',
+      value: postLedgeFalls,
+      threshold: '0',
+      message: `${postLedgeFalls} fall death(s) occurred within 30s of a ledge stop or high-drop bridge`,
+    });
+  }
 
   return {
     runDir: dir,
@@ -864,6 +887,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       drownBurstMax,
       reflexThrashCount,
       reflexThrashTop,
+      postLedgeFalls,
       deaths: deaths.length,
       maxStationaryMs,
       maxStationaryAt,
@@ -959,7 +983,7 @@ export function formatAuditMarkdown(report: AuditReport): string {
     `- Spatial loops: ${m.spatialLoops.length} · Respawn staged before Nether: ${m.tactical.respawnCheckStatus} (events=${m.tactical.respawnSetCount})`,
     `- Nav construction: blocks=${m.navBlockCount}, tactics=${m.tacticEventCount}, multiDirBridge=${m.constructionWaste.multiDirBridge}, wasted=${m.constructionWaste.wastedConstruction}, unnecessary=${m.constructionWaste.unnecessaryBridging}`,
     `- Smelting: cycles=${m.smeltCycles}, microCycles=${m.microSmeltCycles}`,
-    `- Pathing & hazards: noPaths=${m.noPaths}, drownReflex=${m.drownReflex}, deaths=${m.deaths}`,
+    `- Pathing & hazards: noPaths=${m.noPaths}, drownReflex=${m.drownReflex}, postLedgeFalls=${m.postLedgeFalls}, deaths=${m.deaths}`,
     `- Max stationary: ${fmtDur(m.maxStationaryMs)}${m.maxStationaryAt ? ` at ${m.maxStationaryAt} [${m.maxStationaryPos}]` : ''}`,
     `- Max water swim: ${fmtDur(m.maxWaterSwimMs)}${m.maxWaterSwimAt ? ` at ${m.maxWaterSwimAt} [${m.maxWaterSwimPos}] boatOrWood=${m.maxWaterSwimHadBoatOrWood}` : ''}`,
     `- Tooling: bareHandLogGains=${m.bareHandLogGains} (withCobble=${m.bareHandLogWithCobble}), wrongToolOW=${m.wrongToolOverworld}, wrongToolNether=${m.wrongToolNether}, swordIdleOW=${m.swordIdleOverworld}s, swordIdleNether=${m.swordIdleNether}s`,
