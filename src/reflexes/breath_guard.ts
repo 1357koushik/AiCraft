@@ -117,6 +117,11 @@ export function pickGhastCoverCell(
   return null;
 }
 
+/** True when repeated ghast charges at the same local spot should trigger cover + retreat instead of standing still shielding. */
+export function shouldRetreatFromGhastBombardment(repeatCount: number, hasSafeStep: boolean): boolean {
+  return repeatCount >= 2 && hasSafeStep;
+}
+
 /**
  * When still beside a drop facing a charging ghast and no neighbor strictly lowers drop count (e.g. a 1-wide rim),
  * pick an adjacent solid, open cell most perpendicular to the ghast line so the blast does not crater underfoot.
@@ -468,9 +473,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   const fireballSeen = new Map<number, Vec3>();
   /** The dragon's last seen position, to tell where it is heading. */
   const dragonSeen: { pos: Vec3 | null } = { pos: null };
-  const sidestep = async (dir: { x: number; z: number }) =>
+  const sidestep = async (dir: { x: number; z: number; ball?: any }) =>
     runLease('breath', async () => {
-      onEvent({ reflex: 'breath', detail: 'dragon fireball heading this way: stepping aside' });
+      const ballLabel = dir.ball?.name === 'fireball' ? 'ghast fireball' : 'dragon fireball';
+      onEvent({ reflex: 'breath', detail: `${ballLabel} heading this way: stepping aside` });
       try {
         try {
           (bot as any).pathfinder?.setGoal?.(null);
@@ -575,9 +581,25 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       }
     }
   };
+  let ghastShieldSpot: Vec3 | null = null;
+  let ghastShieldAt = 0;
+  let ghastShieldCount = 0;
+  let lastGhastLogAt = 0;
   const blockGhast = async (ghast: any) => {
     const dodged = await runLease('breath', async () => {
-      onEvent({ reflex: 'breath', detail: 'ghast charging a fireball: shield up facing it' });
+      const now = Date.now();
+      const posNow = bot.entity.position;
+      if (ghastShieldSpot && now - ghastShieldAt < 25_000 && posNow.distanceTo(ghastShieldSpot) <= 8) {
+        ghastShieldCount++;
+      } else {
+        ghastShieldSpot = posNow.clone();
+        ghastShieldCount = 1;
+      }
+      ghastShieldAt = now;
+      if (now - lastGhastLogAt > 8000) {
+        lastGhastLogAt = now;
+        onEvent({ reflex: 'breath', detail: 'ghast charging a fireball: shield up facing it' });
+      }
       let dodge: { x: number; z: number; ball: any } | null = null;
       try {
         try {
@@ -590,20 +612,21 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         // went off the same rim into the lava sea that way with the shield up.
         await stepOffRim();
         const rimNow = bot.entity.position.floored();
-        if (besideDrop(bot, rimNow)) {
+        const atRim = besideDrop(bot, rimNow);
+        if (atRim || ghastShieldCount >= 2) {
           const rimDodge = pickGhastRimDodge(blockAt, rimNow, ghast.position);
-          if (rimDodge) {
-            onEvent({ reflex: 'breath', detail: `ghast rim dodge: moving to ${rimDodge.x} ${rimDodge.y} ${rimDodge.z}` });
-            await bot.lookAt(new Vec3(rimDodge.x + 0.5, rimDodge.y + 1.6, rimDodge.z + 0.5), true).catch(() => undefined);
+          if (shouldRetreatFromGhastBombardment(ghastShieldCount, Boolean(rimDodge)) || (atRim && rimDodge)) {
+            onEvent({ reflex: 'breath', detail: `ghast rim dodge: moving to ${rimDodge!.x} ${rimDodge!.y} ${rimDodge!.z}` });
+            await bot.lookAt(new Vec3(rimDodge!.x + 0.5, rimDodge!.y + 1.6, rimDodge!.z + 0.5), true).catch(() => undefined);
             bot.setControlState('sneak', true);
             bot.setControlState('forward', true);
-            const untilMove = Date.now() + 550;
-            while (Date.now() < untilMove && bot.entity.position.floored().distanceTo(new Vec3(rimDodge.x, rimDodge.y, rimDodge.z)) > 0) {
+            const untilMove = Date.now() + 750;
+            while (Date.now() < untilMove && bot.entity.position.floored().distanceTo(new Vec3(rimDodge!.x, rimDodge!.y, rimDodge!.z)) > 0) {
               await new Promise((r) => setTimeout(r, 50));
             }
             bot.clearControlStates();
           }
-          if (besideDrop(bot, bot.entity.position.floored())) {
+          if (besideDrop(bot, bot.entity.position.floored()) || ghastShieldCount >= 2) {
             bot.setControlState('sneak', true);
             const cover = pickGhastCoverCell(blockAt, bot.entity.position.floored(), ghast.position);
             const BLAST_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'blackstone', 'basalt', 'stone', 'andesite', 'diorite', 'granite', 'netherrack'];
@@ -613,7 +636,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
               try {
                 onEvent({ reflex: 'breath', detail: `ghast rim cover: placing ${blockItem.name} at ${cover.target.x} ${cover.target.y} ${cover.target.z}` });
                 await bot.equip(blockItem, 'hand');
-                await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 350).catch(() => undefined);
+                await placeBlockWithTimeout(bot, anchor, new Vec3(0, 1, 0), 900).catch(() => undefined);
               } catch { /* keep shielding */ }
             }
           }

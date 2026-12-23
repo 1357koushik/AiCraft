@@ -118,4 +118,11 @@ describe('fireball sidestep cliff & lava guard', () => {
     };
     expect(pickSaferRimCell(isolatedDiagonal as any, feet)).toBeNull();
   });
+
+  it('retreats and places cover when repeatedly bombarded by a ghast at the same spot', async () => {
+    const { shouldRetreatFromGhastBombardment } = await import('../../src/reflexes/breath_guard.js');
+    expect(shouldRetreatFromGhastBombardment(1, true)).toBe(false);
+    expect(shouldRetreatFromGhastBombardment(2, true)).toBe(true);
+    expect(shouldRetreatFromGhastBombardment(3, false)).toBe(false);
+  });
 });
