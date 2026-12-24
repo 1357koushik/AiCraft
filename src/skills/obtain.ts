@@ -900,6 +900,33 @@ export function reachedFortressHop(goOk: boolean, distToTarget: number, maxDist 
   return goOk && distToTarget <= maxDist;
 }
 
+/**
+ * Picks a straight cardinal waypoint when bridging across open Nether space to a fortress brick.
+ * Traveling the longer horizontal axis first at current elevation avoids diagonal E/N bridge forks
+ * from the same junction while still closing toward the target.
+ */
+export function fortressBridgeWaypoint(
+  from: { x: number; y: number; z: number },
+  target: { x: number; y: number; z: number },
+  minSplit = 6,
+): { x: number; y: number; z: number; axis: { dx: number; dz: number } } {
+  const dx = target.x - from.x;
+  const dz = target.z - from.z;
+  const absX = Math.abs(dx);
+  const absZ = Math.abs(dz);
+  const nz = (n: number) => (n === 0 ? 0 : n);
+  if (absX >= minSplit && absZ >= minSplit) {
+    if (absX >= absZ) {
+      return { x: Math.floor(target.x), y: Math.floor(from.y + 0.01), z: Math.floor(from.z), axis: { dx: nz(Math.sign(dx)) || 1, dz: 0 } };
+    }
+    return { x: Math.floor(from.x), y: Math.floor(from.y + 0.01), z: Math.floor(target.z), axis: { dx: 0, dz: nz(Math.sign(dz)) || 1 } };
+  }
+  const axis = absX >= absZ
+    ? { dx: nz(Math.sign(dx)), dz: 0 }
+    : { dx: 0, dz: nz(Math.sign(dz)) };
+  return { x: target.x, y: target.y + 1, z: target.z, axis };
+}
+
 /** Picks the nearest unvisited open nether-brick floor within 64 blocks, widening to 128 when explore_for stopped outside 64 (seed 7 stopped 62m horizontal + 24m above). */
 export function pickFortressHop(bot: Bot, brickId: number, seen: Vec3[]): Vec3 | null {
   const isFloor = (b: Vec3) =>
@@ -1218,8 +1245,17 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       setAllowPillar(false);
     }
   };
-  const tunnelWhileHealthy = (dest: { x: number; y: number; z: number }, clearHeight: number, maxSteps: number, minHealth = 14) =>
-    withHealthAbort(minHealth, { steps: 0, stop: 'aborted' as const }, (tunnelCtx) => tunnelToward(tunnelCtx, dest, clearHeight, maxSteps));
+  const tunnelWhileHealthy = (
+    dest: { x: number; y: number; z: number },
+    clearHeight: number,
+    maxSteps: number,
+    minHealth = 14,
+    maxOpenBridge = 3,
+    forbidDir?: { dx: number; dz: number } | Array<{ dx: number; dz: number }>,
+  ) =>
+    withHealthAbort(minHealth, { steps: 0, stop: 'aborted' as const }, (tunnelCtx) =>
+      tunnelToward(tunnelCtx, dest, clearHeight, maxSteps, maxOpenBridge, forbidDir),
+    );
   const ensureSolidFoot = async () => {
     const f = bot.entity.position.floored();
     if ((bot.blockAt(f.offset(0, -1, 0)) as any)?.boundingBox === 'block') return;
@@ -1262,12 +1298,14 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     if (!spawner) {
       const seen: Vec3[] = [bot.entity.position.clone()];
       const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
-      for (let hop = 0; hop < 12 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
+      let lockedTarget: Vec3 | null = null;
+      let lastBridgeAxis: { dx: number; dz: number } | null = null;
+      for (let hop = 0; hop < 16 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
         await healIfLow(job, 12, 'on the way along the fortress');
-        const nextPos = pickFortressHop(bot, brickId, seen) ?? (hop === 0 ? bot.findBlock({ matching: brickId, maxDistance: 128 })?.position ?? null : null);
+        const nextPos: Vec3 | null = lockedTarget ?? pickFortressHop(bot, brickId, seen) ?? (hop === 0 ? bot.findBlock({ matching: brickId, maxDistance: 128 })?.position ?? null : null);
         if (!nextPos) break;
-        // Pillaring allowed, and a tunnel when the walk sticks: seed 20261109's fortress floors stood 19 blocks above the
-        // bot, and all three hops stuck at the bottom.
+        // Pillaring allowed, and a straight cardinal tunnel when the walk sticks: seed 7's fortress stood 64m across
+        // and 18m down over a 24-block chasm, so rotating diagonal targets every 3 blocks forked E/N bridges.
         setAllowPillar(true);
         let g;
         try {
@@ -1277,13 +1315,39 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         }
         const distBeforeTunnel = bot.entity.position.distanceTo(nextPos);
         let how = g.ok ? (reachedFortressHop(g.ok, distBeforeTunnel) ? 'arrived' : 'arrived short') : g.reason;
+        let madeBridgeProgress = false;
         if (!reachedFortressHop(g.ok, distBeforeTunnel) && !job.ctx.signal.aborted) {
-          const t = await tunnelWhileHealthy({ x: nextPos.x, y: nextPos.y + 1, z: nextPos.z }, 2, Math.max(120, Math.ceil(distBeforeTunnel * 2.5)));
-          how += `, then tunnelled: ${t.stop}`;
+          const wp = distBeforeTunnel > 10
+            ? fortressBridgeWaypoint(bot.entity.position, nextPos)
+            : { x: nextPos.x, y: nextPos.y + 1, z: nextPos.z, axis: { dx: 0, dz: 0 } };
+          const forbidDirs: Array<{ dx: number; dz: number }> = [];
+          if (lastBridgeAxis && (lastBridgeAxis.dx !== 0 || lastBridgeAxis.dz !== 0)) {
+            forbidDirs.push({ dx: -lastBridgeAxis.dx, dz: -lastBridgeAxis.dz });
+          }
+          const maxBridge = distBeforeTunnel > 10 ? 12 : 3;
+          const t = await tunnelWhileHealthy(
+            { x: wp.x, y: wp.y, z: wp.z },
+            2,
+            Math.max(120, Math.ceil(distBeforeTunnel * 2.5)),
+            14,
+            maxBridge,
+            forbidDirs.length ? forbidDirs : undefined,
+          );
+          if (t.steps > 0 && (wp.axis.dx !== 0 || wp.axis.dz !== 0)) {
+            lastBridgeAxis = wp.axis;
+          }
+          const distAfterTunnel = bot.entity.position.distanceTo(nextPos);
+          madeBridgeProgress = distAfterTunnel < distBeforeTunnel - 4;
+          how += `, then tunnelled: ${t.stop}${t.detail ? ` [${t.detail}]` : ''} (${t.steps} steps)`;
         }
-        seen.push(nextPos.clone(), bot.entity.position.clone());
         if (bot.entity.position.distanceTo(nextPos) <= 5) fortressPath.push(bot.entity.position.clone());
         note(`along the fortress to ${nextPos}: ${how}; ${bot.entity.position.distanceTo(nextPos).toFixed(0)} blocks off`);
+        if (madeBridgeProgress && bot.entity.position.distanceTo(nextPos) > 5) {
+          lockedTarget = nextPos;
+        } else {
+          lockedTarget = null;
+          seen.push(nextPos.clone(), bot.entity.position.clone());
+        }
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
       }
     }

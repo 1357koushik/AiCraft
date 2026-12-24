@@ -96,4 +96,29 @@ describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
     const ceilingOnly = [{ name: 'enderman', isValid: true, position: new Vec3(36, 102, -88) }];
     expect(pickEndermanTargetFloorY(ceilingOnly, botPos, 102)).toBeNull();
   });
+
+  it('routes open-space fortress bridges along the longer cardinal axis first to avoid E/N forks', async () => {
+    const { fortressBridgeWaypoint } = await import('../../src/skills/obtain.js');
+    // (255, 77, -141) -> (299, 59, -184): dx=+44, dz=-43 -> straight east at y=77 first!
+    expect(fortressBridgeWaypoint({ x: 255, y: 77, z: -141 }, { x: 299, y: 59, z: -184 })).toEqual({
+      x: 299,
+      y: 77,
+      z: -141,
+      axis: { dx: 1, dz: 0 },
+    });
+    // When Z is longer, straight north first.
+    expect(fortressBridgeWaypoint({ x: 255, y: 77, z: -141 }, { x: 270, y: 59, z: -195 })).toEqual({
+      x: 255,
+      y: 77,
+      z: -195,
+      axis: { dx: 0, dz: -1 },
+    });
+    // Once close on one axis, aim straight at the brick top (y+1).
+    expect(fortressBridgeWaypoint({ x: 297, y: 77, z: -141 }, { x: 299, y: 59, z: -184 })).toEqual({
+      x: 299,
+      y: 60,
+      z: -184,
+      axis: { dx: 0, dz: -1 },
+    });
+  });
 });

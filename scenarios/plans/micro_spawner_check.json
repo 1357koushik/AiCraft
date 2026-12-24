@@ -1,0 +1,27 @@
+{
+  "id": "micro_spawner_check",
+  "description": "Fast non-acceptance micro-checkpoint test for fortress approach bridging and blaze spawner corner bunker (starts in micro:fortress_found/{seed}).",
+  "seed": "7",
+  "checkpoint": "micro:fortress_found/{seed}",
+  "timeoutSec": 600,
+  "setup": [],
+  "plan": {
+    "notes": "Skip Overworld prep and fortress search: iterate directly on crossing to the fortress and clearing blaze rods.",
+    "steps": [
+      {
+        "skill": "obtain",
+        "args": {
+          "item": "blaze_rod",
+          "count": 8
+        }
+      }
+    ]
+  },
+  "expect": {
+    "dimension": "minecraft:the_nether",
+    "inventory": {
+      "blaze_rod": ">=8"
+    },
+    "maxDeaths": 0
+  }
+}
