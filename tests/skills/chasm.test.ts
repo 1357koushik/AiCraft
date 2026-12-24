@@ -177,4 +177,16 @@ describe('crossesChasm', () => {
     expect(verticalBreakoutTargetY(100)).toEqual({ up: null, down: 92 });
     expect(verticalBreakoutTargetY(40)).toEqual({ up: 48, down: null });
   });
+
+  it('forbids reversing back down the previous breakout bridge during corridor tunnel legs', async () => {
+    const { buildTunnelForbidDirs } = await import('../../src/skills/explore_for.js');
+    // East corridor after a north (-pi/2) breakout: forbid west and south so tunnelToward cannot T-junction back down.
+    expect(buildTunnelForbidDirs('east', null, -Math.PI / 2)).toEqual([
+      { dx: -1, dz: 0 },
+      { dx: 0, dz: 1 },
+    ]);
+    // Deduplicates matching directions.
+    expect(buildTunnelForbidDirs('east', 0, 0)).toEqual([{ dx: -1, dz: 0 }]);
+    expect(buildTunnelForbidDirs(null, null, null)).toEqual([]);
+  });
 });
