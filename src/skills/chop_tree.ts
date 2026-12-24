@@ -412,9 +412,14 @@ async function fellTree(ctx: SkillContext, tree: Tree, needed: number, allowed: 
               for (const p of left) skipped.add(posKey(p));
               break;
             }
+            cut++;
+            if (cut >= needed) break;
           }
           const above = bot.blockAt(tree.base.offset(0, 1, 0));
-          if (above && allowed(above.name)) await digLog(ctx, tree.base.offset(0, 1, 0), allowed);
+          if (above && allowed(above.name)) {
+            if (await digLog(ctx, tree.base.offset(0, 1, 0), allowed)) cut++;
+            if (cut >= needed) break;
+          }
           const feet = bot.entity.position.floored();
           if (placed.length === 0 && !(feet.x === tree.base.x && feet.z === tree.base.z)) {
             const go = await goTo(ctx, new goals.GoalBlock(tree.base.x, tree.base.y, tree.base.z), () => bot.entity.position.distanceTo(tree.base.offset(0.5, 0, 0.5)), 6000, true);

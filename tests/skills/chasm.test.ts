@@ -165,4 +165,16 @@ describe('crossesChasm', () => {
     expect(shouldCraftBackupPickaxe({ cobblestone: 10, crafting_table: 1, oak_planks: 1 })).toBe(false);
     expect(shouldCraftBackupPickaxe({ cobblestone: 2, crafting_table: 1, stick: 2 })).toBe(false);
   });
+
+  it('triggers a bounded vertical breakout when all horizontal Nether breakout directions stall', async () => {
+    const { shouldTryVerticalBreakout, verticalBreakoutTargetY } = await import('../../src/skills/explore_for.js');
+    expect(shouldTryVerticalBreakout(true, 0)).toBe(true);
+    expect(shouldTryVerticalBreakout(true, 3.9)).toBe(true);
+    expect(shouldTryVerticalBreakout(true, 4)).toBe(false);
+    expect(shouldTryVerticalBreakout(false, 0)).toBe(false);
+
+    expect(verticalBreakoutTargetY(70)).toEqual({ up: 78, down: 62 });
+    expect(verticalBreakoutTargetY(100)).toEqual({ up: null, down: 92 });
+    expect(verticalBreakoutTargetY(40)).toEqual({ up: 48, down: null });
+  });
 });

@@ -360,6 +360,24 @@ export function shouldBreakNetherPlateau(inNether: boolean, legs: number, platea
 }
 
 /**
+ * When every horizontal plateau-breakout direction moves less than `minHoriz` blocks (for example,
+ * boxed in by lava pockets on allowed headings while reverse headings are forbidden), try escaping
+ * vertically over or under the single-level pocket.
+ */
+export function shouldTryVerticalBreakout(inNether: boolean, breakMoved: number, minHoriz = 4): boolean {
+  return inNether && breakMoved < minHoriz;
+}
+
+/** Target elevations for a Nether vertical breakout: climb +8 up to y=105, else descend -8 to NETHER_WALK_FLOOR. */
+export function verticalBreakoutTargetY(currentY: number, step = 8, maxY = 105, minY = NETHER_WALK_FLOOR): { up: number | null; down: number | null } {
+  const y = Math.floor(currentY);
+  return {
+    up: y + step <= maxY ? y + step : null,
+    down: y - step >= minY ? y - step : null,
+  };
+}
+
+/**
  * Abort a stalled Nether search only after multiple plateau breakouts fail to extend `reach`, rather than aborting
  * on the exact iteration the first breakout runs (stage4_7_81 stopped at 66m after a single 4.7s breakout attempt).
  */
@@ -1067,9 +1085,40 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           }
           if (dirMoved >= 8) break;
         }
-        const breakMoved = Math.max(bestMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
-        if (breakMoved >= 8) lastBreakoutAngle = dirs[lastTriedIdx] ?? null;
-        if (corridorAxis && breakMoved >= 8) {
+        let breakMoved = Math.max(bestMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
+        let verticalMoved = 0;
+        if (end !== 'stopped' && shouldTryVerticalBreakout(inNether, breakMoved) && !ctx.signal.aborted) {
+          const { up, down } = verticalBreakoutTargetY(bot.entity.position.y);
+          const escapeAngle = ordered[0] ?? 0;
+          const vStart = bot.entity.position.clone();
+          recordTacticEvent({
+            from: 'breakout',
+            to: 'vertical_breakout',
+            reason: 'lava_pocket',
+            pos: [Math.round(vStart.x), Math.round(vStart.y), Math.round(vStart.z)],
+          });
+          if (up !== null) {
+            const toward = { x: Math.floor(vStart.x + Math.cos(escapeAngle) * 16), z: Math.floor(vStart.z + Math.sin(escapeAngle) * 16) };
+            const ur = await digStairsUp(ctx, toward, 20, false, false, up);
+            verticalMoved = Math.max(verticalMoved, Math.abs(bot.entity.position.y - vStart.y));
+            ctx.log(`[explore_for] vertical breakout up to y=${up}: ${ur.stop} after ${ur.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${ur.detail ? ` [${ur.detail}]` : ''}`);
+            evidence.push(`vertical breakout up to y=${up}: ${ur.stop} after ${ur.steps} steps`);
+            if (peek()) end = 'stopped';
+          }
+          if (end !== 'stopped' && verticalMoved < 4 && down !== null && !ctx.signal.aborted) {
+            const dStart = bot.entity.position.clone();
+            const dr = await runSkill(descendSkill, ctx, { y: down, useBest: true });
+            verticalMoved = Math.max(verticalMoved, Math.abs(bot.entity.position.y - dStart.y));
+            ctx.log(`[explore_for] vertical breakout down to y=${down}: ${dr.status} (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)}) [${dr.message}]`);
+            evidence.push(`vertical breakout down to y=${down}: ${dr.status}`);
+            if (peek()) end = 'stopped';
+          }
+          reach = Math.max(reach, Math.hypot(bot.entity.position.x - start.x, bot.entity.position.z - start.z));
+          breakMoved = Math.max(breakMoved, Math.hypot(bot.entity.position.x - beforeBreak.x, bot.entity.position.z - beforeBreak.z));
+          if (reach > prevReachBeforeBreak + 4) gainedReach = true;
+        }
+        if (breakMoved >= 8 && verticalMoved < 4) lastBreakoutAngle = dirs[lastTriedIdx] ?? null;
+        if (corridorAxis && (breakMoved >= 8 || verticalMoved >= 4)) {
           const updated = reanchorCorridor(corridorAnchor, bot.entity.position, corridorAxis);
           if (updated.x !== corridorAnchor.x || updated.z !== corridorAnchor.z) {
             corridorAnchor = updated;
@@ -1084,6 +1133,10 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
           breakoutsWithoutGain = 0;
           metrics.recordBreakout(true);
         } else {
+          if (verticalMoved >= 4) {
+            okLegs++;
+            failedInRow = 0;
+          }
           breakoutsWithoutGain++;
           metrics.recordBreakout(false);
         }
