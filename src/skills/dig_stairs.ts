@@ -151,10 +151,19 @@ function isFootSupportCell(pos: { x: number; y: number; z: number }, c: Cell): b
   return c.y === Math.floor(pos.y - 0.05) && pos.x + 0.32 >= c.x && pos.x - 0.32 <= c.x + 1 && pos.z + 0.32 >= c.z && pos.z - 0.32 <= c.z + 1;
 }
 
+/**
+ * Integer foot Y for tunneling/stair-stepping: full blocks sit at N.0, while 0.875-high soul sand
+ * lands at N.875 (standing on top of block N, not inside it). Adding 0.16 maps N.875 -> N+1 so
+ * tunnelToward clears headroom above the soul sand instead of hitting isFootSupportCell underfoot.
+ */
+export function footLevelY(posY: number): number {
+  return Math.floor(posY + 0.16);
+}
+
 export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: number }, maxSteps = 24, sky = false, allowWater = false, targetY?: number): Promise<{ steps: number; stop: 'open' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
-  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: footLevelY(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
   let steps = 0;
   for (; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
@@ -304,7 +313,7 @@ export async function tunnelToward(
 ): Promise<{ steps: number; stop: 'arrived' | 'unsafe' | 'stuck' | 'limit' | 'aborted'; detail?: string }> {
   const bot = ctx.bot;
   const blockAt: BlockAtFn = (x, y, z) => bot.blockAt(new Vec3(x, y, z)) as any;
-  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y + 0.01), z: Math.floor(bot.entity.position.z) });
+  const feet = (): Cell => ({ x: Math.floor(bot.entity.position.x), y: footLevelY(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
   let prev: Cell | null = null;
   const nether = String((bot as any).game?.dimension ?? '').includes('nether');
   let lastUnsafe = '';

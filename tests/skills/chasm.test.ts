@@ -189,4 +189,13 @@ describe('crossesChasm', () => {
     expect(buildTunnelForbidDirs('east', 0, 0)).toEqual([{ dx: -1, dz: 0 }]);
     expect(buildTunnelForbidDirs(null, null, null)).toEqual([]);
   });
+
+  it('maps soul sand standing height (N.875) to block layer N+1 so tunnels clear above it', async () => {
+    const { footLevelY } = await import('../../src/skills/dig_stairs.js');
+    expect(footLevelY(78.0)).toBe(78);
+    expect(footLevelY(78.06)).toBe(78);
+    expect(footLevelY(78.5)).toBe(78);
+    expect(footLevelY(78.875)).toBe(79);
+    expect(footLevelY(79.0)).toBe(79);
+  });
 });
