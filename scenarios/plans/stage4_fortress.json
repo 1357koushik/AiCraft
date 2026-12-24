@@ -137,7 +137,7 @@
         "skill": "obtain",
         "args": {
           "item": "stone_pickaxe",
-          "count": 2
+          "count": 4
         },
         "bestEffort": true,
         "onlyIf": {

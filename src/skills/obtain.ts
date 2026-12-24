@@ -1377,6 +1377,13 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
       }
     }
+    if (!spawner && ranOutOfBridgeBlocks) {
+      throw new ObtainStop(
+        'Stopped crossing to the fortress: ran out of bridging blocks (and could not mine more netherrack).',
+        'missing_item',
+        'carry a pickaxe and extra building blocks before entering the Nether',
+      );
+    }
     if (!spawner && !ranOutOfBridgeBlocks) {
       const found = await step(job, 'find the blaze spawner', exploreForSkill, { target: 'spawner', maxDistance: 256 });
       note(`looked for a spawner: ${found.status}`);
