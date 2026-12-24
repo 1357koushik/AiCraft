@@ -424,6 +424,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   let bareHandLogWithCobble = 0;
   let bareHandWithPickaxeUnderground = 0;
   let bareHandWithPickaxeNether = 0;
+  let brokenPickaxeAt: string | null = null;
   let recoveryMissedTimeline = 0;
   let hadBedBeforeNether = false;
   let enteredNether = false;
@@ -556,6 +557,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
 
       const hasAxe = Object.entries(items).some(([k, v]) => k.endsWith('_axe') && Number(v) > 0);
       const hasPickaxe = Object.entries(items).some(([k, v]) => k.endsWith('_pickaxe') && Number(v) > 0);
+      if (prevItems !== null && !hasPickaxe && !brokenPickaxeAt && Object.entries(prevItems).some(([k, v]) => k.endsWith('_pickaxe') && Number(v) > 0)) {
+        brokenPickaxeAt = `${ev.at} [${pos.map((n) => n.toFixed(1)).join(',')}]`;
+      }
       const inCombatOrHunt = steps.some((s) => /(hunt|fight_dragon)/.test(s.detail) && ms >= s.startMs && ms <= s.endMs);
       const isOverworld = dim.includes('overworld');
       const isNether = dim.includes('nether');
@@ -790,6 +794,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   }
   if (bareHandWithPickaxeNether > 30) {
     findings.push(`Empty mainhand in Nether for ${bareHandWithPickaxeNether}s while holding a pickaxe`);
+  }
+  if (brokenPickaxeAt) {
+    findings.push(`Pickaxe broke or disappeared during run at ${brokenPickaxeAt} — verify backup pickaxe crafting`);
   }
   for (const b of stepBlowups) {
     findings.push(`Step time blowup: step ${b.step} took ${fmtDur(b.durationMs)} (budget ${fmtDur(b.budgetMs)}) for ${b.detail}`);

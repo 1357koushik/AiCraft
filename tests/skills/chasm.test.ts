@@ -156,4 +156,13 @@ describe('crossesChasm', () => {
     expect(isHeadingForbidden({ dx: 1, dz: 0 }, forbidBoth)).toBe(false);
     expect(isHeadingForbidden({ dx: 0, dz: -1 }, forbidBoth)).toBe(false);
   });
+
+  it('crafts a backup stone_pickaxe during tunneling when all pickaxes break and materials exist', async () => {
+    const { shouldCraftBackupPickaxe } = await import('../../src/skills/dig_stairs.js');
+    expect(shouldCraftBackupPickaxe({ cobblestone: 10, crafting_table: 1, oak_planks: 2 })).toBe(true);
+    expect(shouldCraftBackupPickaxe({ cobblestone: 10, stick: 2 }, true)).toBe(true);
+    expect(shouldCraftBackupPickaxe({ diamond_pickaxe: 1, cobblestone: 10, crafting_table: 1, stick: 2 })).toBe(false);
+    expect(shouldCraftBackupPickaxe({ cobblestone: 10, crafting_table: 1, oak_planks: 1 })).toBe(false);
+    expect(shouldCraftBackupPickaxe({ cobblestone: 2, crafting_table: 1, stick: 2 })).toBe(false);
+  });
 });

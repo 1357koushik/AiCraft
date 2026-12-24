@@ -281,6 +281,19 @@ export function isHeadingForbidden(
   return list.some((d) => h.dx * d.dx + h.dz * d.dz > 0);
 }
 
+/** True when a tunneling bot has zero pickaxes and holds enough materials to craft a backup stone pickaxe on the spot. */
+export function shouldCraftBackupPickaxe(inv: Record<string, number>, hasTableNear = false): boolean {
+  if (Object.entries(inv).some(([k, v]) => k.endsWith('_pickaxe') && v > 0)) return false;
+  const stone = (inv.cobblestone ?? 0) + (inv.cobbled_deepslate ?? 0) + (inv.blackstone ?? 0);
+  if (stone < 3) return false;
+  const hasTable = hasTableNear || (inv.crafting_table ?? 0) >= 1;
+  if (!hasTable) return false;
+  const sticks = inv.stick ?? 0;
+  const planks = Object.entries(inv).reduce((a, [k, v]) => a + (k.endsWith('_planks') ? v : 0), 0);
+  const logs = Object.entries(inv).reduce((a, [k, v]) => a + ((k.endsWith('_log') || k.endsWith('_stem')) ? v : 0), 0);
+  return sticks >= 2 || planks + logs * 4 >= 2;
+}
+
 export async function tunnelToward(
   ctx: SkillContext,
   target: Cell,
@@ -299,12 +312,38 @@ export async function tunnelToward(
   const blocked = new Set<string>();
   let lastStuck = '';
   let openBridgeRun = 0;
+  let lastProgressLogAt = Date.now();
+  let backupPickTried = false;
   for (let steps = 0; steps < maxSteps; steps++) {
     if (ctx.signal.aborted) return { steps, stop: 'aborted' };
     // A reflex (eating, a fight in the tunnel) clears the controls: wait for it, or the step times out under it (a seed
     // 20261109 tunnel stopped 322 blocks in with the next cell dug and the floor sound).
     if (body.reflexActive) await body.waitForRelease(ctx.signal);
     const at = feet();
+    if (steps > 0 && (steps % 10 === 0 || Date.now() - lastProgressLogAt >= 45_000)) {
+      lastProgressLogAt = Date.now();
+      ctx.log(`[tunnel] progress ${steps}/${maxSteps} at (${at.x},${at.y},${at.z})`);
+    }
+    if (!backupPickTried) {
+      const invNow = bagCounts(bot);
+      const tableNear = Boolean(typeof (bot as any).findBlock === 'function' && (bot as any).findBlock({ matching: (b: any) => b?.name === 'crafting_table', maxDistance: 8 }));
+      if (shouldCraftBackupPickaxe(invNow, tableNear)) {
+        backupPickTried = true;
+        try {
+          const { craftSkill } = await import('./craft.js');
+          if ((invNow.stick ?? 0) < 2) {
+            await runSkill(craftSkill, ctx, { item: 'stick', count: 4 }).catch(() => undefined);
+          }
+          const pr = await runSkill(craftSkill, ctx, { item: 'stone_pickaxe', count: 1 });
+          if (pr.status === 'done') {
+            ctx.log('[tunnel] crafted backup stone_pickaxe after pickaxe broke');
+            backupPickTried = false;
+          }
+        } catch {
+          // keep tunneling without blocking
+        }
+      }
+    }
     if (Math.hypot(target.x + 0.5 - (at.x + 0.5), target.z + 0.5 - (at.z + 0.5)) <= range && Math.abs(target.y - at.y) <= 2) return { steps, stop: 'arrived' };
     const wantDy: -1 | 0 | 1 = at.y > target.y ? -1 : at.y < target.y ? 1 : 0;
     let plan: { clear: Cell[]; floor: Cell } | null = null;
