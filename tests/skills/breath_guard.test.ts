@@ -136,5 +136,6 @@ describe('fireball sidestep cliff & lava guard', () => {
     const fs = await import('node:fs');
     const src = fs.readFileSync('src/reflexes/breath_guard.ts', 'utf8');
     expect(src).toMatch(/Stack a second block at eye height[\s\S]*?cover\.target\.y \+ 1/);
+    expect(src).not.toMatch(/BLAST_BLOCKS = \[[^\]]*'netherrack'/);
   });
 });

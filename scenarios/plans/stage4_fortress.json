@@ -134,6 +134,18 @@
         }
       },
       {
+        "skill": "obtain",
+        "args": {
+          "item": "stone_pickaxe",
+          "count": 1
+        },
+        "bestEffort": true,
+        "onlyIf": {
+          "dimension": "overworld",
+          "lacks": "stone_pickaxe"
+        }
+      },
+      {
         "skill": "rest",
         "args": {
           "health": 18,
@@ -225,6 +237,9 @@
         "args": {
           "item": "blaze_rod",
           "count": 8
+        },
+        "onlyIf": {
+          "dimension": "the_nether"
         }
       }
     ]

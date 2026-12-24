@@ -629,7 +629,8 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
           if (besideDrop(bot, bot.entity.position.floored()) || ghastShieldCount >= 2) {
             bot.setControlState('sneak', true);
             const cover = pickGhastCoverCell(blockAt, bot.entity.position.floored(), ghast.position);
-            const BLAST_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'blackstone', 'basalt', 'stone', 'andesite', 'diorite', 'granite', 'netherrack'];
+            // Only place genuinely blast-resistant stone blocks (netherrack has 0.4 blast resistance and shatters under ghast blasts).
+            const BLAST_BLOCKS = ['cobblestone', 'cobbled_deepslate', 'blackstone', 'basalt', 'stone', 'andesite', 'diorite', 'granite'];
             const blockItem = BLAST_BLOCKS.map((n) => bot.inventory.items().find((i: any) => i.name === n)).find(Boolean);
             const anchor = cover ? bot.blockAt(new Vec3(cover.anchor.x, cover.anchor.y, cover.anchor.z)) : null;
             if (cover && blockItem && anchor) {
