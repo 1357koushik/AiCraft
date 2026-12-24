@@ -295,6 +295,11 @@ export function findCeilingBlock(blockAt: (p: Vec3) => any, p: Vec3): any | null
  */
 /** True when the bot's 0.6x1.8 hitbox intersects any lava block (catches corner/edge clipping where center is air). */
 /** True when lava escape should place a block underfoot immediately instead of waiting while swimming against an unclimbable cliff. */
+/** True when a fast eat abort (< 700ms with no food gain) should trigger a backoff so `eat` cannot spin at 2 Hz. */
+export function shouldApplyEatBackoff(elapsedMs: number, foodBefore: number, foodAfter: number): boolean {
+  return elapsedMs < 700 && foodAfter <= foodBefore;
+}
+
 /** Triggers drowning escape when underwater with low oxygen, or immediately if taking damage underwater despite stale oxygenLevel. */
 export function shouldTriggerDrowning(headWater: boolean, eyeWater: boolean, oxygenLevel: number | undefined, hurtRecently: boolean): boolean {
   if (!headWater && !eyeWater) return false;
@@ -1036,6 +1041,7 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
   };
 
   let lastAppleAt = 0;
+  let eatCooldownUntil = 0;
   let lastLedgeLog = 0;
   let lastPillarAt = 0;
   let unarmedFleeBlockedUntil = 0;
@@ -1523,14 +1529,23 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
       (e) => e !== bot.entity && e?.isValid !== false && e?.name === 'enderman' && e?.position && e.position.distanceTo(pos) <= 10,
     );
     // Beside the dragon, a meal is cut short by its wings and breath: the fight backs off, then heals.
-    if (!(bot as any).currentWindow && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS || fireballInAir), endermanClose) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && Date.now() >= eatCooldownUntil && !isBurning(bot) && shouldEatUnderPressure(bot.health, bot.food, nearestD, Boolean(rangedShooterLoS || fireballInAir), endermanClose) && !nearDragon(bot) && bot.entity.onGround) {
       const food = emergencyFood(bot);
       if (food) {
         void act('eat', async () => {
-          await withInventoryLock(async () => {
-            await bot.equip(food, 'hand');
-            await consumeWithTimeout(bot);
-          });
+          const foodBefore = bot.food ?? 20;
+          const t0 = Date.now();
+          try {
+            await withInventoryLock(async () => {
+              await bot.equip(food, 'hand');
+              await consumeWithTimeout(bot);
+            });
+          } catch {
+            eatCooldownUntil = Date.now() + 2500;
+          }
+          if (shouldApplyEatBackoff(Date.now() - t0, foodBefore, bot.food ?? foodBefore)) {
+            eatCooldownUntil = Date.now() + 2500;
+          }
           // The weapon back in hand: a guard that ate its last bread ended the night empty-handed (guard_night_kit, seed 42).
           await bestWeaponInHand(bot);
         });
@@ -1705,14 +1720,23 @@ export function installReflexGuard(bot: Bot, onEvent: (e: ReflexEvent) => void =
     // 5. Eat when hungry, or when hurt and too hungry to heal, and nothing is near.
     const packDangerNear = Date.now() < zombifiedPiglinAggroUntil && (Object.values(bot.entities ?? {}) as any[]).some((e) => e?.name === 'zombified_piglin' && e.isValid !== false && e.position && e.position.distanceTo(pos) < 8);
     const threatOrRanged = Boolean(threat) || packDangerNear || fireballInAir || Boolean(rangedShooterLoS);
-    if (!(bot as any).currentWindow && !isStandingOnMagma(bot) && !threatOrRanged && (fsmStep.next === 'eat' || shouldEat(bot.health, bot.food, false)) && !nearDragon(bot) && bot.entity.onGround) {
+    if (!(bot as any).currentWindow && Date.now() >= eatCooldownUntil && !isBurning(bot) && !isStandingOnMagma(bot) && !threatOrRanged && (fsmStep.next === 'eat' || shouldEat(bot.health, bot.food, false)) && !nearDragon(bot) && bot.entity.onGround) {
       const food = bestFood(bot);
       if (food) {
         void act('eat', async () => {
-          await withInventoryLock(async () => {
-            await bot.equip(food, 'hand');
-            await consumeWithTimeout(bot);
-          });
+          const foodBefore = bot.food ?? 20;
+          const t0 = Date.now();
+          try {
+            await withInventoryLock(async () => {
+              await bot.equip(food, 'hand');
+              await consumeWithTimeout(bot);
+            });
+          } catch {
+            eatCooldownUntil = Date.now() + 2500;
+          }
+          if (shouldApplyEatBackoff(Date.now() - t0, foodBefore, bot.food ?? foodBefore)) {
+            eatCooldownUntil = Date.now() + 2500;
+          }
           // The weapon back in hand: a guard that ate its last bread ended the night empty-handed (guard_night_kit, seed 42).
           await bestWeaponInHand(bot);
         });

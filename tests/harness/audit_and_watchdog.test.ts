@@ -561,4 +561,23 @@ describe('revision tracking', () => {
     const report = auditRunDir(dir);
     expect(report.gateFailures.some((f) => f.rule === 'stationary_gt_120s')).toBe(false);
   });
+
+  it('flags reflex_cycle_thrash when one reflex takes over >= 8x within 15s', async () => {
+    const { shouldApplyEatBackoff } = await import('../../src/reflexes/guard.js');
+    expect(shouldApplyEatBackoff(250, 14, 14)).toBe(true);
+    expect(shouldApplyEatBackoff(1600, 14, 14)).toBe(false);
+    expect(shouldApplyEatBackoff(400, 14, 20)).toBe(false);
+
+    const dir = makeTmpDir();
+    const base = Date.parse('2026-12-24T07:59:35.000Z');
+    const lines: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      lines.push(`${new Date(base + i * 500).toISOString()} [reflex] eat: took over`);
+      lines.push(`${new Date(base + i * 500 + 300).toISOString()} [reflex] eat: released`);
+    }
+    fs.writeFileSync(path.join(dir, 'plan.log'), lines.join('\n') + '\n');
+    const report = auditRunDir(dir);
+    expect(report.metrics.reflexCycleThrashCount).toBe(10);
+    expect(report.gateFailures.some((f) => f.rule === 'reflex_cycle_thrash')).toBe(true);
+  });
 });

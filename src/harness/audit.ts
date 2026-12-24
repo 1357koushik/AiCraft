@@ -55,6 +55,8 @@ export interface AuditMetrics {
   drownBurstMax: number;
   reflexThrashCount: number;
   reflexThrashTop: string;
+  reflexCycleThrashCount: number;
+  reflexCycleThrashTop: string;
   postLedgeFalls: number;
   deaths: number;
   maxStationaryMs: number;
@@ -192,6 +194,9 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   const reflexMsgTimes = new Map<string, number[]>();
   let reflexThrashCount = 0;
   let reflexThrashTop = '';
+  const reflexTakeoverTimes = new Map<string, number[]>();
+  let reflexCycleThrashCount = 0;
+  let reflexCycleThrashTop = '';
   const deaths: string[] = [];
   const ledgeEventTimes: number[] = [];
   const fallDeathTimes: Array<{ ms: number; msg: string }> = [];
@@ -301,7 +306,17 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
     }
 
     const reflexMatch = /^\[reflex\] ([^:]+): (.+)$/.exec(msg);
-    if (reflexMatch && !/^(?:took over|released|state )/.test(reflexMatch[2])) {
+    if (reflexMatch && reflexMatch[2] === 'took over') {
+      const rName = reflexMatch[1];
+      const arr = reflexTakeoverTimes.get(rName) ?? [];
+      arr.push(ms);
+      while (arr.length && ms - arr[0] > 15_000) arr.shift();
+      reflexTakeoverTimes.set(rName, arr);
+      if (arr.length > reflexCycleThrashCount) {
+        reflexCycleThrashCount = arr.length;
+        reflexCycleThrashTop = rName;
+      }
+    } else if (reflexMatch && !/^(?:took over|released|state )/.test(reflexMatch[2])) {
       // Bucket positional coordinates in `ledge` and `breath` step-away logs by 10m cells so
       // forward travel along a ridge/bridge isn't conflated with thrashing at the same spot.
       const isPositionalStep = reflexMatch[1] === 'ledge' || (reflexMatch[1] === 'breath' && /stepping away to /.test(reflexMatch[2]));
@@ -760,6 +775,7 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
   if (drownReflex >= 4) findings.push(`Extended swimming/water hazard: ${drownReflex}x drowning reflex (check boat crafting)`);
   if (drownBurstMax >= 4) findings.push(`Repeated drowning reflex burst: ${drownBurstMax}x within 120s`);
   if (reflexThrashCount >= 6) findings.push(`Reflex thrashing detected: ${reflexThrashCount}x within 60s for "${reflexThrashTop}"`);
+  if (reflexCycleThrashCount >= 8) findings.push(`Reflex cycle thrashing detected: "${reflexCycleThrashTop}" took over ${reflexCycleThrashCount}x within 15s`);
   if (postLedgeFalls > 0) {
     findings.push(`Post-ledge fall death(s): ${postLedgeFalls}x fell from a high place within 30s of a ledge stop or high-drop bridge`);
   }
@@ -931,6 +947,14 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       message: `Reflex "${reflexThrashTop}" repeated ${reflexThrashCount}x within 60s`,
     });
   }
+  if (reflexCycleThrashCount >= 8) {
+    gateFailures.push({
+      rule: 'reflex_cycle_thrash',
+      value: reflexCycleThrashCount,
+      threshold: '< 8 takeovers / 15s',
+      message: `Reflex "${reflexCycleThrashTop}" took over ${reflexCycleThrashCount}x within 15s`,
+    });
+  }
   if (drownBurstMax >= 4) {
     gateFailures.push({
       rule: 'drown_repeat',
@@ -964,6 +988,8 @@ export function auditRunDir(inputDir: string, options: AuditOptions = {}): Audit
       drownBurstMax,
       reflexThrashCount,
       reflexThrashTop,
+      reflexCycleThrashCount,
+      reflexCycleThrashTop,
       postLedgeFalls,
       deaths: deaths.length,
       maxStationaryMs,
