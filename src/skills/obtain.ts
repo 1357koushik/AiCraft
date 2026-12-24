@@ -817,14 +817,14 @@ function hasEdibleFood(bot: Bot): boolean {
     .some((i) => COOKED_MEATS.includes(i.name) || /^(bread|baked_potato|cooked_|golden_carrot|golden_apple|enchanted_golden_apple|apple|carrot|mushroom_stew)/.test(i.name));
 }
 
-async function ensureNetherBlocks(job: Job, minCount: number, minHealth: number, label: string): Promise<void> {
+async function ensureNetherBlocks(job: Job, minCount: number, minHealth: number, label: string, maxDistance = 24): Promise<void> {
   const bot = job.ctx.bot;
-  const blocks = ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone'];
+  const blocks = ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone', 'soul_soil', 'basalt', 'soul_sand'];
   if (held(bot, blocks) >= minCount || (bot.health ?? 20) < minHealth || job.ctx.signal.aborted) return;
   await dropJunk(bot, 2, ['netherrack', 'cobblestone', 'cobbled_deepslate']).catch(() => undefined);
   const rackId = (bot.registry as any).blocksByName?.netherrack?.id;
-  if (rackId === undefined || !bot.findBlock({ matching: rackId, maxDistance: 24 })) return;
-  await step(job, label, mineSkill, { block: 'netherrack', count: minCount, maxDistance: 24 }).catch((err: any) => {
+  if (rackId === undefined || !bot.findBlock({ matching: rackId, maxDistance })) return;
+  await step(job, label, mineSkill, { block: 'netherrack', count: minCount - held(bot, blocks), maxDistance }).catch((err: any) => {
     job.ctx.log(`[obtain] no netherrack (${label}): ${err?.message ?? err}`);
   });
 }
@@ -898,6 +898,11 @@ async function healIfLow(job: Job, below: number, where: string): Promise<void> 
  */
 export function reachedFortressHop(goOk: boolean, distToTarget: number, maxDist = 5): boolean {
   return goOk && distToTarget <= maxDist;
+}
+
+/** How many disposable bridge blocks to mine before crossing open Nether space to a fortress (1.5x distance, clamped 48..128). */
+export function fortressBridgeBlockTarget(distToFortress: number): number {
+  return Math.min(128, Math.max(48, Math.ceil(distToFortress * 1.5)));
 }
 
 /**
@@ -1290,8 +1295,12 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
     return sh;
   };
   if (item === 'blaze_rod') {
-    await ensureNetherBlocks(job, 16, 14, '16 netherrack');
+    const brickIdInit = (bot.registry as any).blocksByName?.nether_bricks?.id;
+    const initFortress = brickIdInit !== undefined ? bot.findBlock({ matching: brickIdInit, maxDistance: 128 }) : null;
+    const bridgeNeed = initFortress ? fortressBridgeBlockTarget(bot.entity.position.distanceTo(initFortress.position)) : 48;
+    await ensureNetherBlocks(job, bridgeNeed, 14, `${bridgeNeed} netherrack`);
     let spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
+    let ranOutOfBridgeBlocks = false;
     // Along the fortress first, hopping between nether brick floors it has not stood near yet (4000 bricks: the nearest
     // 600 were all within 12 blocks of the bot, and it never hopped once). The open search spiral
     // stuck at one spot by the lava sea on seed 20261109 run after run, the fortress 20 blocks off.
@@ -1300,6 +1309,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
       const brickId = (bot.registry as any).blocksByName?.nether_bricks?.id;
       let lockedTarget: Vec3 | null = null;
       let lastBridgeAxis: { dx: number; dz: number } | null = null;
+      let refilledBridgeOnce = false;
       for (let hop = 0; hop < 16 && !spawner && brickId !== undefined && !job.ctx.signal.aborted; hop++) {
         await healIfLow(job, 12, 'on the way along the fortress');
         const nextPos: Vec3 | null = lockedTarget ?? pickFortressHop(bot, brickId, seen) ?? (hop === 0 ? bot.findBlock({ matching: brickId, maxDistance: 128 })?.position ?? null : null);
@@ -1316,6 +1326,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         const distBeforeTunnel = bot.entity.position.distanceTo(nextPos);
         let how = g.ok ? (reachedFortressHop(g.ok, distBeforeTunnel) ? 'arrived' : 'arrived short') : g.reason;
         let madeBridgeProgress = false;
+        let noBridgeBlock = false;
         if (!reachedFortressHop(g.ok, distBeforeTunnel) && !job.ctx.signal.aborted) {
           const wp = distBeforeTunnel > 10
             ? fortressBridgeWaypoint(bot.entity.position, nextPos)
@@ -1336,12 +1347,27 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
           if (t.steps > 0 && (wp.axis.dx !== 0 || wp.axis.dz !== 0)) {
             lastBridgeAxis = wp.axis;
           }
+          noBridgeBlock = Boolean(t.detail && /no block to fill it/i.test(t.detail));
           const distAfterTunnel = bot.entity.position.distanceTo(nextPos);
           madeBridgeProgress = distAfterTunnel < distBeforeTunnel - 4;
           how += `, then tunnelled: ${t.stop}${t.detail ? ` [${t.detail}]` : ''} (${t.steps} steps)`;
         }
         if (bot.entity.position.distanceTo(nextPos) <= 5) fortressPath.push(bot.entity.position.clone());
         note(`along the fortress to ${nextPos}: ${how}; ${bot.entity.position.distanceTo(nextPos).toFixed(0)} blocks off`);
+        if (noBridgeBlock) {
+          if (!refilledBridgeOnce) {
+            refilledBridgeOnce = true;
+            await ensureNetherBlocks(job, 64, 14, '64 netherrack', 64);
+            if (held(bot, ['cobblestone', 'netherrack', 'dirt', 'cobbled_deepslate', 'blackstone', 'soul_soil', 'basalt', 'soul_sand']) > 0) {
+              lockedTarget = nextPos;
+              spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
+              continue;
+            }
+          }
+          ranOutOfBridgeBlocks = true;
+          note('stopping fortress crossing: out of bridging blocks');
+          break;
+        }
         if (madeBridgeProgress && bot.entity.position.distanceTo(nextPos) > 5) {
           lockedTarget = nextPos;
         } else {
@@ -1351,7 +1377,7 @@ async function viaHunting(job: Job, item: string, need: number): Promise<void> {
         spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });
       }
     }
-    if (!spawner) {
+    if (!spawner && !ranOutOfBridgeBlocks) {
       const found = await step(job, 'find the blaze spawner', exploreForSkill, { target: 'spawner', maxDistance: 256 });
       note(`looked for a spawner: ${found.status}`);
       spawner = bot.findBlock({ matching: (b: any) => b.name === 'spawner', maxDistance: 96 });

@@ -121,4 +121,11 @@ describe('enderman 3x3 roof and lava-safe pearl pickup helpers', () => {
       axis: { dx: 0, dz: -1 },
     });
   });
+
+  it('scales bridge block reserve to cover open-space fortress crossings', async () => {
+    const { fortressBridgeBlockTarget } = await import('../../src/skills/obtain.js');
+    expect(fortressBridgeBlockTarget(10)).toBe(48);
+    expect(fortressBridgeBlockTarget(64)).toBe(96);
+    expect(fortressBridgeBlockTarget(120)).toBe(128);
+  });
 });
