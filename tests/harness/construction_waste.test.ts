@@ -265,6 +265,26 @@ describe('construction-waste and multi-direction bridge detector', () => {
     expect(evaluateConstructionWaste(tJunction, {}, start + 15_000).multiDirBridge).toBe(true);
   });
 
+  it('allows a monotonic 12-block diagonal bridge advancing 7.6m across a chasm', () => {
+    const start = Date.parse('2026-12-24T08:21:33.000Z');
+    const pts: Array<[number, number, number]> = [
+      [247, 79, -78], [248, 79, -78], [248, 79, -77], [249, 79, -77],
+      [249, 79, -76], [250, 79, -76], [250, 79, -75], [251, 79, -75],
+      [251, 79, -74], [252, 79, -75], [253, 79, -75], [254, 79, -75],
+    ];
+    const blocks: NavBlockEvent[] = pts.map((pos, i) => ({
+      ms: start + i * 1000,
+      at: new Date(start + i * 1000).toISOString(),
+      pos,
+      block: 'netherrack',
+      reason: 'bridge',
+      dropBelow: 24,
+      hazardBelow: null,
+      skill: 'tunnelToward',
+    }));
+    expect(evaluateConstructionWaste(blocks, {}, start + 23_000).wastedConstruction).toBe(false);
+  });
+
   it('triggers live watchdog construction abort and preserves nav/tactic telemetry in dump', () => {
     const start = Date.parse('2026-12-21T08:00:00.000Z');
     const plus = makePlusBridge(start);

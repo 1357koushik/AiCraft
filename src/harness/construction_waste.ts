@@ -44,7 +44,7 @@ export interface ConstructionWasteConfig {
 export const DEFAULT_CONSTRUCTION_WASTE_CONFIG: Required<ConstructionWasteConfig> = {
   windowMs: 120_000,
   minBlocksWasted: 12,
-  maxNetDisplacement: 8,
+  maxNetDisplacement: 6,
   clusterRadius: 24,
   minDirSpan: 2,
   minBlocksPerDir: 2,
