@@ -142,6 +142,14 @@ export function preferredAxeToCraft(inv: Record<string, number>, countToChop: nu
   return null;
 }
 
+/** Caps the first bare-hand chop to 1 log when stone is ready so we craft a stone_axe before felling the rest. */
+export function maxLogsBeforeAxeCraft(inv: Record<string, number>, needed: number): number {
+  if (needed <= 1) return needed;
+  if (Object.entries(inv).some(([k, v]) => k.endsWith('_axe') && v > 0)) return needed;
+  const stone = (inv.cobblestone ?? 0) + (inv.cobbled_deepslate ?? 0) + (inv.blackstone ?? 0);
+  return stone >= 3 ? 1 : needed;
+}
+
 /** True when even a 1-log chop should craft a reusable stone_axe because cobblestone + table/wood are already on hand. */
 export function shouldCraftStoneAxeUpfront(inv: Record<string, number>, hasTable = false): boolean {
   if (Object.entries(inv).some(([k, v]) => k.endsWith('_axe') && v > 0)) return false;
@@ -504,7 +512,8 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
         anyLogs = anyLogs || sawLogs;
         if (!tree) break;
         const before = held();
-        const res = await fellTree(ctx, tree, target - before, allowed);
+        const perCallNeed = triedAxeCraft ? target - before : maxLogsBeforeAxeCraft(inventoryCounts(bot), target - before);
+        const res = await fellTree(ctx, tree, perCallNeed, allowed);
         evidence.push(...res.evidence);
         anyReached = anyReached || res.reachedTree;
         trees++;

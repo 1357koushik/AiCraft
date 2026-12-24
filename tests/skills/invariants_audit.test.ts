@@ -124,12 +124,15 @@ describe('gameplay invariant audits', () => {
   });
 
   it('crafts a stone or wooden axe before chopping multiple logs when lacking an axe', async () => {
-    const { preferredAxeToCraft } = await import('../../src/skills/chop_tree.js');
+    const { preferredAxeToCraft, maxLogsBeforeAxeCraft } = await import('../../src/skills/chop_tree.js');
     expect(preferredAxeToCraft({ cobblestone: 3, dark_oak_log: 2 }, 3, true)).toBe('stone_axe');
     expect(preferredAxeToCraft({ cobblestone: 5, oak_planks: 6 }, 2, false)).toBe('stone_axe');
     expect(preferredAxeToCraft({ oak_planks: 5 }, 4, true)).toBe('wooden_axe');
     expect(preferredAxeToCraft({ stone_axe: 1, cobblestone: 10, oak_log: 4 }, 6, true)).toBeNull();
     expect(preferredAxeToCraft({ cobblestone: 10, oak_log: 2 }, 1, true)).toBeNull();
+    expect(maxLogsBeforeAxeCraft({ cobblestone: 73 }, 3)).toBe(1);
+    expect(maxLogsBeforeAxeCraft({ cobblestone: 73, stone_axe: 1 }, 3)).toBe(3);
+    expect(maxLogsBeforeAxeCraft({ cobblestone: 1 }, 3)).toBe(3);
     const src = read('src/skills/chop_tree.ts');
     expect(src).toMatch(/preferredAxeToCraft\(/);
   });

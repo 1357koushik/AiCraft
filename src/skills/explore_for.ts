@@ -1042,6 +1042,13 @@ export const exploreForSkill: SkillDefinition<ExploreArgs> = {
             if ((bux !== 0 || buz !== 0) && !forbidDirs.some((d) => d.dx === bux && d.dz === buz)) {
               forbidDirs.push({ dx: bux, dz: buz });
             }
+            if (lastBreakoutAngle !== null) {
+              const pbx = -Math.round(Math.cos(lastBreakoutAngle));
+              const pbz = -Math.round(Math.sin(lastBreakoutAngle));
+              if ((pbx !== 0 || pbz !== 0) && !forbidDirs.some((d) => d.dx === pbx && d.dz === pbz)) {
+                forbidDirs.push({ dx: pbx, dz: pbz });
+              }
+            }
             const tr = await tunnelToward(ctx, { x: Math.floor(mp.x + ux * 32), y: netherTunnelY(mp.y + 0.01), z: Math.floor(mp.z + uz * 32) }, 2, 60, corridorAxis ? 12 : 3, forbidDirs);
             ctx.log(`[explore_for] plateau breakout seg ${seg + 1} (${compass(ux, uz)}): ${tr.stop} after ${tr.steps} steps (at ${Math.floor(bot.entity.position.x)},${Math.floor(bot.entity.position.y)},${Math.floor(bot.entity.position.z)})${tr.detail ? ` [${tr.detail}]` : ''}`);
             evidence.push(`plateau breakout seg ${seg + 1}: ${tr.stop} after ${tr.steps} steps`);
