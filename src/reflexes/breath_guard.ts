@@ -117,6 +117,11 @@ export function pickGhastCoverCell(
   return null;
 }
 
+/** Never sprint/sidestep a ghast fireball when beside a drop (narrow bridge/rim): stay crouched and shield/deflect instead. */
+export function shouldSidestepFireball(atRim: boolean, hasSafeFloor: boolean): boolean {
+  return !atRim && hasSafeFloor;
+}
+
 /** True when repeated ghast charges at the same local spot should trigger cover + retreat instead of standing still shielding. */
 export function shouldRetreatFromGhastBombardment(repeatCount: number, hasSafeStep: boolean): boolean {
   return repeatCount >= 2 && hasSafeStep;
@@ -475,6 +480,12 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
   const dragonSeen: { pos: Vec3 | null } = { pos: null };
   const sidestep = async (dir: { x: number; z: number; ball?: any }) =>
     runLease('breath', async () => {
+      const p0 = bot.entity.position;
+      const safeAhead = ![0.6, 1.2, 1.8].some((s) => noFloorColumn(blockAt, p0.x + dir.x * s, p0.y, p0.z + dir.z * s, 3));
+      if (dir.ball?.name === 'fireball' && !shouldSidestepFireball(besideDrop(bot, p0.floored()), safeAhead)) {
+        bot.setControlState('sneak', true);
+        return;
+      }
       const ballLabel = dir.ball?.name === 'fireball' ? 'ghast fireball' : 'dragon fireball';
       onEvent({ reflex: 'breath', detail: `${ballLabel} heading this way: stepping aside` });
       try {
@@ -654,7 +665,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         let quietSince = 0;
         while (Date.now() < until) {
           const inc = incomingFireball(bot, fireballSeen);
-          if (inc && (inc.x !== 0 || inc.z !== 0)) {
+          if (inc && (inc.x !== 0 || inc.z !== 0) && shouldSidestepFireball(besideDrop(bot, bot.entity.position.floored()), true)) {
             dodge = inc;
             break;
           }
@@ -702,7 +713,7 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
         const until = Date.now() + 2000;
         while (Date.now() < until && ball.isValid !== false && bot.entities[ball.id]) {
           const inc = incomingFireball(bot, fireballSeen);
-          if (inc && (inc.x !== 0 || inc.z !== 0)) {
+          if (inc && (inc.x !== 0 || inc.z !== 0) && shouldSidestepFireball(besideDrop(bot, bot.entity.position.floored()), true)) {
             dodge = inc;
             break;
           }
@@ -774,9 +785,10 @@ export function installBreathGuard(bot: Bot, onEvent: (e: { reflex: string; deta
       // only once the fireball was seen coming, the shield rose 0.17 s before the hit (it needs 0.25 s), and seed 7 was
       // thrown off a cliff at y 97 into the lava sea anyway.
       const incoming = incomingFireball(bot, fireballSeen);
-      // Sidestep out of the fireball's path first whenever 4 clear blocks of safe floor exist; only stand and block/deflect
-      // behind the shield when charging or cornered on a narrow ledge (seed 7 cratered off y=83 rim by freezing first).
-      if (incoming && (incoming.x !== 0 || incoming.z !== 0)) return sidestep(incoming);
+      // Sidestep out of the fireball's path first whenever off a rim with safe floor; on a narrow bridge/rim,
+      // never sprint sideways into a drop — stay crouched and deflect/block behind the shield instead (seed 7 y=80->37).
+      const atRimTick = besideDrop(bot, bot.entity.position.floored());
+      if (incoming && (incoming.x !== 0 || incoming.z !== 0) && (incoming.ball?.name !== 'fireball' || shouldSidestepFireball(atRimTick, true))) return sidestep(incoming);
       const charging = dimension.includes('nether') && (bot.inventory.slots as any[])[45]?.name === 'shield' ? chargingGhast(bot) : null;
       if (charging) return blockGhast(charging);
       if (incoming && incoming.ball?.name === 'fireball' && (bot.inventory.slots as any[])[45]?.name === 'shield') return blockFireball(incoming.ball);

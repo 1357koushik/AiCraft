@@ -138,4 +138,12 @@ describe('fireball sidestep cliff & lava guard', () => {
     expect(src).toMatch(/Stack a second block at eye height[\s\S]*?cover\.target\.y \+ 1/);
     expect(src).not.toMatch(/BLAST_BLOCKS = \[[^\]]*'netherrack'/);
   });
+
+  it('refuses to sprint-sidestep ghast fireballs when standing on a narrow bridge or rim', async () => {
+    const { shouldSidestepFireball } = await import('../../src/reflexes/breath_guard.js');
+    expect(shouldSidestepFireball(true, true)).toBe(false);
+    expect(shouldSidestepFireball(false, false)).toBe(false);
+    expect(shouldSidestepFireball(true, false)).toBe(false);
+    expect(shouldSidestepFireball(false, true)).toBe(true);
+  });
 });
