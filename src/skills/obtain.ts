@@ -645,11 +645,31 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
           });
           if (!anySatisfied) {
             const logsNeed = Math.max(1, Math.ceil(needCount / 4));
+            const startPos = bot.entity.position.clone();
             const chopped = await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });
             if (chopped.status !== 'done' && !job.ctx.signal.aborted) {
+              const feet = () => ({ x: Math.floor(bot.entity.position.x), y: Math.floor(bot.entity.position.y), z: Math.floor(bot.entity.position.z) });
+              const blockAtC = (x: number, y: number, z: number) => bot.blockAt(new Vec3(x, y, z)) as any;
+              if (bot.game?.dimension?.includes('overworld') !== false && !atSurface(blockAtC, feet())) {
+                await leaveWater(job.ctx);
+                for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+                  if (atSurface(blockAtC, feet()) || job.ctx.signal.aborted) break;
+                  const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 64, z: bot.entity.position.z + dz * 64 }, 200, true);
+                  job.evidence.push(`dug stairs up toward the sky for planks: ${up.stop} after ${up.steps} steps${up.detail ? ` (${up.detail})` : ''}, now at y ${feet().y}`);
+                }
+              }
+              const posBeforeExplore = bot.entity.position.clone();
               const found = await step(job, 'find trees', exploreForSkill, { target: 'logs' });
               if (found.status === 'done' && !job.ctx.signal.aborted) {
-                await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });
+                // explore_for returns 'found' in 0s when the same unreachable tree is within 64m; step away before retrying.
+                if (bot.entity.position.distanceTo(posBeforeExplore) < 3 && bot.entity.position.distanceTo(startPos) < 3) {
+                  const tx = Math.floor(bot.entity.position.x + 24);
+                  const tz = Math.floor(bot.entity.position.z + 24);
+                  await goTo(job.ctx, new goals.GoalNearXZ(tx, tz, 4), () => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz), 15000, true).catch(() => undefined);
+                }
+                if (bot.entity.position.distanceTo(startPos) >= 3 && !job.ctx.signal.aborted) {
+                  await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });
+                }
               }
             }
           }

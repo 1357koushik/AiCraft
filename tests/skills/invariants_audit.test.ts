@@ -386,4 +386,10 @@ describe('gameplay invariant audits', () => {
     const stSrc = read('src/skills/station_tracker.ts');
     expect(stSrc).toMatch(/!first\.ok[\s\S]{0,180}goTo\(ctx,\s*dropGoal[\s\S]{0,120},\s*true\)/);
   });
+
+  it('escapes underground and moves off the same spot before retrying chop_tree for planks', () => {
+    const obtainSrc = read('src/skills/obtain.ts');
+    expect(obtainSrc).toMatch(/dug stairs up toward the sky for planks/);
+    expect(obtainSrc).toMatch(/posBeforeExplore/);
+  });
 });
