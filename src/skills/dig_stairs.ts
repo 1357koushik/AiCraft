@@ -224,6 +224,9 @@ export async function digStairsUp(ctx: SkillContext, toward: { x: number; z: num
     }
     const now = feet();
     if (now.y < at.y + 1) return { steps, stop: 'stuck', detail: `did not climb onto the step at ${plan.floor.x} ${plan.floor.y + 1} ${plan.floor.z}` };
+    if ((steps + 1) % 5 === 0) {
+      ctx.log?.(`[dig_stairs] climbing step ${steps + 1}/${maxSteps}, now at (${now.x}, ${now.y}, ${now.z})`);
+    }
   }
   return { steps, stop: 'limit' };
 }

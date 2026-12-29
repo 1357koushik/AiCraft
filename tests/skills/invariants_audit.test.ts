@@ -392,4 +392,9 @@ describe('gameplay invariant audits', () => {
     expect(obtainSrc).toMatch(/dug stairs up toward the sky for planks/);
     expect(obtainSrc).toMatch(/posBeforeExplore/);
   });
+
+  it('emits periodic progress heartbeats from digStairsUp so long climbs do not trigger false log_stall aborts', () => {
+    const src = read('src/skills/dig_stairs.ts');
+    expect(src).toMatch(/\[dig_stairs\] climbing step/);
+  });
 });
