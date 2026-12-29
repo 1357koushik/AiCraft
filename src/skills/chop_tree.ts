@@ -500,6 +500,7 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
     const held = () => countItems(bot, allowed);
     const start = held();
     const target = start + args.count;
+    const startPos = bot.entity.position.clone();
     const failed = new Set<string>();
     const watchdog = new ProgressWatchdog(60000, start, false);
     const dispose = stopOnAbort(ctx);
@@ -533,7 +534,13 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
         const gain = held() - before;
         evidence.push(`tree ${trees} at ${tree.base}: cut ${res.cut}, held +${gain}`);
         if (gain > 0) watchdog.report(held());
-        else failed.add(posKey(tree.base));
+        else {
+          failed.add(posKey(tree.base));
+          if (held() === start && trees >= 3 && bot.entity.position.distanceTo(startPos) < 1) {
+            ctx.log?.(`[chop_tree] stuck at ${bot.entity.position.floored()} after ${trees} failed trees; aborting early`);
+            break;
+          }
+        }
         if (!triedAxeCraft && held() > start && target - held() >= 1) {
           if (await ensureAxeForChop(ctx, target - held(), evidence)) triedAxeCraft = true;
         }
