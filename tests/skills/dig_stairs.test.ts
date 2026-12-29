@@ -120,6 +120,9 @@ describe('open sky', () => {
     expect(skyAbove(shaft, { x: 0, y: 27, z: 0 })).toBe(true);
     expect(atSurface(shaft, { x: 0, y: 27, z: 0 })).toBe(false);
     expect(atSurface(shaft, { x: 0, y: 65, z: 0 })).toBe(true);
+    const shallowPit = (x: number, y: number, z: number) =>
+      x === 0 && z === 0 ? { name: 'air', boundingBox: 'empty' } : y <= 63 ? { name: 'dirt', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' };
+    expect(atSurface(shallowPit, { x: 0, y: 60, z: 0 })).toBe(false);
   });
 });
 

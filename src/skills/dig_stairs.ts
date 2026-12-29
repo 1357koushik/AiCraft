@@ -123,15 +123,15 @@ export function skyAbove(blockAt: BlockAtFn, at: Cell, top = 320): boolean {
   return true;
 }
 
-/** True when all four cardinal sides hit solid non-leaf walls within 3 blocks at both +2 and +6 (inside a pit/shaft). */
+/** True when all four cardinal sides hit solid non-leaf walls within 3 blocks at both +1 and +3 (inside a pit/shaft). */
 export function walledPit(blockAt: BlockAtFn, at: Cell): boolean {
   const solidWall = (b: BlockInfo) => isSolid(b) && !/_leaves$/.test((b as any)?.name ?? '');
   return [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => {
     let low = false;
     let high = false;
     for (let k = 1; k <= 3; k++) {
-      if (solidWall(blockAt(at.x + dx * k, at.y + 2, at.z + dz * k))) low = true;
-      if (solidWall(blockAt(at.x + dx * k, at.y + 6, at.z + dz * k))) high = true;
+      if (solidWall(blockAt(at.x + dx * k, at.y + 1, at.z + dz * k))) low = true;
+      if (solidWall(blockAt(at.x + dx * k, at.y + 3, at.z + dz * k))) high = true;
     }
     return low && high;
   });

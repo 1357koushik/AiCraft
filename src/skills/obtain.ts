@@ -670,6 +670,14 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
                     if (!moved.ok) job.ctx.log?.(`[obtain] step-off toward (${tx},${tz}) failed: ${moved.reason}${moved.detail ? ` (${moved.detail})` : ''}`);
                   }
                 }
+                if (bot.entity.position.distanceTo(posBeforeExplore) < 3 && !job.ctx.signal.aborted) {
+                  const targetY = feet().y + 6;
+                  for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+                    if (feet().y >= targetY || job.ctx.signal.aborted) break;
+                    const up = await digStairsUp(job.ctx, { x: bot.entity.position.x + dx * 24, z: bot.entity.position.z + dz * 24 }, 24, false, false, targetY);
+                    job.evidence.push(`stair-escaped pinned spot: ${up.stop} after ${up.steps} steps, now at y ${feet().y}`);
+                  }
+                }
                 if (bot.entity.position.distanceTo(posBeforeExplore) >= 3 && !job.ctx.signal.aborted) {
                   await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });
                 }
