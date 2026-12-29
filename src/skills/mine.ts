@@ -299,6 +299,7 @@ export const mineSkill: SkillDefinition<MineArgs> = {
           around: target.offset(0.5, 0.5, 0.5),
           wanted: (n) => dropSet.has(n),
           windowMs: 4000,
+          canDig: true,
         });
         if (got.stoppedBy === 'inventory_full') full = true;
         if (dropCount() <= dropsAtDig) {

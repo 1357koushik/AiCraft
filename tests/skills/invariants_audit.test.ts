@@ -370,4 +370,12 @@ describe('gameplay invariant audits', () => {
       expect(fsm.state).toBe(emergency);
     }
   });
+
+  it('rejects empty pathfinder noPath/timeout results in goTo and allows mine.ts drop pickup digging', () => {
+    const worldSrc = read('src/skills/world.ts');
+    expect(worldSrc).toMatch(/lastEmptyStatus/);
+    expect(worldSrc).toMatch(/!sawGoalReached\s*&&\s*lastEmptyStatus/);
+    const mineSrc = read('src/skills/mine.ts');
+    expect(mineSrc).toMatch(/pickUpDrops\([\s\S]{0,200}canDig:\s*true/);
+  });
 });

@@ -343,6 +343,22 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   bot.pathfinder.thinkTimeout = thinkMs ?? 5000;
   const watchdog = new ProgressWatchdog(stuckMs, remaining());
   let failure: string | null = null;
+  let lastEmptyStatus: string | null = null;
+  let sawGoalReached = false;
+  const onPathUpdate = (results: any) => {
+    if (!results) return;
+    if (results.path?.length === 0 && (results.status === 'noPath' || results.status === 'timeout')) {
+      lastEmptyStatus = results.status;
+    } else if (results.path?.length > 0) {
+      lastEmptyStatus = null;
+    }
+  };
+  const onGoalReached = () => {
+    sawGoalReached = true;
+    lastEmptyStatus = null;
+  };
+  bot.on?.('path_update', onPathUpdate);
+  bot.on?.('goal_reached', onGoalReached);
   const start = () =>
     bot.pathfinder.goto(goal).then(
       () => true,
@@ -356,6 +372,7 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
   let lastPos = bot.entity.position.clone();
   let still = Date.now();
   let nudges = 0;
+  try {
   for (;;) {
     const finished = await Promise.race([done, sleep(250).then(() => null)]);
     // While a reflex holds the body the walk is paused inside pathfinder.goto (see src/reflexes/guard.ts);
@@ -368,6 +385,20 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       continue;
     }
     if (finished !== null) {
+      // mineflayer-pathfinder's goto() resolves with no error whenever results.path.length === 0, even when status is 'noPath' or 'timeout'.
+      if (finished && !sawGoalReached && lastEmptyStatus) {
+        stopPathfinder(bot);
+        try {
+          bot.clearControlStates();
+        } catch {
+          // no controls
+        }
+        return {
+          ok: false,
+          reason: lastEmptyStatus === 'noPath' ? 'no_path' : 'error',
+          detail: lastEmptyStatus === 'noPath' ? 'No path to the goal!' : 'Took to long to decide path to goal!',
+        };
+      }
       if (finished) return { ok: true, reason: 'arrived' };
       // Let go of the keys: a walk that failed mid-step ("took too long to decide") left the bot walking on, and stage 4
       // on seed 20261109 went straight off a ledge at y 36 into the lava sea the same second.
@@ -405,6 +436,10 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
       still = Date.now();
       done = start();
     }
+  }
+  } finally {
+    bot.removeListener?.('path_update', onPathUpdate);
+    bot.removeListener?.('goal_reached', onGoalReached);
   }
 }
 

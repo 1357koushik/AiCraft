@@ -100,7 +100,7 @@ function getUnreachableMap(bot: Bot): Map<string, number> {
  * Collects drops within `radius` of `around` (default: where the bot is now). Stops when none are left, when the
  * watchdog sees no drop collected and no step closer for its whole window, or when the step is cancelled.
  */
-export async function pickUpDrops(ctx: SkillContext, opts: { radius: number; wanted?: (name: string) => boolean; around?: Vec3; windowMs?: number }): Promise<PickUpResult> {
+export async function pickUpDrops(ctx: SkillContext, opts: { radius: number; wanted?: (name: string) => boolean; around?: Vec3; windowMs?: number; canDig?: boolean }): Promise<PickUpResult> {
   const bot = ctx.bot;
   const origin = (opts.around ?? bot.entity.position).clone();
   const total = () => countItems(bot, () => true);
@@ -148,8 +148,9 @@ export async function pickUpDrops(ctx: SkillContext, opts: { radius: number; wan
       // Already on top of it: items are picked up within about a block, give the server a moment.
       if (t.pos.distanceTo(me) > 1.2) {
         const goal = new goals.GoalNear(t.pos.x, t.pos.y, t.pos.z, 0.8);
-        // Never dig through blocks (e.g. tree trunks bare-handed or guarded Nether gold) just to grab a drop.
-        const gr = await goTo(ctx, goal, () => bot.entity.position.distanceTo(t.pos), 5000, false);
+        // Never dig through blocks by default (e.g. tree trunks bare-handed or guarded Nether gold) just to grab a drop.
+        // Callers like mine.ts pass canDig: true so drops inside a freshly mined 1-block pocket can still be reached.
+        const gr = await goTo(ctx, goal, () => bot.entity.position.distanceTo(t.pos), 5000, opts.canDig ?? false);
         walkedOk = gr.ok;
         ctx.log(`[collect] goTo ${gr.reason} ${gr.detail ?? ''}`);
         if (ctx.signal.aborted) {
