@@ -378,4 +378,12 @@ describe('gameplay invariant audits', () => {
     const mineSrc = read('src/skills/mine.ts');
     expect(mineSrc).toMatch(/pickUpDrops\([\s\S]{0,200}canDig:\s*true/);
   });
+
+  it('guards chop_tree digging with digWithTimeout and retries station drop recovery with digging in the overworld', () => {
+    const chopSrc = read('src/skills/chop_tree.ts');
+    expect(chopSrc).toMatch(/digWithTimeout\(/);
+    expect(chopSrc).not.toMatch(/\bbot\.dig\s*\(/);
+    const stSrc = read('src/skills/station_tracker.ts');
+    expect(stSrc).toMatch(/!first\.ok[\s\S]{0,180}goTo\(ctx,\s*dropGoal[\s\S]{0,120},\s*true\)/);
+  });
 });

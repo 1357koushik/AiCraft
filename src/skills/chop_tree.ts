@@ -9,6 +9,7 @@ import { Precondition, ProgressWatchdog, SkillContext, SkillDefinition, SkillOut
 import { pickUpDrops } from './collect_drops.js';
 import { craftSkill } from './craft.js';
 import { equipFastest } from './dig_stairs.js';
+import { digWithTimeout } from '../utils/bot_timeout.js';
 import { placeBlockWithTimeout } from '../utils/bot_timeout.js';
 import { DIG_REACH, GoalReachBlock, canHold, countItems, eyeDistance, goTo, posKey, sleep, stopOnAbort, stopPathfinder, stripNs } from './world.js';
 
@@ -237,9 +238,11 @@ async function digLog(ctx: SkillContext, pos: Vec3, allowed: (n: string) => bool
     }
     if (ctx.signal.aborted) return false;
     try {
-      await bot.dig(live, true);
-    } catch {
+      await digWithTimeout(bot, live, true, 12000);
+    } catch (err) {
+      try { (bot as any).stopDigging?.(); } catch { /* idle */ }
       if (ctx.signal.aborted) return false;
+      ctx.log?.(`[chop_tree] dig ${live.name} at ${pos} failed: ${(err as Error).message}`);
     }
     await sleep(80);
     const after = bot.blockAt(pos);
@@ -317,8 +320,9 @@ async function dismantle(ctx: SkillContext, placed: Vec3[]): Promise<void> {
     if (eyeDistance(bot, top) > DIG_REACH) continue;
     try {
       await equipFastest(bot, b);
-      await bot.dig(b, true);
+      await digWithTimeout(bot, b, true, 12000);
     } catch {
+      try { (bot as any).stopDigging?.(); } catch { /* idle */ }
       return;
     }
     await sleep(250);
@@ -358,8 +362,9 @@ async function gatherScaffold(ctx: SkillContext, n: number, avoid: Vec3): Promis
     const before = countItems(bot, (x) => SAFE_SCAFFOLD_ITEMS.has(x));
     try {
       await equipFastest(bot, live);
-      await bot.dig(live, true);
+      await digWithTimeout(bot, live, true, 12000);
     } catch {
+      try { (bot as any).stopDigging?.(); } catch { /* idle */ }
       continue;
     }
     await pickUpDrops(ctx, { radius: 4, around: p.offset(0.5, 0.5, 0.5), wanted: (x) => SAFE_SCAFFOLD_ITEMS.has(x), windowMs: 3000 });

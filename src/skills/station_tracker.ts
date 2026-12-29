@@ -229,7 +229,11 @@ export async function recoverTrackedStation(
         if (opts.walkToDropFn) {
           await opts.walkToDropFn(ctx, drop.position);
         } else {
-          await goTo(ctx, new goals.GoalNear(Math.floor(drop.position.x), Math.floor(drop.position.y), Math.floor(drop.position.z), 0), () => bot.entity.position.distanceTo(drop.position), 4000, false).catch(() => undefined);
+          const dropGoal = new goals.GoalNear(Math.floor(drop.position.x), Math.floor(drop.position.y), Math.floor(drop.position.z), 0);
+          const first = await goTo(ctx, dropGoal, () => bot.entity.position.distanceTo(drop.position), 4000, false).catch(() => ({ ok: false }));
+          if (!first.ok && !ctx.signal.aborted && !String((bot as any).game?.dimension ?? '').includes('nether')) {
+            await goTo(ctx, dropGoal, () => bot.entity.position.distanceTo(drop.position), 4000, true).catch(() => undefined);
+          }
           await new Promise((r) => setTimeout(r, 350));
         }
         afterCount = countMatchingStationItems(bot, kind);
