@@ -662,9 +662,13 @@ async function viaCrafting(job: Job, item: string, need: number, way: { station:
               if (found.status === 'done' && !job.ctx.signal.aborted) {
                 // explore_for returns 'found' in 0s when the same unreachable tree is within 64m; step away before retrying.
                 if (bot.entity.position.distanceTo(posBeforeExplore) < 3) {
-                  const tx = Math.floor(bot.entity.position.x + 24);
-                  const tz = Math.floor(bot.entity.position.z + 24);
-                  await goTo(job.ctx, new goals.GoalNearXZ(tx, tz, 4), () => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz), 15000, true).catch(() => undefined);
+                  for (const [ox, oz] of [[24, 0], [0, 24], [-24, 0], [0, -24]]) {
+                    if (job.ctx.signal.aborted || bot.entity.position.distanceTo(posBeforeExplore) >= 3) break;
+                    const tx = Math.floor(bot.entity.position.x + ox);
+                    const tz = Math.floor(bot.entity.position.z + oz);
+                    const moved = await goTo(job.ctx, new goals.GoalNearXZ(tx, tz, 4), () => Math.hypot(bot.entity.position.x - tx, bot.entity.position.z - tz), 10000, true).catch((e) => ({ ok: false, reason: 'error', detail: String(e) }));
+                    if (!moved.ok) job.ctx.log?.(`[obtain] step-off toward (${tx},${tz}) failed: ${moved.reason}${moved.detail ? ` (${moved.detail})` : ''}`);
+                  }
                 }
                 if (bot.entity.position.distanceTo(posBeforeExplore) >= 3 && !job.ctx.signal.aborted) {
                   await step(job, `${logsNeed} logs (any tree)`, chopTreeSkill, { count: logsNeed });

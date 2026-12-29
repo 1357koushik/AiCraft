@@ -427,7 +427,11 @@ export async function goTo(ctx: SkillContext, goal: any, remaining: () => number
     if (now.distanceTo(lastPos) > 0.05) {
       lastPos = now.clone();
       still = Date.now();
-    } else if (Date.now() - still > FROZEN_MS && nudges < MAX_NUDGES && bot.pathfinder.isMoving?.() && !bot.pathfinder.isMining?.() && !bot.pathfinder.isBuilding?.()) {
+    } else if (
+      nudges < MAX_NUDGES &&
+      ((Date.now() - still > FROZEN_MS && bot.pathfinder.isMoving?.() && !bot.pathfinder.isMining?.() && !bot.pathfinder.isBuilding?.()) ||
+        (Date.now() - still > FROZEN_MS * 3 && !bot.pathfinder.isMining?.()))
+    ) {
       nudges++;
       await cancelGoto(bot, done);
       failure = null;

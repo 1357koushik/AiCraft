@@ -536,6 +536,7 @@ export const chopTreeSkill: SkillDefinition<ChopArgs> = {
         if (gain > 0) watchdog.report(held());
         else {
           failed.add(posKey(tree.base));
+          ctx.log?.(`[chop_tree] tree ${trees} at ${tree.base} failed: cut=${res.cut} reached=${res.reachedTree}${res.evidence.length ? ` (${res.evidence.join('; ')})` : ''}`);
           if (held() === start && trees >= 3 && bot.entity.position.distanceTo(startPos) < 1) {
             ctx.log?.(`[chop_tree] stuck at ${bot.entity.position.floored()} after ${trees} failed trees; aborting early`);
             break;
